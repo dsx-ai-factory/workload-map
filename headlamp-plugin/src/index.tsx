@@ -2,6 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { registerRoute, registerSidebarEntry } from '@kinvolk/headlamp-plugin/lib';
+import { DefinitionsPage } from './pages/definitionsPage/DefinitionsPage';
 import { WorkloadsPage } from './pages/workloadsPage/WorkloadsPage';
 
 registerSidebarEntry({
@@ -24,4 +25,19 @@ registerRoute({
   name: 'karta-workloads',
   exact: true,
   component: WorkloadsPage,
+});
+
+registerSidebarEntry({
+  parent: 'karta',
+  name: 'karta-definitions',
+  label: 'Definitions',
+  url: '/karta/definitions',
+});
+
+registerRoute({
+  path: '/karta/definitions',
+  sidebar: 'karta-definitions',
+  name: 'karta-definitions',
+  exact: true,
+  component: DefinitionsPage,
 });

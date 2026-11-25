@@ -4,7 +4,7 @@
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useKartaDefinitions } from '../../useKartaDefinitions/useKartaDefinitions';
-import { servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
+import { groupVersionOf, servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
 import { KindFetcher } from '../KindFetcher/KindFetcher';
 import { WorkloadRow } from '../workloadRow.types';
 
@@ -107,7 +107,7 @@ export function ClusterFetcher({
       if (!kind) {
         continue;
       }
-      const groupVersion = kind.group ? `${kind.group}/${kind.version}` : kind.version;
+      const groupVersion = groupVersionOf(kind.group, kind.version);
       if (failedGroupVersions.has(groupVersion)) {
         failures[definition.karta.metadata.name] = new Error(
           `discovery failed for ${groupVersion}`

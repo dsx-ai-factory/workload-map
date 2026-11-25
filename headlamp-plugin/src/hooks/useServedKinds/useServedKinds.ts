@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { GroupVersionKind } from '../../lib/karta/karta.types';
 
 export interface ServedKind {
@@ -17,13 +17,60 @@ export interface UseServedKindsResult {
   // Group/versions that did not answer, so a kind missing from `served` can be
   // told from one the cluster does not have.
   failedGroupVersions: Set<string>;
+  // Group/versions that answered, so a kind can settle before the slowest one.
+  answeredGroupVersions: Set<string>;
   loading: boolean;
   error: Error | null;
 }
 
-// Group is empty for core kinds, matching discovery's groupVersion strings.
+// Group is empty for core kinds, matching discovery's groupVersion strings. The
+// failed and requested group/versions are matched against those strings, so
+// every caller builds them here rather than each writing the rule again.
+export function groupVersionOf(group: string, version: string): string {
+  return group ? `${group}/${version}` : version;
+}
+
+// Discovery lists resources under a group/version string already, so the key
+// is built from that string without taking it apart.
+function kindKeyIn(groupVersion: string, kind: string): string {
+  return `${groupVersion}/${kind}`;
+}
+
 export function servedKindKey(group: string, version: string, kind: string): string {
-  return `${group ? `${group}/${version}` : version}/${kind}`;
+  return kindKeyIn(groupVersionOf(group, version), kind);
+}
+
+// What discovery says about one kind on one cluster: not known yet, failed, not
+// served there, or served with the plural and scope the list needs.
+export type KindDiscovery =
+  | { phase: 'loading' | 'missing' }
+  // Forbidden when the cluster refused the discovery request: the user's
+  // permissions, not a fault.
+  | { phase: 'failed'; forbidden: boolean }
+  | { phase: 'served'; served: ServedKind };
+
+export function kindDiscovery(
+  discovery: UseServedKindsResult | undefined,
+  kind: GroupVersionKind
+): KindDiscovery {
+  const groupVersion = groupVersionOf(kind.group, kind.version);
+  if (discovery?.error || discovery?.failedGroupVersions.has(groupVersion)) {
+    const status = (discovery.error as (Error & { status?: number }) | null)?.status;
+    return { phase: 'failed', forbidden: status === 403 };
+  }
+  if (!discovery) {
+    return { phase: 'loading' };
+  }
+  const served = discovery.served?.get(servedKindKey(kind.group, kind.version, kind.kind));
+  if (served) {
+    return { phase: 'served', served };
+  }
+  // Its own group/version answering settles it, whatever the others are doing.
+  // One nobody has answered yet, such as a group/version a new definition just
+  // named, is not missing even while the hook has not started asking about it.
+  return discovery.answeredGroupVersions.has(groupVersion)
+    ? { phase: 'missing' }
+    : { phase: 'loading' };
 }
 
 interface ApiGroupList {
@@ -39,11 +86,20 @@ function discoveryPath(groupVersion: string): string {
   return groupVersion.includes('/') ? `/apis/${groupVersion}` : `/api/${groupVersion}`;
 }
 
+// Longer than a healthy cluster needs and far shorter than the client's
+// default, so a request that hangs ends as an error instead of endless dots.
+const DISCOVERY_TIMEOUT_MS = 15000;
+
 // Which group/versions the cluster serves at all. Asked before anything else,
 // because requesting the resource list of a group it does not serve is itself
 // a 404.
 async function fetchGroupVersions(cluster: string): Promise<Set<string>> {
-  const groupList = (await ApiProxy.request('/apis', { cluster }, false, true)) as ApiGroupList;
+  const groupList = (await ApiProxy.request(
+    '/apis',
+    { cluster, timeout: DISCOVERY_TIMEOUT_MS },
+    false,
+    true
+  )) as ApiGroupList;
   const servedGroupVersions = new Set<string>(['v1']);
   for (const group of groupList.groups ?? []) {
     for (const version of group.versions ?? []) {
@@ -71,7 +127,7 @@ async function fetchResources(
   try {
     list = (await ApiProxy.request(
       discoveryPath(groupVersion),
-      { cluster },
+      { cluster, timeout: DISCOVERY_TIMEOUT_MS },
       false,
       true
     )) as ApiResourceList;
@@ -80,15 +136,12 @@ async function fetchResources(
     return { groupVersion, served, failed: true };
   }
 
-  const separator = groupVersion.lastIndexOf('/');
-  const group = separator === -1 ? '' : groupVersion.slice(0, separator);
-  const version = separator === -1 ? groupVersion : groupVersion.slice(separator + 1);
   for (const resource of list.resources ?? []) {
     // Subresources are reported as "pods/status" and are not listable.
     if (!resource.name || !resource.kind || resource.name.includes('/')) {
       continue;
     }
-    served.set(servedKindKey(group, version, resource.kind), {
+    served.set(kindKeyIn(groupVersion, resource.kind), {
       plural: resource.name,
       namespaced: resource.namespaced !== false,
     });
@@ -124,10 +177,12 @@ function newCache(cluster: string): DiscoveryCache {
 // kubeflow.org/v1 is served, but MPIJob lives in v2beta1.
 export function useServedKinds(
   cluster: string,
-  kinds: (GroupVersionKind | undefined)[]
+  kinds: (GroupVersionKind | undefined)[],
+  attempt = 0
 ): UseServedKindsResult {
   const [served, setServed] = useState<Map<string, ServedKind> | null>(null);
   const [failedGroupVersions, setFailedGroupVersions] = useState<Set<string>>(new Set());
+  const [answeredGroupVersions, setAnsweredGroupVersions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
@@ -141,11 +196,7 @@ export function useServedKinds(
   // The caller rebuilds its kinds array every render, so the effect keys off
   // the group/versions it needs rather than the array's identity.
   const requested = [
-    ...new Set(
-      kinds
-        .filter(kind => !!kind)
-        .map(kind => (kind.group ? `${kind.group}/${kind.version}` : kind.version))
-    ),
+    ...new Set(kinds.filter(kind => !!kind).map(kind => groupVersionOf(kind.group, kind.version))),
   ]
     .sort()
     .join(',');
@@ -159,6 +210,7 @@ export function useServedKinds(
       cache.current = newCache(cluster);
       setServed(null);
       setFailedGroupVersions(new Set());
+      setAnsweredGroupVersions(new Set());
     }
     setError(null);
 
@@ -167,6 +219,14 @@ export function useServedKinds(
     // previous cluster's answer land in the cache of whatever is current by
     // the time it resolves.
     const runCache = cache.current;
+
+    const publish = () => {
+      if (!cancelled) {
+        setServed(new Map(runCache.served));
+        setFailedGroupVersions(new Set(runCache.failed));
+        setAnsweredGroupVersions(new Set(runCache.asked));
+      }
+    };
 
     if (cluster === '' || requested === '') {
       // Nothing to ask: settle rather than wait on a request never made.
@@ -177,8 +237,7 @@ export function useServedKinds(
     const wanted = requested.split(',');
     const outstanding = wanted.filter(groupVersion => !runCache.asked.has(groupVersion));
     if (outstanding.length === 0) {
-      setServed(new Map(runCache.served));
-      setFailedGroupVersions(new Set(runCache.failed));
+      publish();
       setLoading(false);
       return;
     }
@@ -195,14 +254,17 @@ export function useServedKinds(
 
       await Promise.all(
         outstanding.map(groupVersion => {
+          // Every run publishes for itself: the run that started the request
+          // may be cancelled by now, and its publish would then do nothing.
           const inFlight = runCache.pending.get(groupVersion);
           if (inFlight) {
-            return inFlight;
+            return inFlight.then(publish);
           }
           // A group the cluster does not serve is answered too: it contributes
           // no kinds, and asking would be the 404 this exists to avoid.
           if (!groupVersions.has(groupVersion)) {
             runCache.asked.add(groupVersion);
+            publish();
             return Promise.resolve();
           }
           const resolving = fetchResources(cluster, groupVersion).then(resolved => {
@@ -220,16 +282,11 @@ export function useServedKinds(
             }
           });
           runCache.pending.set(groupVersion, resolving);
-          return resolving;
+          return resolving.then(publish);
         })
       );
     })()
-      .then(() => {
-        if (!cancelled) {
-          setServed(new Map(runCache.served));
-          setFailedGroupVersions(new Set(runCache.failed));
-        }
-      })
+      .then(publish)
       .catch((err: unknown) => {
         if (!cancelled) {
           setError(err instanceof Error ? err : new Error(String(err)));
@@ -244,7 +301,12 @@ export function useServedKinds(
     return () => {
       cancelled = true;
     };
-  }, [cluster, requested]);
+  }, [cluster, requested, attempt]);
 
-  return { served, failedGroupVersions, loading, error };
+  // Changes identity only when one of the five does, so a caller can depend on
+  // the object whole instead of naming each field.
+  return useMemo(
+    () => ({ served, failedGroupVersions, answeredGroupVersions, loading, error }),
+    [served, failedGroupVersions, answeredGroupVersions, loading, error]
+  );
 }

@@ -131,6 +131,8 @@ describe('useKartaDefinitions', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.crdMissing).toBe(true);
+    // The stale list is still served, but it no longer proves the CRD is there.
+    expect(result.current.installed).toBe(false);
     expect(result.current.definitions).toEqual([{ karta: catalogDeployment, origin: 'catalog' }]);
   });
 
@@ -154,5 +156,27 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error?.message).toBe('wasm not loaded');
     expect(result.current.definitions).toEqual([]);
+  });
+
+  it('reads the catalog again and clears its error when the attempt changes', async () => {
+    listCatalog.mockReset();
+    listCatalog
+      .mockRejectedValueOnce(new Error('engine failed'))
+      .mockResolvedValue([karta('catalog-deployment', deploymentGVK)]);
+    useListMock.mockReturnValue([[], null]);
+
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useKartaDefinitions('cluster-a', attempt),
+      { initialProps: { attempt: 0 } }
+    );
+    await waitFor(() => expect(result.current.error?.message).toBe('engine failed'));
+
+    rerender({ attempt: 0 });
+    expect(listCatalog).toHaveBeenCalledTimes(1);
+
+    rerender({ attempt: 1 });
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(listCatalog).toHaveBeenCalledTimes(2);
+    expect(result.current.definitions).toHaveLength(1);
   });
 });

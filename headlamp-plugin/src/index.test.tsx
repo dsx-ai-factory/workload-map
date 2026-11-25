@@ -55,4 +55,13 @@ describe('plugin registration', () => {
       expect.objectContaining({ name: 'karta-workloads', url: '/karta/workloads' })
     );
   });
+
+  it('registers the definitions route and its sidebar entry', () => {
+    expect(registerRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/karta/definitions', exact: true })
+    );
+    expect(registerSidebarEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'karta-definitions', url: '/karta/definitions' })
+    );
+  });
 });

@@ -2,18 +2,31 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { useEffect, useState } from 'react';
-import { Definition, KartaCR, mergeDefinitions } from '../../lib/karta/definitions';
+import {
+  Definition,
+  KartaCR,
+  listDefinitions,
+  ListedDefinition,
+  mergeDefinitions,
+} from '../../lib/karta/definitions';
 import { Karta } from '../../lib/karta/karta.types';
 import { listCatalog } from '../../lib/karta/kartaUtil';
 
 export interface UseKartaDefinitionsResult {
+  // What workloads are read through: one definition per root kind.
   definitions: Definition[];
+  // Every definition with its status, including the ones `definitions` hides.
+  listed: ListedDefinition[];
   installed: boolean;
   crdMissing: boolean;
   // Whether definitions are usable at all. The catalog alone satisfies that:
   // cluster CRs refine it, so waiting on them would block what is already
   // usable, and an unreachable cluster held the table for 7.3s that way.
   loading: boolean;
+  // True until the cluster's own list has answered or failed. The catalog is
+  // usable before then, but its definitions read as active only because the
+  // cluster CRs that could override them have not arrived.
+  statusPending: boolean;
   error: Error | null;
 }
 
@@ -31,6 +44,7 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
   useEffect(() => {
     let cancelled = false;
     setCatalogError(null);
+    setCatalogLoading(true);
 
     listCatalog()
       .then(list => {
@@ -72,9 +86,11 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
 
   return {
     definitions: mergeDefinitions(catalog, clusterDefinitions),
+    listed: listDefinitions(catalog, clusterDefinitions),
     installed,
     crdMissing,
     loading: catalogLoading,
+    statusPending: clusterKartas === null && !clusterError,
     error: catalogError ?? (clusterError && !crdMissing ? clusterError : null),
   };
 }

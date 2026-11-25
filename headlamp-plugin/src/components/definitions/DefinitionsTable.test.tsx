@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 NVIDIA Corporation
+
+import { render } from '@testing-library/react';
+import { useContext } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { clustersRef, tableProps, seenDiscovery } = vi.hoisted(() => ({
+  clustersRef: { current: ['a'] as string[] },
+  tableProps: [] as any[],
+  seenDiscovery: [] as any[],
+}));
+
+vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({ DateLabel: () => null }));
+vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
+  K8s: { crd: { makeCustomResourceClass: vi.fn() } },
+}));
+vi.mock('../dataTable/cells/InstancesCell', () => ({ InstancesCell: () => null }));
+vi.mock('../dataTable/cells/StatusCell', () => ({ StatusCell: () => null }));
+vi.mock('../dataTable/SelectFilter', () => ({ SelectFilter: () => null }));
+vi.mock('../dataTable/DataTable', () => ({
+  DataTable: (props: any) => {
+    tableProps.push(props);
+    // What a cell inside the real table would read.
+    seenDiscovery.push(useContext(DiscoveryContext));
+    return null;
+  },
+}));
+
+import { DefinitionsTable } from './DefinitionsTable';
+import { DiscoveryContext } from './DiscoveryContext';
+
+const columnIds = () => tableProps[tableProps.length - 1].columns.map((c: any) => c.id);
+
+beforeEach(() => {
+  tableProps.length = 0;
+  seenDiscovery.length = 0;
+  clustersRef.current = ['a'];
+});
+
+describe('DefinitionsTable', () => {
+  it('shows the cluster column only when several clusters are selected', () => {
+    const { rerender } = render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    expect(columnIds()).not.toContain('cluster');
+
+    clustersRef.current = ['a', 'b'];
+    rerender(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    expect(columnIds().slice(0, 2)).toEqual(['name', 'cluster']);
+  });
+
+  it('asks for a cluster instead of claiming there are no definitions', () => {
+    clustersRef.current = [];
+    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    expect(tableProps[tableProps.length - 1].emptyMessage).toBe(
+      'Select a cluster to list definitions.'
+    );
+  });
+
+  it('says there are no definitions when a cluster is selected and none came back', () => {
+    clustersRef.current = ['a'];
+    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    expect(tableProps[tableProps.length - 1].emptyMessage).toBe('No definitions found.');
+  });
+
+  it('gives the cells of the table the discovery of every cluster', () => {
+    const discovery = { a: { served: new Map(), loading: false } as any };
+    render(<DefinitionsTable rows={[]} discoveryByCluster={discovery} showOrigin />);
+    expect(seenDiscovery[seenDiscovery.length - 1]).toBe(discovery);
+  });
+
+  it('hands the table its rows, state and defaults', () => {
+    const rows = [{ id: 'r' } as any];
+    render(
+      <DefinitionsTable
+        rows={rows}
+        discoveryByCluster={{}}
+        showOrigin
+        loading
+        errorMessage="boom"
+      />
+    );
+    expect(tableProps[tableProps.length - 1]).toMatchObject({
+      id: 'karta-definitions',
+      data: rows,
+      loading: true,
+      errorMessage: 'boom',
+      initialSortColumnId: 'name',
+      initialSortDesc: false,
+    });
+  });
+});

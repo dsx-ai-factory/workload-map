@@ -74,8 +74,18 @@ queries. [alerting-rules.yaml](alerting-rules.yaml) is an optional example alert
 for an observation failure lasting five minutes. Neither file is needed by the
 two main dashboards. Both use native Prometheus rule syntax; for Prometheus
 Operator, put their `groups` under a selected `PrometheusRule`'s `spec.groups`.
-For GPUs shared through a KAI Scheduler reservation Pod, see
-[kai/README.md](kai/README.md).
+For GPUs shared through a KAI Scheduler reservation Pod, both dashboards
+include an optional collapsed `KAI SHARED GPUS` section at the bottom. Default
+panels keep querying raw metrics and do not depend on those rules. When the KAI
+label rules and recording rules in [kai/README.md](kai/README.md) are installed,
+expanding `KAI SHARED GPUS` in Overview shows shared physical GPUs counted once
+per cluster and UUID, active consumer workloads and Pods (excluding reservation
+Pods), whole-device utilization alongside estimated equal shares, and mapping
+diagnostics. Selecting a consumer workload opens Structure, where
+`KAI SHARED GPUS` shows per-Pod mappings, group consumer counts across peer
+workloads, and histories. Keep `GPU device` set to `All` in Overview when
+filtering `namespace` to tenant namespaces so shared devices reported under
+`kai-resource-reservation` and unmapped consumer groups remain included.
 
 If provisioning through Kubernetes, use one ConfigMap per dashboard. The pair
 exceeds the 1 MiB ConfigMap limit. Use server-side apply for these large JSON

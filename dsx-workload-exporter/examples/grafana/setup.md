@@ -198,6 +198,33 @@ it to `exported_namespace`, select that label in the dashboard. A successful
 scrape without Pod UIDs cannot populate GPU attribution. DRA installations must
 also emit Pod UIDs; ResourceClaim labels alone are insufficient.
 
+## KAI shared GPUs (optional)
+
+Default dashboard panels need no recording rules. When KAI Scheduler shares a
+physical GPU across fractional consumer Pods through a reservation Pod in
+`kai-resource-reservation`, enable the optional `KAI SHARED GPUS` collapsed
+section in both dashboards with three steps:
+
+1. Configure `gpu_group`, `gpu_uuid`, `node` and optional `pod_phase` under
+   `exporter.metrics.labelRules` in the Karta Helm values, keeping
+   `kai-resource-reservation` in `exporter.selection.namespaceSelector` and
+   `core-pod-v1` enabled under `exporter.kartaDefinitionSource.catalog`. Copy
+   the exact CEL expressions from
+   [kai/README.md](kai/README.md#exporter-configuration).
+2. Install [`kai/shared-gpu-rules.yaml`](kai/shared-gpu-rules.yaml) for an
+   unlabeled single-cluster backend, or
+   [`kai/shared-gpu-rules.cluster.yaml`](kai/shared-gpu-rules.cluster.yaml) when
+   metrics carry a `cluster` label. With Prometheus Operator, place the file's
+   `groups` under `spec.groups` of a `PrometheusRule` carrying your rule
+   selector label (such as `release: prometheus`). Load only one of the two
+   files.
+3. Keep the Grafana Prometheus datasource HTTP method set to `POST`, keep the
+   dashboard UIDs unchanged so consumer workload links open Structure, and keep
+   `GPU device` set to `All` in Overview when filtering `namespace` to tenant
+   namespaces. Expand `KAI SHARED GPUS` at the bottom of Overview and Structure
+   to inspect shared physical GPUs, whole-device readings, estimated equal
+   shares and mapping diagnostics.
+
 ## Grafana and verification
 
 For an independently managed Grafana datasource, set its HTTP method to POST

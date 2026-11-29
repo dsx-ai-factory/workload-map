@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { InfoTooltip } from './InfoTooltip';
+import { InfoNote, InfoTooltip, LoadingDots } from './InfoTooltip';
 
 describe('InfoTooltip', () => {
   it('puts its content in a labelled tab stop that explains itself', () => {
@@ -200,5 +200,22 @@ describe('InfoTooltip', () => {
     const press = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
     screen.getByRole('button').dispatchEvent(press);
     expect(press.defaultPrevented).toBe(true);
+  });
+});
+
+describe('InfoNote', () => {
+  it('is an icon alone, named by its label and described by the tooltip', () => {
+    render(<InfoNote label="Not installed" tooltip="No CRD" />);
+    const note = screen.getByRole('button', { name: 'Not installed', description: 'No CRD' });
+    expect(note.getAttribute('tabindex')).toBe('0');
+    expect(note.textContent).toBe('');
+  });
+});
+
+describe('LoadingDots', () => {
+  it('is a status named loading, with the reason as hover text', () => {
+    render(<LoadingDots reason="Waiting for something" />);
+    const dots = screen.getByRole('status', { name: 'loading' });
+    expect(dots.getAttribute('title')).toBe('Waiting for something');
   });
 });

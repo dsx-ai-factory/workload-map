@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { GroupVersionKind } from '../../lib/karta/karta.types';
 
 export interface ServedKind {
@@ -17,6 +17,9 @@ export interface UseServedKindsResult {
   // Group/versions that did not answer, so a kind missing from `served` can be
   // told from one the cluster does not have.
   failedGroupVersions: Set<string>;
+  // Group/versions that answered, served or not, so a kind can settle before
+  // the slowest group/version does.
+  answeredGroupVersions: Set<string>;
   loading: boolean;
   error: Error | null;
 }
@@ -32,6 +35,39 @@ export function servedKindKey(group: string, version: string, kind: string): str
   return `${groupVersionOf(group, version)}/${kind}`;
 }
 
+// What discovery says about one kind on one cluster: not known yet, failed, not
+// served there, or served with the plural and scope the list needs.
+export type KindDiscovery =
+  | { phase: 'loading' | 'missing' }
+  // Forbidden when the cluster refused the discovery request: the user's
+  // permissions, not a fault.
+  | { phase: 'failed'; forbidden: boolean }
+  | { phase: 'served'; served: ServedKind };
+
+export function kindDiscovery(
+  discovery: UseServedKindsResult | undefined,
+  kind: GroupVersionKind
+): KindDiscovery {
+  const groupVersion = groupVersionOf(kind.group, kind.version);
+  if (discovery?.error || discovery?.failedGroupVersions.has(groupVersion)) {
+    const status = (discovery.error as (Error & { status?: number }) | null)?.status;
+    return { phase: 'failed', forbidden: status === 403 };
+  }
+  if (!discovery) {
+    return { phase: 'loading' };
+  }
+  const served = discovery.served?.get(servedKindKey(kind.group, kind.version, kind.kind));
+  if (served) {
+    return { phase: 'served', served };
+  }
+  // Its own group/version answering settles it, whatever the others are doing.
+  // One nobody has answered yet, such as a group/version a new definition just
+  // named, is not missing even while the hook has not started asking about it.
+  return discovery.answeredGroupVersions.has(groupVersion)
+    ? { phase: 'missing' }
+    : { phase: 'loading' };
+}
+
 interface ApiGroupList {
   groups?: { versions?: { groupVersion?: string }[] }[];
 }
@@ -39,6 +75,10 @@ interface ApiGroupList {
 interface ApiResourceList {
   resources?: { name?: string; kind?: string; namespaced?: boolean }[];
 }
+
+// Longer than a healthy cluster needs and far shorter than the client's
+// default, so a request that hangs ends as an error instead of endless dots.
+const DISCOVERY_TIMEOUT_MS = 15000;
 
 function discoveryPath(groupVersion: string): string {
   // The core group is served at /api/v1; every other group lives under /apis.
@@ -49,7 +89,12 @@ function discoveryPath(groupVersion: string): string {
 // because requesting the resource list of a group it does not serve is itself
 // a 404.
 async function fetchGroupVersions(cluster: string): Promise<Set<string>> {
-  const groupList = (await ApiProxy.request('/apis', { cluster }, false, true)) as ApiGroupList;
+  const groupList = (await ApiProxy.request(
+    '/apis',
+    { cluster, timeout: DISCOVERY_TIMEOUT_MS },
+    false,
+    true
+  )) as ApiGroupList;
   const servedGroupVersions = new Set<string>(['v1']);
   for (const group of groupList.groups ?? []) {
     for (const version of group.versions ?? []) {
@@ -77,7 +122,7 @@ async function fetchResources(
   try {
     list = (await ApiProxy.request(
       discoveryPath(groupVersion),
-      { cluster },
+      { cluster, timeout: DISCOVERY_TIMEOUT_MS },
       false,
       true
     )) as ApiResourceList;
@@ -170,10 +215,13 @@ function requestGroupVersions(runCache: DiscoveryCache, cluster: string): GroupV
 // kubeflow.org/v1 is served, but MPIJob lives in v2beta1.
 export function useServedKinds(
   cluster: string,
-  kinds: (GroupVersionKind | undefined)[]
+  kinds: (GroupVersionKind | undefined)[],
+  // Bumped by the caller to discover again from scratch.
+  attempt = 0
 ): UseServedKindsResult {
   const [served, setServed] = useState<Map<string, ServedKind> | null>(null);
   const [failedGroupVersions, setFailedGroupVersions] = useState<Set<string>>(new Set());
+  const [answeredGroupVersions, setAnsweredGroupVersions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   // Bumped when an absent group's answer expires, to re-run the effect while
@@ -214,6 +262,7 @@ export function useServedKinds(
       cache.current = newCache(cluster);
       setServed(null);
       setFailedGroupVersions(new Set());
+      setAnsweredGroupVersions(new Set());
     }
     setError(null);
 
@@ -234,6 +283,15 @@ export function useServedKinds(
       setLoading(false);
       return;
     }
+
+    // Group/versions the cluster answered: resolved, or listed as not served.
+    const publish = () => {
+      if (!cancelled) {
+        setServed(new Map(runCache.served));
+        setFailedGroupVersions(new Set(runCache.failed));
+        setAnsweredGroupVersions(new Set([...runCache.asked, ...runCache.missing.keys()]));
+      }
+    };
 
     const wanted = requested.split(',');
     const scheduleRecheck = () => {
@@ -257,8 +315,7 @@ export function useServedKinds(
       );
     });
     if (outstanding.length === 0) {
-      setServed(new Map(runCache.served));
-      setFailedGroupVersions(new Set(runCache.failed));
+      publish();
       setLoading(false);
       scheduleRecheck();
       return cleanup;
@@ -306,7 +363,9 @@ export function useServedKinds(
         outstanding.map(groupVersion => {
           const inFlight = runCache.pending.get(groupVersion);
           if (inFlight) {
-            return inFlight;
+            // Every run publishes for itself: the run that started the request
+            // may be cancelled by now, and its publish would then do nothing.
+            return inFlight.then(publish);
           }
           // A group the cluster does not serve is answered too: it contributes
           // no kinds, and asking would be the 404 this exists to avoid.
@@ -320,6 +379,7 @@ export function useServedKinds(
               runCache.failed.delete(groupVersion);
               runCache.missing.set(groupVersion, Date.now());
             }
+            publish();
             return Promise.resolve();
           }
           // Listed now, so no longer absent, even if its resources fail below.
@@ -340,14 +400,13 @@ export function useServedKinds(
             }
           });
           runCache.pending.set(groupVersion, resolving);
-          return resolving;
+          return resolving.then(publish);
         })
       );
     })()
       .then(() => {
         if (!cancelled) {
-          setServed(new Map(runCache.served));
-          setFailedGroupVersions(new Set(runCache.failed));
+          publish();
           scheduleRecheck();
         }
       })
@@ -363,7 +422,12 @@ export function useServedKinds(
       });
 
     return cleanup;
-  }, [cluster, requested, recheck]);
+  }, [cluster, requested, recheck, attempt]);
 
-  return { served, failedGroupVersions, loading, error };
+  // Changes identity only when one of the five does, so a caller can depend on
+  // the object whole instead of naming each field.
+  return useMemo(
+    () => ({ served, failedGroupVersions, answeredGroupVersions, loading, error }),
+    [served, failedGroupVersions, answeredGroupVersions, loading, error]
+  );
 }

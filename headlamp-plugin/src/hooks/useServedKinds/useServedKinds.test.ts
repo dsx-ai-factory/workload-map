@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({ ApiProxy: { request } }));
 
-import { groupVersionOf, servedKindKey, useServedKinds } from './useServedKinds';
+import { groupVersionOf, kindDiscovery, servedKindKey, useServedKinds } from './useServedKinds';
 
 const apps = { group: 'apps', version: 'v1', kind: 'Deployment' };
 const pod = { group: '', version: 'v1', kind: 'Pod' };
@@ -108,9 +108,9 @@ describe('useServedKinds', () => {
     );
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.served?.get(servedKindKey('milvus.io', 'v1beta1', 'Milvus'))?.plural).toBe(
-      'milvuses'
-    );
+    expect(
+      result.current.served?.get(servedKindKey('milvus.io', 'v1beta1', 'Milvus'))?.plural
+    ).toBe('milvuses');
   });
 
   // Plurals and scope are answered per cluster, so one cluster's answers must
@@ -122,12 +122,22 @@ describe('useServedKinds', () => {
       initialProps: { cluster: 'cluster-a' },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(request).toHaveBeenCalledWith('/apis', { cluster: 'cluster-a' }, false, true);
+    expect(request).toHaveBeenCalledWith(
+      '/apis',
+      { cluster: 'cluster-a', timeout: 15000 },
+      false,
+      true
+    );
 
     rerender({ cluster: 'cluster-b' });
 
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('/apis', { cluster: 'cluster-b' }, false, true)
+      expect(request).toHaveBeenCalledWith(
+        '/apis',
+        { cluster: 'cluster-b', timeout: 15000 },
+        false,
+        true
+      )
     );
   });
 
@@ -238,7 +248,9 @@ describe('useServedKinds', () => {
     mockDiscovery();
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
     const callsAfterFirst = request.mock.calls.map(call => call[0]);
@@ -278,7 +290,9 @@ describe('useServedKinds', () => {
     });
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(1));
 
@@ -318,7 +332,9 @@ describe('useServedKinds', () => {
     const task = { group: 'example.org', version: 'v1', kind: 'Task' };
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
@@ -353,13 +369,17 @@ describe('useServedKinds', () => {
     const task = { group: 'example.org', version: 'v1', kind: 'Task' };
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     apisFails = true;
     rerender({ kinds: [apps, task] });
-    await waitFor(() => expect(result.current.failedGroupVersions.has('example.org/v1')).toBe(true));
+    await waitFor(() =>
+      expect(result.current.failedGroupVersions.has('example.org/v1')).toBe(true)
+    );
 
     expect(result.current.error).toBeNull();
     expect(result.current.served?.has(servedKindKey('apps', 'v1', 'Deployment'))).toBe(true);
@@ -466,17 +486,23 @@ describe('useServedKinds', () => {
     const task = { group: 'example.org', version: 'v1', kind: 'Task' };
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     apisFails = true;
     rerender({ kinds: [apps, task] });
-    await waitFor(() => expect(result.current.failedGroupVersions.has('example.org/v1')).toBe(true));
+    await waitFor(() =>
+      expect(result.current.failedGroupVersions.has('example.org/v1')).toBe(true)
+    );
 
     apisFails = false;
     rerender({ kinds: [apps, task, pod] });
-    await waitFor(() => expect(result.current.served?.has(servedKindKey('', 'v1', 'Pod'))).toBe(true));
+    await waitFor(() =>
+      expect(result.current.served?.has(servedKindKey('', 'v1', 'Pod'))).toBe(true)
+    );
 
     expect(result.current.failedGroupVersions.size).toBe(0);
   });
@@ -485,12 +511,16 @@ describe('useServedKinds', () => {
     mockDiscovery();
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps, rayJob] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps, rayJob] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     rerender({ kinds: [apps, rayJob, pod] });
-    await waitFor(() => expect(result.current.served?.has(servedKindKey('', 'v1', 'Pod'))).toBe(true));
+    await waitFor(() =>
+      expect(result.current.served?.has(servedKindKey('', 'v1', 'Pod'))).toBe(true)
+    );
 
     // Nothing newly requested can be missing, so /apis is not read again.
     expect(request.mock.calls.filter(call => call[0] === '/apis')).toHaveLength(1);
@@ -608,7 +638,9 @@ describe('useServedKinds', () => {
       });
 
       const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-        initialProps: { kinds: [apps, rayJob] as ({ group: string; version: string; kind: string } | undefined)[] },
+        initialProps: {
+          kinds: [apps, rayJob] as ({ group: string; version: string; kind: string } | undefined)[],
+        },
       });
       await waitFor(() => expect(result.current.loading).toBe(false));
       expect(result.current.served?.has(servedKindKey('ray.io', 'v1', 'RayJob'))).toBe(false);
@@ -645,7 +677,9 @@ describe('useServedKinds', () => {
     });
 
     const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
-      initialProps: { kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[] },
+      initialProps: {
+        kinds: [apps] as ({ group: string; version: string; kind: string } | undefined)[],
+      },
     });
     await waitFor(() => expect(result.current.error?.message).toBe('api hiccup'));
 
@@ -747,5 +781,147 @@ describe('groupVersionOf', () => {
   it('is the group/version of the key servedKindKey builds', () => {
     expect(servedKindKey('apps', 'v1', 'Deployment')).toBe('apps/v1/Deployment');
     expect(servedKindKey('', 'v1', 'Pod')).toBe('v1/Pod');
+  });
+});
+
+describe('kindDiscovery', () => {
+  const answered = {
+    served: new Map([
+      [servedKindKey('apps', 'v1', 'Deployment'), { plural: 'deployments', namespaced: true }],
+    ]),
+    failedGroupVersions: new Set<string>(),
+    answeredGroupVersions: new Set(['v1', 'apps/v1']),
+    loading: false,
+    error: null,
+  };
+
+  it('is loading until the cluster has answered', () => {
+    const unanswered = { ...answered, served: null, answeredGroupVersions: new Set<string>() };
+    expect(kindDiscovery(undefined, apps)).toEqual({ phase: 'loading' });
+    expect(kindDiscovery(unanswered, apps)).toEqual({ phase: 'loading' });
+    expect(kindDiscovery({ ...unanswered, loading: true }, pod)).toEqual({ phase: 'loading' });
+  });
+
+  it('reports the served entry of the kind once answered', () => {
+    expect(kindDiscovery(answered, apps)).toEqual({
+      phase: 'served',
+      served: { plural: 'deployments', namespaced: true },
+    });
+  });
+
+  it('reports a kind the cluster does not serve as missing', () => {
+    expect(kindDiscovery(answered, pod)).toEqual({ phase: 'missing' });
+  });
+
+  it('reports a failed discovery as failed, even while it is still loading', () => {
+    expect(
+      kindDiscovery({ ...answered, error: new Error('apis down'), loading: true }, apps)
+    ).toEqual({
+      phase: 'failed',
+      forbidden: false,
+    });
+  });
+
+  it('tells a discovery the cluster refused from one that broke', () => {
+    const refused = Object.assign(new Error('forbidden'), { status: 403 });
+    expect(kindDiscovery({ ...answered, error: refused }, apps)).toEqual({
+      phase: 'failed',
+      forbidden: true,
+    });
+    const broken = Object.assign(new Error('bad gateway'), { status: 502 });
+    expect(kindDiscovery({ ...answered, error: broken }, apps)).toEqual({
+      phase: 'failed',
+      forbidden: false,
+    });
+  });
+
+  it('settles a kind as soon as its own group/version answered, while others still load', () => {
+    const partial = {
+      ...answered,
+      loading: true,
+      answeredGroupVersions: new Set(['v1', 'apps/v1']),
+    };
+    expect(kindDiscovery(partial, apps).phase).toBe('served');
+    expect(kindDiscovery(partial, pod)).toEqual({ phase: 'missing' });
+    expect(kindDiscovery(partial, rayJob)).toEqual({ phase: 'loading' });
+  });
+
+  it('keeps a kind loading while its group/version is not answered, even when not loading', () => {
+    // A new definition names a group/version the hook has not started asking about.
+    const idle = { ...answered, answeredGroupVersions: new Set(['v1']) };
+    expect(kindDiscovery(idle, rayJob)).toEqual({ phase: 'loading' });
+    expect(kindDiscovery(idle, pod)).toEqual({ phase: 'missing' });
+  });
+
+  it('fails only the kinds of the group/version that did not answer', () => {
+    const partial = { ...answered, failedGroupVersions: new Set(['apps/v1']) };
+    expect(kindDiscovery(partial, apps)).toEqual({ phase: 'failed', forbidden: false });
+    expect(kindDiscovery(partial, pod)).toEqual({ phase: 'missing' });
+  });
+});
+
+describe('useServedKinds result', () => {
+  it('keeps the same object between renders until an answer changes', async () => {
+    mockDiscovery();
+    const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+      initialProps: { kinds: [apps] },
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const settled = result.current;
+
+    // The caller rebuilds its kinds array every render; the answers do not change.
+    rerender({ kinds: [apps] });
+    expect(result.current).toBe(settled);
+  });
+});
+
+describe('useServedKinds progress and timeout', () => {
+  beforeEach(() => {
+    request.mockReset();
+  });
+
+  it('publishes each group/version as it answers, before the slowest one', async () => {
+    let releaseSlow: (value: unknown) => void = () => {};
+    request.mockImplementation((path: string) => {
+      switch (path) {
+        case '/apis':
+          return Promise.resolve({
+            groups: [
+              { versions: [{ groupVersion: 'apps/v1' }] },
+              { versions: [{ groupVersion: 'ray.io/v1' }] },
+            ],
+          });
+        case '/apis/apps/v1':
+          return Promise.resolve({
+            resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+          });
+        default:
+          return new Promise(resolve => {
+            releaseSlow = resolve;
+          });
+      }
+    });
+
+    const { result } = renderHook(() => useServedKinds('cluster-a', [apps, rayJob]));
+
+    await waitFor(() => expect(result.current.answeredGroupVersions.has('apps/v1')).toBe(true));
+    expect(result.current.loading).toBe(true);
+    expect(kindDiscovery(result.current, apps).phase).toBe('served');
+    expect(kindDiscovery(result.current, rayJob).phase).toBe('loading');
+
+    releaseSlow({ resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }] });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(kindDiscovery(result.current, rayJob).phase).toBe('served');
+  });
+
+  it('gives every discovery request a short timeout', async () => {
+    mockDiscovery();
+    const { result } = renderHook(() => useServedKinds('cluster-a', [apps]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(request.mock.calls.length).toBeGreaterThan(1);
+    for (const call of request.mock.calls) {
+      expect(call[1]).toEqual({ cluster: 'cluster-a', timeout: 15000 });
+    }
   });
 });

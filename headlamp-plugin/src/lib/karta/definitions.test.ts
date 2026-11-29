@@ -7,7 +7,8 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { crd: { makeCustomResourceClass: vi.fn(() => ({ useList: vi.fn() })) } },
 }));
 
-import { listDefinitions, mergeDefinitions, namedRootKind, rootGVKKey } from './definitions';
+import { listDefinitions, mergeDefinitions, namedRootKind } from './definitions';
+import { gvkKey } from './gvkKey';
 import type { Karta } from './karta.types';
 
 function karta(
@@ -38,37 +39,13 @@ describe('namedRootKind', () => {
   });
 });
 
-describe('rootGVKKey', () => {
+describe('gvkKey', () => {
   it('formats the key from the root component kind', () => {
-    expect(rootGVKKey(karta('deployment', deploymentGVK))).toBe('apps/v1, Kind=Deployment');
-  });
-
-  it('has no key when the root component has no kind', () => {
-    expect(rootGVKKey(karta('no-kind'))).toBeNull();
-  });
-
-  // The CRD does not require spec, so a Karta applied while the validating
-  // webhook is down reaches the plugin without one.
-  it('has no key, rather than throwing, when the Karta has no spec at all', () => {
-    const specless = {
-      apiVersion: 'run.ai/v1alpha1',
-      kind: 'Karta',
-      metadata: { name: 'specless' },
-    };
-
-    expect(rootGVKKey(specless as Karta)).toBeNull();
-  });
-
-  it('has no key when the root kind is missing a version', () => {
-    expect(
-      rootGVKKey(karta('no-version', { group: 'apps', version: '', kind: 'Deployment' }))
-    ).toBeNull();
+    expect(gvkKey(deploymentGVK)).toBe('apps/v1, Kind=Deployment');
   });
 
   it('keys a core kind, whose group is empty', () => {
-    expect(rootGVKKey(karta('pod', { group: '', version: 'v1', kind: 'Pod' }))).toBe(
-      '/v1, Kind=Pod'
-    );
+    expect(gvkKey({ group: '', version: 'v1', kind: 'Pod' })).toBe('/v1, Kind=Pod');
   });
 });
 

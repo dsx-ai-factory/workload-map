@@ -41,11 +41,6 @@ export function namedRootKind(karta: Karta): GroupVersionKind | null {
   return kind;
 }
 
-export function rootGVKKey(karta: Karta): string | null {
-  const kind = namedRootKind(karta);
-  return kind && gvkKey(kind);
-}
-
 // The definition each workload type is read through: one per root GVK, a
 // cluster definition winning over a catalog one. It selects from listDefinitions
 // so the table of definitions and the workloads cannot disagree on which one

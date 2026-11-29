@@ -39,8 +39,8 @@ import { servedKindKey } from '../../hooks/useServedKinds/useServedKinds';
 import { buildDefinitionColumns } from './columns';
 import { DiscoveryContext } from './DiscoveryContext';
 
-const ids = (showOrigin: boolean, showCluster: boolean) =>
-  buildDefinitionColumns({ showOrigin, showCluster }).map(c => c.id);
+const ids = (hasKartaCRD: boolean, showCluster: boolean) =>
+  buildDefinitionColumns({ hasKartaCRD, showCluster }).map(c => c.id);
 
 describe('buildDefinitionColumns', () => {
   it('keeps one fixed order for every combination of the optional columns', () => {
@@ -82,7 +82,7 @@ describe('instances column', () => {
     } as any);
 
   const renderCell = (discovery: Record<string, any> | undefined, original: any) => {
-    const column = buildDefinitionColumns({ showOrigin: true, showCluster: false }).find(
+    const column = buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(
       c => c.id === 'instances'
     )!;
     render(
@@ -150,7 +150,7 @@ describe('instances column', () => {
   });
 
   it("uses the discovery of the row's own cluster", () => {
-    const column = buildDefinitionColumns({ showOrigin: true, showCluster: false }).find(
+    const column = buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(
       c => c.id === 'instances'
     )!;
     render(
@@ -164,7 +164,7 @@ describe('instances column', () => {
   });
 
   it('follows discovery as it changes, for a cell element that is not rebuilt', () => {
-    const column = buildDefinitionColumns({ showOrigin: true, showCluster: false }).find(
+    const column = buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(
       c => c.id === 'instances'
     )!;
     // The same element on both renders, as a memoised table keeps it.
@@ -177,20 +177,13 @@ describe('instances column', () => {
     expect(instancesProps[instancesProps.length - 1].discovery).toEqual({ phase: 'missing' });
   });
 
-  it('changes its accessor value with whatever the cell shows, so a memoised table re-renders it', () => {
-    const column = buildDefinitionColumns({ showOrigin: true, showCluster: false }).find(
+  it('uses the row key as its accessor value, so a memoised table re-renders the cell with it', () => {
+    const column = buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(
       c => c.id === 'instances'
     )!;
-    const value = (over: Record<string, unknown> = {}) => column.accessorFn!(row(over) as any);
-    const base = value();
-    expect(value()).toBe(base);
-    expect(value({ cluster: 'c2' })).not.toBe(base);
-    expect(value({ kind: { ...kind, kind: 'Bar' } })).not.toBe(base);
-    expect(value({ kind: { ...kind, group: 'y' } })).not.toBe(base);
-    expect(value({ kind: { ...kind, version: 'v2' } })).not.toBe(base);
-    expect(value({ status: 'pending' })).not.toBe(base);
-    expect(value({ status: 'inactive', inactiveReason: 'overridden' })).not.toBe(base);
-    expect(value({ kind: null })).not.toBe(base);
+    expect(column.accessorFn!(row({ instancesKey: 'c1/x/v1/Foo/active/' }) as any)).toBe(
+      'c1/x/v1/Foo/active/'
+    );
   });
 
   it('does not count an overridden definition, and says where its count is', () => {
@@ -270,7 +263,7 @@ describe('ready and age columns in a table', () => {
     const table = useMaterialReactTable({
       data: rows,
       columns: buildDefinitionColumns({
-        showOrigin: true,
+        hasKartaCRD: true,
         showCluster: false,
       }) as any,
       initialState: { sorting, columnFilters },
@@ -310,7 +303,7 @@ describe('ready and age columns in a table', () => {
 
 describe('ready and age cells and accessors', () => {
   const column = (id: string) =>
-    buildDefinitionColumns({ showOrigin: true, showCluster: false }).find(c => c.id === id)!;
+    buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(c => c.id === id)!;
   const accessor = (id: string, row: object) => (column(id).accessorFn as any)(row);
   const renderCell = (id: string, original: object) =>
     render(column(id).Cell!({ row: { original } } as any) as any);

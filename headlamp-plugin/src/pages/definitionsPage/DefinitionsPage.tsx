@@ -6,6 +6,7 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import { DefinitionsTable } from '../../components/definitions/DefinitionsTable';
 import { useDefinitionRows } from '../../hooks/useDefinitionRows/useDefinitionRows';
+import { isForbidden } from '../../lib/karta/isForbidden';
 
 const FAILURE_MESSAGES = {
   definitions: { forbidden: 'Not allowed to list definitions for', other: 'Partial results for' },
@@ -18,20 +19,20 @@ const FAILURE_MESSAGES = {
 // Route target for /karta/definitions: one row per definition per selected
 // cluster.
 export function DefinitionsPage() {
-  const { rows, loading, failures, discoveryByCluster, showOrigin, retry, fetchers } =
+  const { rows, loading, failures, discoveryByCluster, hasKartaCRD, retry, fetchers } =
     useDefinitionRows();
 
   // As in Headlamp's own lists, a 403 is the user's permissions, not a fault.
   const alerts = failures.map(failure => ({
     ...failure,
-    forbidden: (failure.error as Error & { status?: number }).status === 403,
+    forbidden: isForbidden(failure.error),
   }));
 
   return (
     <SectionBox title={<SectionHeader title="Definitions" headerStyle="main" />}>
       {fetchers}
       {alerts.map(({ cluster, scope, error, forbidden }) => (
-        <Alert key={cluster} severity={forbidden ? 'info' : 'warning'} sx={{ mb: 1 }}>
+        <Alert key={`${cluster}:${scope}`} severity={forbidden ? 'info' : 'warning'} sx={{ mb: 1 }}>
           {`${FAILURE_MESSAGES[scope][forbidden ? 'forbidden' : 'other']} cluster ${cluster}: ${
             error.message
           }`}
@@ -47,7 +48,7 @@ export function DefinitionsPage() {
       <DefinitionsTable
         rows={rows}
         discoveryByCluster={discoveryByCluster}
-        showOrigin={showOrigin}
+        hasKartaCRD={hasKartaCRD}
         loading={loading}
       />
     </SectionBox>

@@ -29,6 +29,9 @@ export interface DefinitionRow {
   // not applicable, whether or not an operator is installed or the cluster answers.
   ready: ReadyCondition;
   creationTimestamp: string;
+  // Everything the Instances cell shows depends on. The table re-renders a cell
+  // only when its column value changes, so a field the cell reads belongs here.
+  instancesKey: string;
 }
 
 export function buildDefinitionRow(
@@ -37,19 +40,30 @@ export function buildDefinitionRow(
   statusPending = false
 ): DefinitionRow {
   const structure = karta.spec?.structureDefinition;
+  const kind = namedRootKind(karta);
+  const settledStatus = statusPending ? 'pending' : status;
+  const settledReason = statusPending ? undefined : inactiveReason;
   return {
     id: `${cluster}/${origin}/${karta.metadata.name}`,
     cluster,
     name: karta.metadata.name,
     origin,
-    kind: namedRootKind(karta),
+    kind,
     components: [
       structure?.rootComponent?.name,
       ...(structure?.childComponents ?? []).map(c => c.name),
     ].filter((name): name is string => !!name),
-    status: statusPending ? 'pending' : status,
-    inactiveReason: statusPending ? undefined : inactiveReason,
+    status: settledStatus,
+    inactiveReason: settledReason,
     ready: origin === 'cluster' ? readyCondition(karta) : { state: 'not-applicable' },
     creationTimestamp: karta.metadata.creationTimestamp ?? '',
+    instancesKey: [
+      cluster,
+      kind?.group,
+      kind?.version,
+      kind?.kind,
+      settledStatus,
+      settledReason,
+    ].join('/'),
   };
 }

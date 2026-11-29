@@ -76,3 +76,37 @@ describe('buildDefinitionRow before the cluster definitions have arrived', () =>
     expect(buildDefinitionRow(definition('catalog'), 'c1', false).status).toBe('active');
   });
 });
+
+describe('instancesKey', () => {
+  it('changes with everything the Instances cell shows, and with nothing else', () => {
+    const base = buildDefinitionRow(definition('cluster'), 'c1');
+    const same = buildDefinitionRow(definition('cluster'), 'c1');
+    expect(same.instancesKey).toBe(base.instancesKey);
+
+    expect(buildDefinitionRow(definition('cluster'), 'c2').instancesKey).not.toBe(
+      base.instancesKey
+    );
+    expect(buildDefinitionRow(definition('cluster'), 'c1', true).instancesKey).not.toBe(
+      base.instancesKey
+    );
+    const overridden: ListedDefinition = {
+      ...definition('cluster'),
+      status: 'inactive',
+      inactiveReason: 'overridden',
+    };
+    expect(buildDefinitionRow(overridden, 'c1').instancesKey).not.toBe(base.instancesKey);
+    const otherKind: ListedDefinition = {
+      ...definition('cluster'),
+      rootKind: { group: 'x', version: 'v1', kind: 'Other' },
+      karta: {
+        ...definition('cluster').karta,
+        spec: {
+          structureDefinition: {
+            rootComponent: { name: 'o', kind: { group: 'x', version: 'v1', kind: 'Other' } },
+          },
+        },
+      },
+    };
+    expect(buildDefinitionRow(otherKind, 'c1').instancesKey).not.toBe(base.instancesKey);
+  });
+});

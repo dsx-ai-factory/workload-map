@@ -41,17 +41,17 @@ beforeEach(() => {
 
 describe('DefinitionsTable', () => {
   it('shows the cluster column only when several clusters are selected', () => {
-    const { rerender } = render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    const { rerender } = render(<DefinitionsTable rows={[]} discoveryByCluster={{}} hasKartaCRD />);
     expect(columnIds()).not.toContain('cluster');
 
     clustersRef.current = ['a', 'b'];
-    rerender(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    rerender(<DefinitionsTable rows={[]} discoveryByCluster={{}} hasKartaCRD />);
     expect(columnIds().slice(0, 2)).toEqual(['name', 'cluster']);
   });
 
   it('asks for a cluster instead of claiming there are no definitions', () => {
     clustersRef.current = [];
-    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} hasKartaCRD />);
     expect(tableProps[tableProps.length - 1].emptyMessage).toBe(
       'Select a cluster to list definitions.'
     );
@@ -59,19 +59,25 @@ describe('DefinitionsTable', () => {
 
   it('says there are no definitions when a cluster is selected and none came back', () => {
     clustersRef.current = ['a'];
-    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} showOrigin />);
+    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} hasKartaCRD />);
     expect(tableProps[tableProps.length - 1].emptyMessage).toBe('No definitions found.');
   });
 
   it('gives the cells of the table the discovery of every cluster', () => {
     const discovery = { a: { served: new Map(), loading: false } as any };
-    render(<DefinitionsTable rows={[]} discoveryByCluster={discovery} showOrigin />);
+    render(<DefinitionsTable rows={[]} discoveryByCluster={discovery} hasKartaCRD />);
     expect(seenDiscovery[seenDiscovery.length - 1]).toBe(discovery);
+  });
+
+  it('keys each row by its id, so a cell stays with the definition it shows', () => {
+    render(<DefinitionsTable rows={[]} discoveryByCluster={{}} hasKartaCRD />);
+    const { getRowId } = tableProps[tableProps.length - 1];
+    expect(getRowId({ id: 'c1/cluster/jobset' })).toBe('c1/cluster/jobset');
   });
 
   it('hands the table its rows, state and defaults', () => {
     const rows = [{ id: 'r' } as any];
-    render(<DefinitionsTable rows={rows} discoveryByCluster={{}} showOrigin loading />);
+    render(<DefinitionsTable rows={rows} discoveryByCluster={{}} hasKartaCRD loading />);
     expect(tableProps[tableProps.length - 1]).toMatchObject({
       id: 'karta-definitions',
       data: rows,

@@ -15,10 +15,10 @@ import type { DefinitionRow } from './definitionRow';
 import { DiscoveryContext } from './DiscoveryContext';
 
 export interface DefinitionColumnsContext {
-  // Every definition is a catalog one when the CRD is missing, so the Origin
-  // column would repeat the same value on each row, and the Ready column would
-  // say N/A on every one.
-  showOrigin: boolean;
+  // Whether any selected cluster has the Karta CRD. Without it every definition
+  // is a catalog one, so the Origin column would repeat the same value on each
+  // row, and the Ready column would say N/A on every one: both are left out.
+  hasKartaCRD: boolean;
   showCluster: boolean;
 }
 
@@ -66,7 +66,7 @@ export function buildDefinitionColumns(
       gridTemplate: 'auto',
     },
     ...(context.showCluster ? [clusterColumn<DefinitionRow>()] : []),
-    ...(context.showOrigin ? [originColumn] : []),
+    ...(context.hasKartaCRD ? [originColumn] : []),
     {
       id: 'kind',
       header: 'Workload Kind',
@@ -83,17 +83,9 @@ export function buildDefinitionColumns(
     {
       id: 'instances',
       header: 'Instances',
-      // Nothing to sort or filter on, but the table re-renders a cell only when
-      // this value changes, so it must change with everything the cell shows.
-      accessorFn: row =>
-        [
-          row.cluster,
-          row.kind?.group,
-          row.kind?.version,
-          row.kind?.kind,
-          row.status,
-          row.inactiveReason,
-        ].join('/'),
+      // Nothing to sort or filter on: the key only makes the table re-render the
+      // cell when something it shows changes.
+      accessorFn: row => row.instancesKey,
       enableSorting: false,
       enableColumnFilter: false,
       Cell: ({ row }) => {
@@ -118,7 +110,7 @@ export function buildDefinitionColumns(
       },
       gridTemplate: 'min-content',
     },
-    ...(context.showOrigin ? [readyColumn] : []),
+    ...(context.hasKartaCRD ? [readyColumn] : []),
     {
       id: 'age',
       header: 'Age',

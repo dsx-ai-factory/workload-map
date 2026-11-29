@@ -46,7 +46,6 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
   useEffect(() => {
     let cancelled = false;
     setCatalogError(null);
-    setCatalogLoading(true);
 
     listCatalog()
       .then(list => {

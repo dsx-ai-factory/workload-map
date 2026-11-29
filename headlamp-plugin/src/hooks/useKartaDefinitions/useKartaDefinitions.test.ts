@@ -213,6 +213,8 @@ describe('useKartaDefinitions', () => {
     expect(listCatalog).toHaveBeenCalledTimes(1);
 
     rerender({ attempt: 1 });
+    // The rows already shown stay while the catalog is read again.
+    expect(result.current.loading).toBe(false);
     await waitFor(() => expect(result.current.error).toBeNull());
     expect(listCatalog).toHaveBeenCalledTimes(2);
     expect(result.current.definitions).toHaveLength(1);

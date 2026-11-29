@@ -12,22 +12,22 @@ import { DiscoveryContext } from './DiscoveryContext';
 export interface DefinitionsTableProps {
   rows: DefinitionRow[] | null;
   discoveryByCluster: Record<string, ClusterDiscovery>;
-  showOrigin: boolean;
+  hasKartaCRD: boolean;
   loading?: boolean;
 }
 
 export function DefinitionsTable({
   rows,
   discoveryByCluster,
-  showOrigin,
+  hasKartaCRD,
   loading,
 }: DefinitionsTableProps) {
   const clusters = useClusters();
   const showCluster = clusters.length > 1;
 
   const columns = useMemo(
-    () => buildDefinitionColumns({ showOrigin, showCluster }),
-    [showOrigin, showCluster]
+    () => buildDefinitionColumns({ hasKartaCRD, showCluster }),
+    [hasKartaCRD, showCluster]
   );
 
   return (
@@ -36,6 +36,7 @@ export function DefinitionsTable({
         id="karta-definitions"
         data={rows}
         columns={columns}
+        getRowId={row => row.id}
         initialSortColumnId="name"
         initialSortDesc={false}
         loading={loading}

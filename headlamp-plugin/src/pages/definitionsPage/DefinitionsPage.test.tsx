@@ -28,7 +28,7 @@ const result = (overrides: object = {}) => ({
   loading: false,
   failures: [],
   discoveryByCluster: {},
-  showOrigin: true,
+  hasKartaCRD: true,
   retry: vi.fn(),
   fetchers: <span>fetchers</span>,
   ...overrides,
@@ -41,11 +41,11 @@ beforeEach(() => {
 
 describe('DefinitionsPage', () => {
   it('renders the fetchers and hands the table what the hook decided', () => {
-    useDefinitionRows.mockReturnValue(result({ showOrigin: false }));
+    useDefinitionRows.mockReturnValue(result({ hasKartaCRD: false }));
     render(<DefinitionsPage />);
     expect(screen.getByText('fetchers')).toBeTruthy();
     expect(screen.getByText('table')).toBeTruthy();
-    expect(tableProps[0]).toMatchObject({ showOrigin: false });
+    expect(tableProps[0]).toMatchObject({ hasKartaCRD: false });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -71,6 +71,22 @@ describe('DefinitionsPage', () => {
     expect(screen.getAllByText('Retry')).toHaveLength(1);
     fireEvent.click(screen.getByText('Retry'));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows both failures of one cluster, without a duplicate key', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    useDefinitionRows.mockReturnValue(
+      result({
+        failures: [
+          { cluster: 'a', scope: 'definitions', error: new Error('engine failed') },
+          { cluster: 'a', scope: 'instances', error: new Error('apis down') },
+        ],
+      })
+    );
+    render(<DefinitionsPage />);
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 
   it('words a discovery failure as an instances problem, not a definitions one', () => {

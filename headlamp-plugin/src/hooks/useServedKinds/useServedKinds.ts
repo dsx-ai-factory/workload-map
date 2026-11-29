@@ -3,6 +3,7 @@
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isForbidden } from '../../lib/karta/isForbidden';
 import { GroupVersionKind } from '../../lib/karta/karta.types';
 
 export interface ServedKind {
@@ -50,8 +51,7 @@ export function kindDiscovery(
 ): KindDiscovery {
   const groupVersion = groupVersionOf(kind.group, kind.version);
   if (discovery?.error || discovery?.failedGroupVersions.has(groupVersion)) {
-    const status = (discovery.error as (Error & { status?: number }) | null)?.status;
-    return { phase: 'failed', forbidden: status === 403 };
+    return { phase: 'failed', forbidden: isForbidden(discovery.error) };
   }
   if (!discovery) {
     return { phase: 'loading' };
@@ -216,7 +216,7 @@ function requestGroupVersions(runCache: DiscoveryCache, cluster: string): GroupV
 export function useServedKinds(
   cluster: string,
   kinds: (GroupVersionKind | undefined)[],
-  // Bumped by the caller to discover again from scratch.
+  // Bumped by the caller to discover again from scratch: the cache is dropped.
   attempt = 0
 ): UseServedKindsResult {
   const [served, setServed] = useState<Map<string, ServedKind> | null>(null);
@@ -235,15 +235,12 @@ export function useServedKinds(
   // in-flight promise per group/version, means a later run asks only about
   // what is new instead of repeating /apis and every group.
   const cache = useRef<DiscoveryCache>(newCache(''));
+  const lastAttempt = useRef(attempt);
 
   // The caller rebuilds its kinds array every render, so the effect keys off
   // the group/versions it needs rather than the array's identity.
   const requested = [
-    ...new Set(
-      kinds
-        .filter(kind => !!kind)
-        .map(kind => (kind.group ? `${kind.group}/${kind.version}` : kind.version))
-    ),
+    ...new Set(kinds.filter(kind => !!kind).map(kind => groupVersionOf(kind.group, kind.version))),
   ]
     .sort()
     .join(',');
@@ -257,7 +254,11 @@ export function useServedKinds(
       clearTimeout(timer);
     };
 
-    if (cache.current.cluster !== cluster) {
+    // A new attempt starts over, so a group answered as absent a moment ago is
+    // asked about again instead of waiting out its expiry.
+    const attemptChanged = lastAttempt.current !== attempt;
+    lastAttempt.current = attempt;
+    if (cache.current.cluster !== cluster || attemptChanged) {
       // Another cluster's answers describe different paths entirely.
       cache.current = newCache(cluster);
       setServed(null);

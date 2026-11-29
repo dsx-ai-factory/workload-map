@@ -616,6 +616,56 @@ describe('useServedKinds', () => {
     }
   });
 
+  it('discovers again from scratch when the attempt changes, even within the expiry of an absent group', async () => {
+    let groups = [{ versions: [{ groupVersion: 'apps/v1' }] }];
+    request.mockImplementation((path: string) => {
+      switch (path) {
+        case '/apis':
+          return Promise.resolve({ groups });
+        case '/apis/apps/v1':
+          return Promise.resolve({
+            resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+          });
+        case '/apis/ray.io/v1':
+          return Promise.resolve({
+            resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }],
+          });
+        default:
+          return Promise.reject(new Error(`unexpected request: ${path}`));
+      }
+    });
+
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useServedKinds('cluster-a', [apps, rayJob], attempt),
+      { initialProps: { attempt: 0 } }
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(kindDiscovery(result.current, rayJob).phase).toBe('missing');
+    const appsReads = () =>
+      request.mock.calls.filter(([requested]) => requested === '/apis/apps/v1').length;
+    expect(appsReads()).toBe(1);
+
+    // ray.io is installed a moment later, well inside the expiry of the answer.
+    groups = [...groups, { versions: [{ groupVersion: 'ray.io/v1' }] }];
+    rerender({ attempt: 1 });
+
+    await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('served'));
+    expect(appsReads()).toBe(2);
+  });
+
+  it('keeps the cache when the attempt stays the same', async () => {
+    mockDiscovery();
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useServedKinds('cluster-a', [apps], attempt),
+      { initialProps: { attempt: 3 } }
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const calls = request.mock.calls.length;
+    rerender({ attempt: 3 });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(request.mock.calls.length).toBe(calls);
+  });
+
   it('asks about an absent group again once its answer has expired', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -912,6 +962,62 @@ describe('useServedKinds progress and timeout', () => {
     releaseSlow({ resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }] });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(kindDiscovery(result.current, rayJob).phase).toBe('served');
+  });
+
+  it('ends a group request that timed out as a failed group, not as endless loading', async () => {
+    request.mockImplementation((path: string) => {
+      switch (path) {
+        case '/apis':
+          return Promise.resolve({
+            groups: [
+              { versions: [{ groupVersion: 'apps/v1' }] },
+              { versions: [{ groupVersion: 'ray.io/v1' }] },
+            ],
+          });
+        case '/apis/apps/v1':
+          return Promise.resolve({
+            resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+          });
+        default:
+          return Promise.reject(new Error('Request timed out'));
+      }
+    });
+    const { result } = renderHook(() => useServedKinds('cluster-a', [apps, rayJob]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(kindDiscovery(result.current, apps).phase).toBe('served');
+    expect(result.current.failedGroupVersions.has('ray.io/v1')).toBe(true);
+    expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden: false });
+  });
+
+  it('ends a group listing that timed out as an error for every kind', async () => {
+    request.mockRejectedValue(new Error('Request timed out'));
+    const { result } = renderHook(() => useServedKinds('cluster-a', [apps]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.error?.message).toBe('Request timed out');
+    expect(kindDiscovery(result.current, apps)).toEqual({ phase: 'failed', forbidden: false });
+  });
+
+  it('counts a group the cluster does not serve as answered, so its kind reads as missing', async () => {
+    request.mockImplementation((path: string) => {
+      switch (path) {
+        case '/apis':
+          return Promise.resolve({ groups: [{ versions: [{ groupVersion: 'apps/v1' }] }] });
+        case '/apis/apps/v1':
+          return Promise.resolve({
+            resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+          });
+        default:
+          return Promise.reject(new Error(`unexpected request: ${path}`));
+      }
+    });
+    const { result } = renderHook(() => useServedKinds('cluster-a', [apps, rayJob]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.answeredGroupVersions.has('ray.io/v1')).toBe(true);
+    expect(result.current.failedGroupVersions.has('ray.io/v1')).toBe(false);
+    expect(kindDiscovery(result.current, rayJob).phase).toBe('missing');
   });
 
   it('gives every discovery request a short timeout', async () => {

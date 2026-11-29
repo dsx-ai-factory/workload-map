@@ -189,9 +189,30 @@ Columns: Name, Workload Kind, Components, Instances (live count), Ready, Age. Tw
   1. Cluster definitions: the Karta CRs of the cluster, fetched via `useList()` from `@kinvolk/headlamp-plugin` for the `kartas.run.ai` CRD.
   2. Catalog definitions: the embedded catalog (`docs/catalog/`) is always listed, whether or not the CRD is installed. A catalog definition and a cluster definition for the same workload kind are both shown. The Origin column tells them apart.
 - Components column: parsed directly from the Karta definition spec (no engine call needed).
-- Instances (live count): discovery (`/apis`) tells which group/versions the cluster serves and supplies the plural name and scope of each kind. A nested `InstancesCell` child component per row calls `useList()` for that kind and shows the number of root workloads, leaving out objects a controller owns. Uses the same two-component hook pattern as R1 to satisfy React's Rules of Hooks. The list refreshes once a minute and opens no watch. A row settles as soon as its own group/version has answered. Cell states: loading dots, the count, "Error" (discovery or the list failed), "Not authorized" (HTTP 403 on API discovery, informational), a dash with a tooltip (HTTP 403 on the instance list), an info icon when the workload CRD is not installed, and an info icon in place of the count for a definition that another definition overrides.
-- Ready: read from the Ready condition of the Karta CR status and rendered with `StatusCell`. States: Ready, Not Ready (red, with a reason and message tooltip), Pending (the operator has not yet observed the latest spec generation), Unknown (no condition on the CR, so the operator may not be running), and N/A for catalog definitions. Catalog definitions are not CRs and no operator reports on them, so they read N/A, as plain text with no color and no border, whether or not an operator is installed or the cluster answers. The Karta operator is not required for cluster support: the plugin uses the condition when present and never requires it.
-- Error states: a 403 is informational, not a fault. Other failures show a warning alert per cluster ("Partial results for cluster X" or "Unable to count instances on cluster X"), the rows that did load stay visible, and a Retry button reloads the whole table. A missing CRD is informational: it is expected when only catalog definitions are in use, and it is not treated as a failure.
+- Instances (live count): the number of root workloads of the definition's kind.
+  - Discovery (`/apis`) tells which group/versions the cluster serves and supplies the plural name and scope of each kind.
+  - A nested `InstancesCell` child component per row calls `useList()` for that kind. It leaves out objects a controller owns.
+  - It uses the same two-component hook pattern as R1 to satisfy React's Rules of Hooks.
+  - The list refreshes once a minute and opens no watch.
+  - A row settles as soon as its own group/version has answered.
+  - Cell states: loading dots, the count, and "Error" when discovery or the list failed.
+  - "Not authorized" (HTTP 403 on API discovery) is informational.
+  - A dash with a tooltip means HTTP 403 on the instance list.
+  - An info icon means the workload CRD is not installed.
+  - An info icon in place of the count means another definition overrides this one.
+- Ready: read from the Ready condition of the Karta CR status and rendered with `StatusCell`.
+  - Ready.
+  - Not Ready: red, with a reason and message tooltip.
+  - Pending: the operator has not yet observed the latest spec generation.
+  - Unknown: no condition on the CR, so the operator may not be running.
+  - N/A for catalog definitions. They are not CRs and no operator reports on them. They read N/A as plain text with no color and no border, whether or not an operator is installed or the cluster answers.
+  - The Karta operator is not required for cluster support. The plugin uses the condition when present and never requires it.
+- Error states:
+  - A 403 is informational, not a fault.
+  - Other failures show a warning alert per cluster ("Partial results for cluster X" or "Unable to count instances on cluster X").
+  - The rows that did load stay visible.
+  - A Retry button reloads only the clusters that failed. The others keep their rows.
+  - A missing CRD is informational. It is expected when only catalog definitions are in use, and it is not treated as a failure.
 
 ### 4.6 Multi-cluster
 
@@ -217,7 +238,7 @@ N/A — the plugin reads only Kubernetes resource metadata through the user's ow
 | WASM engine fails to load             | Tree views show an error state; workload table phases show "unavailable" |
 | `metrics.k8s.io` absent               | Vitals usage tiles show "n/a" — never 0                                  |
 | Workload CRD not installed in cluster | Instances column shows an info icon with tooltip                         |
-| RBAC blocks a workload kind           | A dash with a tooltip (informational) for that kind, distinct from zero results |
+| RBAC blocks a workload kind           | A dash with a tooltip (informational), distinct from zero                |
 
 
 ### 5.4 Performance and scalability

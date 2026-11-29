@@ -124,13 +124,13 @@ describe('useDefinitionRows', () => {
     plans.b = { names: ['Pod'], crdMissing: false };
     const mixed = mount();
     await act(async () => {});
-    expect(mixed.current.showOrigin).toBe(true);
+    expect(mixed.current.hasKartaCRD).toBe(true);
     mixed.unmount();
 
     plans.b = { names: ['Pod'], crdMissing: true };
     const none = mount();
     await act(async () => {});
-    expect(none.current.showOrigin).toBe(false);
+    expect(none.current.hasKartaCRD).toBe(false);
   });
 
   it('keeps Origin while a cluster has not reported, so the columns do not pop out and in', async () => {
@@ -139,14 +139,14 @@ describe('useDefinitionRows', () => {
     plans.b = { silent: true };
     const out = mount();
     await act(async () => {});
-    expect(out.current.showOrigin).toBe(true);
+    expect(out.current.hasKartaCRD).toBe(true);
   });
 
   it('keeps Origin when no cluster is selected', async () => {
     clustersRef.current = [];
     const out = mount();
     await act(async () => {});
-    expect(out.current.showOrigin).toBe(true);
+    expect(out.current.hasKartaCRD).toBe(true);
   });
 
   it('forgets a cluster that was deselected, so selecting it again starts from loading', async () => {
@@ -190,7 +190,7 @@ describe('useDefinitionRows', () => {
     expect(out.current.rows?.map(row => row.status)).toEqual(['pending']);
   });
 
-  it('restarts every cluster fetcher on retry, so the whole table reloads', async () => {
+  it('restarts only the failed cluster fetchers on retry', async () => {
     clustersRef.current = ['a', 'b'];
     plans.a = { names: ['Pod'] };
     plans.b = { names: ['Pod'], error: new Error('forbidden') };
@@ -200,12 +200,12 @@ describe('useDefinitionRows', () => {
 
     plans.b = { names: ['Pod'] };
     await act(async () => out.current!.retry());
-    expect(mounts).toMatchObject({ a: 2, b: 2 });
+    expect(mounts).toMatchObject({ a: 1, b: 2 });
     expect(out.current!.failures).toEqual([]);
     expect(out.current!.rows).toHaveLength(2);
   });
 
-  it('drops the old rows and failures on retry until the clusters answer again', async () => {
+  it('keeps the rows of a healthy cluster while a failed one reloads', async () => {
     clustersRef.current = ['a', 'b'];
     plans.a = { names: ['Pod'] };
     plans.b = { names: ['Pod'], error: new Error('forbidden') };
@@ -214,13 +214,22 @@ describe('useDefinitionRows', () => {
     expect(out.current.rows).toHaveLength(2);
     expect(out.current.failures).toHaveLength(1);
 
-    // The remounted fetchers have not answered yet.
-    plans.a = { silent: true };
+    // The remounted fetcher has not answered yet.
     plans.b = { silent: true };
     await act(async () => out.current.retry());
-    expect(out.current.rows).toBeNull();
     expect(out.current.loading).toBe(true);
     expect(out.current.failures).toEqual([]);
+    expect(Object.keys(out.current.discoveryByCluster)).toEqual(['a']);
+  });
+
+  it('restarts every cluster when nothing failed', async () => {
+    clustersRef.current = ['a', 'b'];
+    plans.a = { names: ['Pod'] };
+    plans.b = { names: ['Pod'] };
+    const out = mount();
+    await act(async () => {});
+    await act(async () => out.current!.retry());
+    expect(mounts).toMatchObject({ a: 2, b: 2 });
   });
 
   it('hands each cluster its own discovery, and none for a cluster that has not reported', async () => {

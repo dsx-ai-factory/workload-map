@@ -51,18 +51,13 @@ of the roadmap is itself public and reviewable.
   pod-to-workload attribution derived from Karta descriptions, making any
   cluster's existing metrics addressable at workload and role scope, without
   hand-authored queries per workload type. The design is merged as
-  [KEP-0001](docs/keps/0001-metrics-exporter/), and the implementation
-  ([#336](https://github.com/dsx-ai-factory/workload-map/issues/336)) is merged
-  on `main`. It is not in a tagged release yet. Open follow-up work includes
-  OTLP push
-  ([#479](https://github.com/dsx-ai-factory/workload-map/issues/479)) and
-  fractional GPU allocations
-  ([#714](https://github.com/dsx-ai-factory/workload-map/issues/714)).
+  KEP-0001, and the implementation (#336) is merged on `main`. It is not in a
+  tagged release yet. Open follow-up work includes OTLP push (#479) and
+  fractional GPU allocations (#714).
 - Cross-resource expressions: Let a Karta reference values from related
   resources in its path expressions
   ([#80](https://github.com/dsx-ai-factory/workload-map/issues/80)).
-  KEP-0002 ([#689](https://github.com/dsx-ai-factory/workload-map/pull/689),
-  under review) proposes this together with CEL expressions and separate read
+  KEP-0002 (#689, under review) proposes this together with CEL expressions and separate read
   and write locations.
 
 ## Next
@@ -75,8 +70,7 @@ Theme: broader coverage.
   experimental Kueue Workload support.
 - Kubeflow Trainer v2: Add a tested Karta definition for Kubeflow Trainer v2.
   A `TrainJob` reads values from the `ClusterTrainingRuntime` it references,
-  so this item depends on cross-resource expressions
-  ([#80](https://github.com/dsx-ai-factory/workload-map/issues/80)).
+  so this item depends on cross-resource expressions (#80).
 
 ## Later
 
@@ -96,7 +90,8 @@ Theme: broader coverage.
 
   Clear integration patterns will be documented so anyone can build their own
   Karta-aware tool. One pattern is documented:
-  [act on workload changes with the metrics exporter and Kyverno](docs/tutorials/act-on-workload-change/act-on-workload-changes.md).
+  act on workload changes with the metrics exporter and Kyverno (tutorial
+  added in #707).
 - Shared Karta registry: Beyond the built-in catalog, a discoverable,
   versioned registry where the community can publish, find, and reuse Karta
   definitions for common workload types, instead of every consumer re-bundling

@@ -21,7 +21,7 @@ export interface ReadyCondition {
 
 // Worst first, so an ascending sort lists what needs attention before what is
 // fine.
-export const READY_STATES_BY_SEVERITY: ReadyState[] = [
+const READY_STATES_BY_SEVERITY: ReadyState[] = [
   'not-ready',
   'stale',
   'unknown',

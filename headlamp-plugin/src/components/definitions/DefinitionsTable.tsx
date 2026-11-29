@@ -14,7 +14,6 @@ export interface DefinitionsTableProps {
   discoveryByCluster: Record<string, ClusterDiscovery>;
   showOrigin: boolean;
   loading?: boolean;
-  errorMessage?: string | null;
 }
 
 export function DefinitionsTable({
@@ -22,7 +21,6 @@ export function DefinitionsTable({
   discoveryByCluster,
   showOrigin,
   loading,
-  errorMessage,
 }: DefinitionsTableProps) {
   const clusters = useClusters();
   const showCluster = clusters.length > 1;
@@ -41,7 +39,6 @@ export function DefinitionsTable({
         initialSortColumnId="name"
         initialSortDesc={false}
         loading={loading}
-        errorMessage={errorMessage}
         // Nothing is listed without a cluster, not even the built-in catalog, so
         // an empty table would otherwise read as if no definitions exist.
         emptyMessage={

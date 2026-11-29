@@ -36,13 +36,37 @@ function DiscoveredInstances({ cluster, kind }: { cluster: string; kind: GroupVe
 export function buildDefinitionColumns(
   context: DefinitionColumnsContext
 ): TableColumn<DefinitionRow>[] {
-  const columns: TableColumn<DefinitionRow>[] = [
+  const readyColumn: TableColumn<DefinitionRow> = {
+    id: 'ready',
+    header: 'Ready',
+    // The label the cell shows, so the filter lists what the user sees. Sorted
+    // by severity, because the labels would otherwise sort alphabetically.
+    accessorFn: row => readyStatusItem(row.ready).label,
+    sortingFn: (a, b) => readySortRank(a.original.ready) - readySortRank(b.original.ready),
+    // Exact, not by substring: "Ready" is part of "Not Ready".
+    filterVariant: 'multi-select',
+    Filter: SelectFilter,
+    filterFn: matchesAnySelected,
+    Cell: ({ row }) => <StatusCell items={[readyStatusItem(row.original.ready)]} />,
+    gridTemplate: 'min-content',
+  };
+
+  const originColumn: TableColumn<DefinitionRow> = {
+    id: 'origin',
+    header: 'Origin',
+    accessorFn: row => row.origin,
+    gridTemplate: 'min-content',
+  };
+
+  return [
     {
       id: 'name',
       header: 'Name',
       accessorFn: row => row.name,
       gridTemplate: 'auto',
     },
+    ...(context.showCluster ? [clusterColumn<DefinitionRow>()] : []),
+    ...(context.showOrigin ? [originColumn] : []),
     {
       id: 'kind',
       header: 'Workload Kind',
@@ -94,20 +118,7 @@ export function buildDefinitionColumns(
       },
       gridTemplate: 'min-content',
     },
-    {
-      id: 'ready',
-      header: 'Ready',
-      // The label the cell shows, so the filter lists what the user sees. Sorted
-      // by severity, because the labels would otherwise sort alphabetically.
-      accessorFn: row => readyStatusItem(row.ready).label,
-      sortingFn: (a, b) => readySortRank(a.original.ready) - readySortRank(b.original.ready),
-      // Exact, not by substring: "Ready" is part of "Not Ready".
-      filterVariant: 'multi-select',
-      Filter: SelectFilter,
-      filterFn: matchesAnySelected,
-      Cell: ({ row }) => <StatusCell items={[readyStatusItem(row.original.ready)]} />,
-      gridTemplate: 'min-content',
-    },
+    ...(context.showOrigin ? [readyColumn] : []),
     {
       id: 'age',
       header: 'Age',
@@ -122,17 +133,4 @@ export function buildDefinitionColumns(
       gridTemplate: 'min-content',
     },
   ];
-
-  if (context.showCluster) {
-    columns.splice(1, 0, clusterColumn<DefinitionRow>());
-  }
-  if (context.showOrigin) {
-    columns.splice(context.showCluster ? 2 : 1, 0, {
-      id: 'origin',
-      header: 'Origin',
-      accessorFn: row => row.origin,
-      gridTemplate: 'min-content',
-    });
-  }
-  return columns.filter(column => context.showOrigin || column.id !== 'ready');
 }

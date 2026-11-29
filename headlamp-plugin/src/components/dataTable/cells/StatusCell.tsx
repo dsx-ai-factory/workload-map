@@ -28,7 +28,7 @@ export function StatusCell({ items }: StatusCellProps) {
           </StatusLabel>
         );
         return tooltip ? (
-          <InfoTooltip key={label} label={label} tooltip={tooltip}>
+          <InfoTooltip key={label} tooltip={tooltip}>
             {pill}
           </InfoTooltip>
         ) : (

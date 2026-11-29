@@ -122,6 +122,27 @@ describe('DefinitionsFetcher', () => {
     expect(onState.mock.calls[1][1].definitions[0].karta.metadata.name).toBe('other');
   });
 
+  it('reports again when a cluster definition is updated, status included', () => {
+    const withVersion = (resourceVersion: string) => ({
+      ...hookResult(),
+      listed: [
+        {
+          ...hookResult().listed[0],
+          origin: 'cluster',
+          karta: { ...hookResult().listed[0].karta, metadata: { name: 'a', resourceVersion } },
+        },
+      ],
+    });
+    definitionsResult.current = () => withVersion('1');
+    const onState = vi.fn();
+    const { rerender } = render(<DefinitionsFetcher cluster="a" onState={onState} />);
+    rerender(<DefinitionsFetcher cluster="a" onState={onState} />);
+    expect(onState).toHaveBeenCalledTimes(1);
+    definitionsResult.current = () => withVersion('2');
+    rerender(<DefinitionsFetcher cluster="a" onState={onState} />);
+    expect(onState).toHaveBeenCalledTimes(2);
+  });
+
   it('reports again when discovery fails after the first report', () => {
     const onState = vi.fn();
     const { rerender } = render(<DefinitionsFetcher cluster="a" onState={onState} />);

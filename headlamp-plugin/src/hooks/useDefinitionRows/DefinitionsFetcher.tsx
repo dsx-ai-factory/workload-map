@@ -42,10 +42,17 @@ export function DefinitionsFetcher({ cluster, attempt, onState }: DefinitionsFet
     attempt
   );
 
-  // useKartaDefinitions rebuilds its objects every render, so the content is
-  // the stable key, and the objects are read through a ref or reporting state
-  // would loop.
-  const definitionsKey = JSON.stringify(listed);
+  // useKartaDefinitions rebuilds its objects every render, so what identifies
+  // them is the stable key, and the objects are read through a ref or reporting
+  // state would loop. A cluster definition changes its resourceVersion with any
+  // edit, status included, and a catalog one never changes.
+  const definitionsKey = listed
+    .map(
+      definition =>
+        `${definition.origin}/${definition.karta.metadata.name}/${definition.status}/` +
+        `${definition.inactiveReason ?? ''}/${definition.karta.metadata.resourceVersion ?? ''}`
+    )
+    .join('|');
   const latest = useRef({ listed });
   latest.current = { listed };
 

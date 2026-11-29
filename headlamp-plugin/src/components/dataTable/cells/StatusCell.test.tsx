@@ -34,9 +34,11 @@ describe('StatusCell', () => {
         ]}
       />
     );
-    expect(screen.getByLabelText('Not Ready: CRDMissing: no CRD')).toBeTruthy();
+    expect(screen.getByText('Not Ready').closest('[tabindex]')?.getAttribute('title')).toBe(
+      'CRDMissing: no CRD'
+    );
     expect(screen.queryAllByRole('tooltip')).toHaveLength(0);
-    expect(screen.getAllByLabelText(/.+/)).toHaveLength(1);
+    expect(document.querySelectorAll('[tabindex]')).toHaveLength(1);
   });
 
   it('lets the keyboard reach an explained pill, and only that one', () => {
@@ -48,7 +50,7 @@ describe('StatusCell', () => {
         ]}
       />
     );
-    const explained = screen.getByLabelText('Not Ready: CRDMissing: no CRD');
+    const explained = screen.getByText('Not Ready').closest('[tabindex]');
     expect(explained.getAttribute('tabindex')).toBe('0');
     expect(screen.getByText('Running').closest('[tabindex]')).toBeNull();
   });
@@ -62,8 +64,9 @@ describe('StatusCell', () => {
 
   it('keeps the tooltip of a plain item reachable by keyboard', () => {
     render(<StatusCell items={[{ label: 'N/A', status: '', plain: true, tooltip: 'Built in' }]} />);
-    const stop = screen.getByLabelText('N/A: Built in');
+    const stop = screen.getByText('N/A').closest('[tabindex]')!;
     expect(stop.getAttribute('tabindex')).toBe('0');
+    expect(stop.getAttribute('title')).toBe('Built in');
     expect(stop.querySelector('[data-status]')).toBeNull();
   });
 

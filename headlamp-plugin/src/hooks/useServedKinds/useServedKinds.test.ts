@@ -15,7 +15,7 @@ const mpiV1 = { group: 'kubeflow.org', version: 'v1', kind: 'MPIJob' };
 const rayJob = { group: 'ray.io', version: 'v1', kind: 'RayJob' };
 
 // kubeflow.org/v1 is served and holds PyTorchJob, but MPIJob lives in
-// v2beta1 — the case a group-level check gets wrong.
+// v2beta1 - the case a group-level check gets wrong.
 function mockDiscovery() {
   request.mockImplementation((path: string) => {
     switch (path) {

@@ -39,9 +39,11 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   const [attempt, setAttempt] = useState(0);
   const clusters = useClusters();
   const [states, setStates] = useState<Record<string, ClusterDefinitions>>({});
-  // Remounting every fetcher restarts all the hooks inside, including the
-  // cluster list that the attempt counter does not reach, and dropping the
-  // state puts the table back in its first-load state.
+  // Remounting every fetcher restarts the hooks inside and dropping the state
+  // puts the table back in its first-load state. The cluster list is not reset
+  // by the attempt counter: one that never loaded is requested again, but one
+  // that loaded and then failed to refresh keeps its cached data until it goes
+  // stale, so a retry does not send a new request for it.
   const retry = useCallback(() => {
     setStates({});
     setAttempt(previous => previous + 1);
@@ -138,7 +140,7 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     // cluster list answers: waiting for it would hold the table on an
     // unreachable cluster. The cost is that these columns drop out if the
     // answer is that the CRD is missing.
-    showOrigin: !clusters.every(cluster => states[cluster]?.crdMissing),
+    showOrigin: clusters.length === 0 || !clusters.every(cluster => states[cluster]?.crdMissing),
     retry,
     fetchers,
   };

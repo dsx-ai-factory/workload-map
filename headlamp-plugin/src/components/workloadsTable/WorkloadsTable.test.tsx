@@ -9,9 +9,7 @@ const { dataTableProps, clustersRef } = vi.hoisted(() => ({
   clustersRef: { current: ['cluster-a'] as string[] },
 }));
 
-vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  K8s: { useSelectedClusters: () => clustersRef.current },
-}));
+vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
 vi.mock('../dataTable/DataTable', () => ({
   DataTable: (props: any) => {
     dataTableProps.push(props);

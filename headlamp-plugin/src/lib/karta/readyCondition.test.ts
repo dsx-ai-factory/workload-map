@@ -3,13 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Karta } from './karta.types';
-import {
-  READY_STATES_BY_SEVERITY,
-  readyCondition,
-  readySortRank,
-  type ReadyState,
-  readyStatusItem,
-} from './readyCondition';
+import { readyCondition, readySortRank, type ReadyState, readyStatusItem } from './readyCondition';
 
 function karta(
   conditions?: { type: string; status: string; reason?: string; message?: string }[]
@@ -132,13 +126,10 @@ describe('readySortRank', () => {
     expect(rank('ready')).toBeLessThan(rank('not-applicable'));
   });
 
-  it('ranks every state there is', () => {
-    expect([...READY_STATES_BY_SEVERITY].sort()).toEqual([
-      'not-applicable',
-      'not-ready',
-      'ready',
-      'stale',
-      'unknown',
-    ]);
+  it('ranks every state there is, each at its own place', () => {
+    const states: ReadyState[] = ['not-applicable', 'not-ready', 'ready', 'stale', 'unknown'];
+    const ranks = states.map(state => readySortRank({ state }));
+    expect(ranks.every(rank => rank >= 0)).toBe(true);
+    expect(new Set(ranks).size).toBe(states.length);
   });
 });

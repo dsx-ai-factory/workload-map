@@ -71,20 +71,11 @@ describe('DefinitionsTable', () => {
 
   it('hands the table its rows, state and defaults', () => {
     const rows = [{ id: 'r' } as any];
-    render(
-      <DefinitionsTable
-        rows={rows}
-        discoveryByCluster={{}}
-        showOrigin
-        loading
-        errorMessage="boom"
-      />
-    );
+    render(<DefinitionsTable rows={rows} discoveryByCluster={{}} showOrigin loading />);
     expect(tableProps[tableProps.length - 1]).toMatchObject({
       id: 'karta-definitions',
       data: rows,
       loading: true,
-      errorMessage: 'boom',
       initialSortColumnId: 'name',
       initialSortDesc: false,
     });

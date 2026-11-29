@@ -2,40 +2,55 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Icon } from '@iconify/react';
+import Box from '@mui/material/Box';
+import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import type { CSSProperties, ReactNode } from 'react';
+import { useState } from 'react';
 
 export interface InfoTooltipProps {
-  label: string;
   tooltip: string;
   style?: CSSProperties;
   children: ReactNode;
 }
 
-// Content explained by a tooltip that the keyboard can reach. A tooltip on an
-// element that cannot take focus never opens from the keyboard, and the lint
-// rules accept a tab stop only on an interactive role, so the button role is
-// the one that works here although the element does nothing when activated.
-export function InfoTooltip({ label, tooltip, style, children }: InfoTooltipProps) {
+// Visible content explained by a tooltip that the keyboard can reach. A tooltip
+// on an element that cannot take focus never opens from the keyboard. The
+// visible text names the element and the tooltip is its description. Box is
+// used because the lint rule on tab stops reads DOM elements only, and a role
+// would claim an interaction the element does not have.
+export function InfoTooltip({ tooltip, style, children }: InfoTooltipProps) {
   return (
-    <Tooltip title={tooltip}>
-      <span role="button" tabIndex={0} aria-label={`${label}: ${tooltip}`} style={style}>
+    <Tooltip title={tooltip} describeChild>
+      <Box component="span" tabIndex={0} style={style}>
         {children}
-      </span>
+      </Box>
     </Tooltip>
   );
 }
 
-// A muted info icon standing where a value would be.
-export function InfoNote({ label, tooltip }: Pick<InfoTooltipProps, 'label' | 'tooltip'>) {
+// A muted info icon standing where a value would be. A button, because an icon
+// has no visible text to name it, and a click or tap shows the tooltip for
+// devices without hover.
+export function InfoNote({ label, tooltip }: { label: string; tooltip: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <InfoTooltip
-      label={label}
-      tooltip={tooltip}
-      style={{ opacity: 0.6, display: 'inline-flex', alignItems: 'center' }}
+    <Tooltip
+      title={tooltip}
+      describeChild
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={() => setOpen(false)}
     >
-      <Icon aria-hidden icon="mdi:information-outline" width="1.1rem" height="1.1rem" />
-    </InfoTooltip>
+      <IconButton
+        size="small"
+        aria-label={label}
+        onClick={() => setOpen(previous => !previous)}
+        sx={{ opacity: 0.6 }}
+      >
+        <Icon aria-hidden icon="mdi:information-outline" width="1.1rem" height="1.1rem" />
+      </IconButton>
+    </Tooltip>
   );
 }
 
@@ -43,7 +58,7 @@ export function InfoNote({ label, tooltip }: Pick<InfoTooltipProps, 'label' | 't
 export function LoadingDots({ reason }: { reason: string }) {
   return (
     <span role="status" aria-label="loading" title={reason}>
-      …
+      ...
     </span>
   );
 }

@@ -57,7 +57,6 @@ function InstancesError({
   const theme = useTheme();
   return (
     <InfoTooltip
-      label={label}
       tooltip={tooltip}
       style={{
         color: theme.palette[tone].main,
@@ -104,13 +103,13 @@ function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
   const [items, error] = ResourceClass.useList({ cluster, refetchInterval: COUNT_REFRESH_MS });
 
   if (error) {
+    // The count is cluster-wide, so a user who may list only in some
+    // namespaces gets a 403 for a kind the Workloads table still shows.
     if (error.status === 403) {
       return (
-        <InstancesError
-          label="Not authorized"
-          tooltip="You are not allowed to list this kind"
-          tone="info"
-        />
+        <InfoTooltip tooltip="No count: you are not allowed to list this kind across the cluster">
+          -
+        </InfoTooltip>
       );
     }
     return <InstancesError label="Error" tooltip={error.message} />;

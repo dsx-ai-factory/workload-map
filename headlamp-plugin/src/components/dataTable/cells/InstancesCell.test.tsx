@@ -37,7 +37,10 @@ describe('InstancesCell', () => {
   it('shows a missing CRD as informational, not as zero or an error', () => {
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'missing' }} />);
     // The icon says it; a dash beside it would repeat it.
-    expect(screen.getByLabelText(/CRD is not installed/).textContent).toBe('');
+    expect(
+      screen.getByRole('button', { name: 'Not installed', description: /CRD is not installed/ })
+        .textContent
+    ).toBe('');
     expect(screen.queryByText('0')).toBeNull();
     expect(useListMock).not.toHaveBeenCalled();
   });
@@ -61,12 +64,17 @@ describe('InstancesCell', () => {
     const { unmount } = render(
       <InstancesCell cluster="c" kind={kind} discovery={{ phase: 'failed', forbidden: false }} />
     );
-    const error = screen.getByLabelText('Error: Could not discover whether this kind exists');
+    const error = screen.getByText('Error').closest('[tabindex]')!;
     expect(error.getAttribute('tabindex')).toBe('0');
+    expect(error.getAttribute('title')).toBe('Could not discover whether this kind exists');
     unmount();
 
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'missing' }} />);
-    expect(screen.getByLabelText(/CRD is not installed/).getAttribute('tabindex')).toBe('0');
+    expect(
+      screen
+        .getByRole('button', { name: 'Not installed', description: /CRD is not installed/ })
+        .getAttribute('tabindex')
+    ).toBe('0');
   });
 
   it('counts live workloads of the given cluster, leaving out controller-owned ones', () => {
@@ -91,13 +99,16 @@ describe('InstancesCell', () => {
     const { unmount } = render(
       <InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />
     );
-    expect(screen.getByText('Not authorized')).toBeTruthy();
+    const dash = screen.getByText('-');
+    expect(dash.getAttribute('tabindex')).toBe('0');
+    expect(dash.getAttribute('title')).toMatch(/not allowed to list this kind/);
+    expect(screen.queryByText('Not authorized')).toBeNull();
     unmount();
 
     useListMock.mockReturnValue([null, { status: 500, message: 'boom' }]);
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByText('Error')).toBeTruthy();
-    expect(screen.getByLabelText('Error: boom')).toBeTruthy();
+    expect(screen.getByText('Error').closest('[tabindex]')?.getAttribute('title')).toBe('boom');
   });
 
   it('builds the list class from the plural and scope discovery gave', () => {

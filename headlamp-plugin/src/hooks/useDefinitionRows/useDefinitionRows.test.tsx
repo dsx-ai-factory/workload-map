@@ -142,6 +142,13 @@ describe('useDefinitionRows', () => {
     expect(out.current.showOrigin).toBe(true);
   });
 
+  it('keeps Origin when no cluster is selected', async () => {
+    clustersRef.current = [];
+    const out = mount();
+    await act(async () => {});
+    expect(out.current.showOrigin).toBe(true);
+  });
+
   it('forgets a cluster that was deselected, so selecting it again starts from loading', async () => {
     clustersRef.current = ['a', 'b'];
     plans.a = { names: ['Pod'] };

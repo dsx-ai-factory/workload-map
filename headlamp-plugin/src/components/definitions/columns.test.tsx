@@ -43,6 +43,14 @@ const ids = (showOrigin: boolean, showCluster: boolean) =>
   buildDefinitionColumns({ showOrigin, showCluster }).map(c => c.id);
 
 describe('buildDefinitionColumns', () => {
+  it('keeps one fixed order for every combination of the optional columns', () => {
+    const rest = ['kind', 'components', 'instances'];
+    expect(ids(true, true)).toEqual(['name', 'cluster', 'origin', ...rest, 'ready', 'age']);
+    expect(ids(true, false)).toEqual(['name', 'origin', ...rest, 'ready', 'age']);
+    expect(ids(false, true)).toEqual(['name', 'cluster', ...rest, 'age']);
+    expect(ids(false, false)).toEqual(['name', ...rest, 'age']);
+  });
+
   it('puts the cluster right after the name, before the origin', () => {
     expect(ids(true, true).slice(0, 3)).toEqual(['name', 'cluster', 'origin']);
     expect(ids(true, true)).not.toContain('status');
@@ -188,7 +196,10 @@ describe('instances column', () => {
   it('does not count an overridden definition, and says where its count is', () => {
     renderCell(done, row({ status: 'inactive', inactiveReason: 'overridden' }));
     expect(instancesProps).toHaveLength(0);
-    const note = screen.getByLabelText(/counted on the definition that overrides this one/i);
+    const note = screen.getByRole('button', {
+      name: 'Not counted',
+      description: /counted on the definition that overrides this one/i,
+    });
     expect(note.textContent).toBe('');
     expect(note.getAttribute('tabindex')).toBe('0');
   });

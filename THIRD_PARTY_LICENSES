@@ -58,7 +58,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/fxamacker/cbor/v2
 - Name: github.com/fxamacker/cbor/v2
-- Version: v2.9.1
+- Version: v2.9.6
 - License: MIT
 
 ### github.com/go-logr/logr
@@ -108,12 +108,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### go.yaml.in/yaml/v2
 - Name: go.yaml.in/yaml/v2
-- Version: v2.4.4
+- Version: v2.4.5
 - License: Apache-2.0
 
 ### go.yaml.in/yaml/v3
 - Name: go.yaml.in/yaml/v3
-- Version: v3.0.5
+- Version: v3.0.6
 - License: MIT
 
 ### golang.org/x/mod

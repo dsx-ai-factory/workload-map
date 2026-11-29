@@ -15,9 +15,9 @@ A maintainer can start it from the Actions tab
   `test/e2e`, `hack/*` and `docs/tutorials`. Renovate tidies each updated module.
   The license target then tidies every module, including local consumers.
   Renovate also regenerates SDK code, CRDs, SDK and exporter mocks, catalog files, and licenses
-  in the same commit. Indirect dependencies join the same Go update group
-  when they have a new tagged release. Other indirect pseudo-versions move
-  only when `go mod tidy` raises them for a direct dependency.
+  in the same commit. Indirect dependencies receive independent updates only
+  for security fixes. Updates to direct dependencies can still raise indirect
+  versions through `go mod tidy`.
   For major updates, Renovate also attempts to migrate Go import paths.
   API and behavior changes still need review.
 - Kubernetes libraries (`k8s.io/**` and `sigs.k8s.io/**`) as one PR.
@@ -53,6 +53,7 @@ Each run targets `main` and the three newest release branches. Branches named
 
 On `main`, minor and patch updates are grouped into one PR per ecosystem.
 Routine major updates on `main` run on January 1, April 1, July 1, and October 1, in UTC.
+Indirect Go dependencies stay on the security-only policy during this window.
 Existing major-update branches stay unchanged outside that window. Major updates
 remain disabled on release branches.
 Release branches only receive patch, digest and security updates. Security alerts

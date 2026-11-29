@@ -138,7 +138,7 @@
       "enabled": false
     },
     {
-      "description": "Include indirect Go dependencies in grouped updates so shared versions can advance together.",
+      "description": "Enable indirect Go dependency lookups so security alerts can identify vulnerable versions.",
       "matchManagers": [
         "gomod"
       ],
@@ -182,23 +182,6 @@
         "k8s.io/kube-openapi",
         "sigs.k8s.io/structured-merge-diff/**",
         "sigs.k8s.io/kustomize/**"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "Do not move indirect Go dependencies that have no release tag to their newest commit. That commit can require newer versions of other modules than this repository uses. go mod tidy still raises them when a direct dependency needs it. The Kubernetes rules above handle Kubernetes modules.",
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchDepTypes": [
-        "indirect"
-      ],
-      "matchUpdateTypes": [
-        "digest"
-      ],
-      "matchPackageNames": [
-        "!k8s.io/**",
-        "!sigs.k8s.io/**"
       ],
       "enabled": false
     },
@@ -385,6 +368,30 @@
       ],
       "timezone": "UTC",
       "updateNotScheduled": false
+    },
+    {
+      "description": "Block routine indirect Go updates after the quarterly rule. Update types match after lookups, so security detection stays enabled. Direct dependency updates can still raise indirect versions through go mod tidy.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "pinDigest",
+        "lockFileMaintenance",
+        "rollback",
+        "replacement"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "enabled": false
     }
   ]
 }

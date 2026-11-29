@@ -17,6 +17,9 @@ VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*.[0-9]*.
 # Freeze the fallback once so image variables do not rerun it per recipe.
 VERSION := $(VERSION)
 
+# Root release tags keep GoReleaser from parsing slashes in Go module tags.
+ROOT_RELEASE_TAG = $(shell git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v0.0.0)
+
 VERSION_PKG := github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version
 GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
@@ -328,7 +331,7 @@ test-cli: ## Run the CLI unit tests
 
 .PHONY: build-cli
 build-cli: goreleaser $(LOCALBIN) ## Build the karta CLI binary into bin/
-	VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
 
 .PHONY: cli-verify-version
 cli-verify-version: build-cli ## Assert the CLI binary reports the stamped version
@@ -584,7 +587,7 @@ release-build: build-cli build-operator ## Build both executable definitions for
 
 .PHONY: release-snapshot
 release-snapshot: goreleaser release-validate ## Build the complete release locally without publishing
-	VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
 
 .PHONY: release-verify
 release-verify: ## Verify the CLI archives, stamped executable versions, and Homebrew cask in dist/

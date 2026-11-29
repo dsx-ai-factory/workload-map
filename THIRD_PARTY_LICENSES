@@ -118,7 +118,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/mod
 - Name: golang.org/x/mod
-- Version: v0.41.0
+- Version: v0.42.0
 - License: BSD-3-Clause
 
 ### golang.org/x/net
@@ -128,7 +128,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/sync
 - Name: golang.org/x/sync
-- Version: v0.24.0
+- Version: v0.25.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sys
@@ -138,12 +138,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/text
 - Name: golang.org/x/text
-- Version: v0.43.0
+- Version: v0.44.0
 - License: BSD-3-Clause
 
 ### golang.org/x/tools
 - Name: golang.org/x/tools
-- Version: v0.51.0
+- Version: v0.52.0
 - License: BSD-3-Clause
 
 ### gopkg.in/inf.v0

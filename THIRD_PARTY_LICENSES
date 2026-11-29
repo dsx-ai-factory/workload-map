@@ -58,12 +58,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/Masterminds/semver/v3
 - Name: github.com/Masterminds/semver/v3
-- Version: v3.4.0
+- Version: v3.5.0
 - License: MIT
 
 ### github.com/fxamacker/cbor/v2
 - Name: github.com/fxamacker/cbor/v2
-- Version: v2.9.1
+- Version: v2.10.0
 - License: MIT
 
 ### github.com/go-logr/logr
@@ -118,32 +118,32 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/mod
 - Name: golang.org/x/mod
-- Version: v0.41.0
+- Version: v0.43.0
 - License: BSD-3-Clause
 
 ### golang.org/x/net
 - Name: golang.org/x/net
-- Version: v0.62.0
+- Version: v0.63.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sync
 - Name: golang.org/x/sync
-- Version: v0.24.0
+- Version: v0.25.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sys
 - Name: golang.org/x/sys
-- Version: v0.49.0
+- Version: v0.50.0
 - License: BSD-3-Clause
 
 ### golang.org/x/text
 - Name: golang.org/x/text
-- Version: v0.43.0
+- Version: v0.44.0
 - License: BSD-3-Clause
 
 ### golang.org/x/tools
 - Name: golang.org/x/tools
-- Version: v0.51.0
+- Version: v0.53.0
 - License: BSD-3-Clause
 
 ### gopkg.in/inf.v0
@@ -218,92 +218,92 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/emicklei/go-restful/v3
 - Name: github.com/emicklei/go-restful/v3
-- Version: v3.13.0
+- Version: v3.14.0
 - License: MIT
 
 ### github.com/fsnotify/fsnotify
 - Name: github.com/fsnotify/fsnotify
-- Version: v1.9.0
+- Version: v1.10.1
 - License: BSD-3-Clause
 
 ### github.com/go-errors/errors
 - Name: github.com/go-errors/errors
-- Version: v1.4.2
+- Version: v1.5.1
 - License: MIT
 
 ### github.com/go-openapi/jsonpointer
 - Name: github.com/go-openapi/jsonpointer
-- Version: v1.0.0
+- Version: v1.0.3
 - License: Apache-2.0
 
 ### github.com/go-openapi/jsonreference
 - Name: github.com/go-openapi/jsonreference
-- Version: v1.0.0
+- Version: v1.0.3
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag
 - Name: github.com/go-openapi/swag
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/cmdutils
 - Name: github.com/go-openapi/swag/cmdutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/conv
 - Name: github.com/go-openapi/swag/conv
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/fileutils
 - Name: github.com/go-openapi/swag/fileutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/jsonutils
 - Name: github.com/go-openapi/swag/jsonutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/loading
 - Name: github.com/go-openapi/swag/loading
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/mangling
 - Name: github.com/go-openapi/swag/mangling
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/netutils
 - Name: github.com/go-openapi/swag/netutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/pools
 - Name: github.com/go-openapi/swag/pools
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/stringutils
 - Name: github.com/go-openapi/swag/stringutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/typeutils
 - Name: github.com/go-openapi/swag/typeutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/yamlutils
 - Name: github.com/go-openapi/swag/yamlutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-viper/mapstructure/v2
 - Name: github.com/go-viper/mapstructure/v2
-- Version: v2.4.0
+- Version: v2.5.0
 - License: MIT
 
 ### github.com/google/btree
@@ -313,7 +313,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/google/gnostic-models
 - Name: github.com/google/gnostic-models
-- Version: v0.7.0
+- Version: v0.7.1
 - License: Apache-2.0
 
 ### github.com/google/uuid
@@ -348,7 +348,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/pelletier/go-toml/v2
 - Name: github.com/pelletier/go-toml/v2
-- Version: v2.2.4
+- Version: v2.4.3
 - License: MIT
 
 ### github.com/peterbourgon/diskv
@@ -358,12 +358,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/sagikazarmark/locafero
 - Name: github.com/sagikazarmark/locafero
-- Version: v0.11.0
-- License: MIT
-
-### github.com/sourcegraph/conc
-- Name: github.com/sourcegraph/conc
-- Version: v0.3.1-0.20240121214520-5f936abd7ae8
+- Version: v0.12.0
 - License: MIT
 
 ### github.com/spf13/afero
@@ -393,12 +388,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/term
 - Name: golang.org/x/term
-- Version: v0.47.0
+- Version: v0.48.0
 - License: BSD-3-Clause
 
 ### golang.org/x/time
 - Name: golang.org/x/time
-- Version: v0.15.0
+- Version: v0.16.0
 - License: BSD-3-Clause
 
 ### google.golang.org/protobuf
@@ -473,7 +468,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### cel.dev/expr
 - Name: cel.dev/expr
-- Version: v0.25.1
+- Version: v0.26.0
 - License: Apache-2.0
 
 ### github.com/antlr4-go/antlr/v4
@@ -513,17 +508,17 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/prometheus/procfs
 - Name: github.com/prometheus/procfs
-- Version: v0.22.0
+- Version: v0.23.0
 - License: Apache-2.0
 
 ### github.com/stretchr/objx
 - Name: github.com/stretchr/objx
-- Version: v0.5.3
+- Version: v0.8.0
 - License: MIT
 
 ### go.opentelemetry.io/auto/sdk
 - Name: go.opentelemetry.io/auto/sdk
-- Version: v1.2.1
+- Version: v1.2.2
 - License: Apache-2.0
 
 ### go.opentelemetry.io/otel/log

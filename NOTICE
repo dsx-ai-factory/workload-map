@@ -80,7 +80,6 @@ Third-party Dependencies:
 - github.com/pelletier/go-toml/v2 (MIT)
 - github.com/peterbourgon/diskv (MIT)
 - github.com/sagikazarmark/locafero (MIT)
-- github.com/sourcegraph/conc (MIT)
 - github.com/spf13/afero (Apache-2.0)
 - github.com/spf13/cast (MIT)
 - github.com/subosito/gotenv (MIT)

@@ -3,7 +3,7 @@
 
 module github.com/dsx-ai-factory/workload-map/docs/examples/quickstart
 
-go 1.26.8
+go 1.26.11
 
 require (
 	github.com/dsx-ai-factory/workload-map v0.0.0

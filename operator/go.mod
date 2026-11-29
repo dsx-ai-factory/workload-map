@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/workload-map/operator
 
-go 1.26.8
+go 1.26.11
 
 godebug fips140=off
 

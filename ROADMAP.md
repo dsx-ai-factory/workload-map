@@ -45,19 +45,17 @@ of the roadmap is itself public and reviewable.
   v0.3.0. What remains is the first-class workload tree: traversal of a
   workload's full resource tree, from the root component down through child
   components to the pods, so consumers can reason about and render the whole
-  structure rather than individual fields. Tracked by
-  #32.
+  structure rather than individual fields.
 - Metrics exporter: An exporter that publishes workload state and
   pod-to-workload attribution derived from Karta descriptions, making any
   cluster's existing metrics addressable at workload and role scope, without
   hand-authored queries per workload type. The design is merged as
-  KEP-0001, and the implementation (#336) is merged on `main`. It is not in a
-  tagged release yet. Open follow-up work includes OTLP push (#479) and
-  fractional GPU allocations (#714).
+  KEP-0001, and the implementation is merged on `main`. It is not in a
+  tagged release yet. Open follow-up work includes OTLP push and
+  fractional GPU allocations.
 - Cross-resource expressions: Let a Karta reference values from related
-  resources in its path expressions
-  (#80).
-  KEP-0002 (#689, under review) proposes this together with CEL expressions and separate read
+  resources in its path expressions.
+  KEP-0002 (under review) proposes this together with CEL expressions and separate read
   and write locations.
 
 ## Next
@@ -70,7 +68,7 @@ Theme: broader coverage.
   experimental Kueue Workload support.
 - Kubeflow Trainer v2: Add a tested Karta definition for Kubeflow Trainer v2.
   A `TrainJob` reads values from the `ClusterTrainingRuntime` it references,
-  so this item depends on cross-resource expressions (#80).
+  so this item depends on cross-resource expressions.
 
 ## Later
 
@@ -91,7 +89,7 @@ Theme: broader coverage.
   Clear integration patterns will be documented so anyone can build their own
   Karta-aware tool. One pattern is documented:
   act on workload changes with the metrics exporter and Kyverno (tutorial
-  added in #707).
+  included in the docs).
 - Shared Karta registry: Beyond the built-in catalog, a discoverable,
   versioned registry where the community can publish, find, and reuse Karta
   definitions for common workload types, instead of every consumer re-bundling
@@ -121,20 +119,16 @@ this section is a quick reference for what has already shipped.
   - `kli` CLI for read-only workload visibility, with a Homebrew cask.
   - Headlamp plugin workloads page, backed by a WebAssembly build of the
     engine.
-  - Built-in catalog of 23 workload definitions and a resolver API
-    (#86, Jul 2026).
+  - Built-in catalog of 23 workload definitions and a resolver API (Jul 2026).
   - Automated tests that validate the bundled definitions against upstream
-    CRDs, plus recorded end-to-end flows that replay offline in CI
-    (#79, Sep 2026).
+    CRDs, plus recorded end-to-end flows that replay offline in CI (Sep 2026).
   - Admission webhook and FIPS 140-3 runtime support.
 - Karta controller / operator: standalone controller that reconciles Karta
   resources and the workloads they describe, turning Karta from a Go library
-  into a deployable project
-  (#34, Aug 2026).
+  into a deployable project (Aug 2026).
 - Helm chart / CRD upgrade hook: Helm chart hardening and CRD upgrader hook
-  shipped (#43, Aug 2026).
-- Dynamo `v1beta1` support in the Dynamo example
-  (#78, Jul 2026).
+  shipped (Aug 2026).
+- Dynamo `v1beta1` support in the Dynamo example (Jul 2026).
 
 ---
 

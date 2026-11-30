@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,9 +14,85 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	collector "github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/adapters/otel"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/store"
 )
+
+// recordingExporter keeps the metric names of each batch it is asked to export.
+type recordingExporter struct {
+	mu      sync.Mutex
+	batches [][]string
+}
+
+func TestPushExportsTheGaugesWhenStoppedBeforeTheFirstInterval(t *testing.T) {
+	publications := store.New()
+	root := store.ObjectRef{UID: "root", Namespace: "ns", Name: "training", GVK: schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"}}
+	source := store.SourceKey{Resource: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, Namespace: "ns"}
+	publications.SetSourceHealth(source, store.SourceHealth{GVK: root.GVK, Synced: true})
+	publications.UpsertWorkload(&store.WorkloadResult{
+		Record:   store.WorkloadRecord{UID: root.UID, Ref: root, OwnerResolution: store.Resolved, HasStatus: true, Phases: []string{"Running"}, CreatedTimestamp: 50},
+		HasValue: true, Sources: []store.SourceKey{source}, CreationSources: []store.SourceKey{source},
+	})
+	publications.UpsertPod(&store.PodResult{
+		Record:   store.PodRecord{UID: "pod", Namespace: "ns", Name: "worker", Workload: root, OwnerResolution: store.Resolved},
+		HasValue: true, Sources: []store.SourceKey{source},
+	})
+	exporter := &recordingExporter{}
+	runtime := &httpTestRuntime{started: make(chan struct{}), stopped: make(chan struct{})}
+	application, err := New(Components{Runtime: runtime, Store: publications, Definitions: definitionRunner{},
+		Push: sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithInterval(time.Hour))})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- application.ServeListener(ctx, lifecycleListener(t)) }()
+	select {
+	case <-runtime.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runtime did not start")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("application did not shut down")
+	}
+	exporter.mu.Lock()
+	defer exporter.mu.Unlock()
+	require.Len(t, exporter.batches, 1, "only the shutdown export runs before the first interval")
+	require.Subset(t, exporter.batches[0], []string{
+		collector.MetricPodWorkloadInfo, collector.MetricWorkloadStatus,
+		collector.MetricWorkloadCreatedTimestamp, collector.MetricExporterObservationValid,
+	}, "the final export must include every gauge family")
+}
+
+func (e *recordingExporter) Temporality(kind sdkmetric.InstrumentKind) metricdata.Temporality {
+	return sdkmetric.DefaultTemporalitySelector(kind)
+}
+
+func (e *recordingExporter) Aggregation(kind sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(kind)
+}
+
+func (e *recordingExporter) Export(_ context.Context, data *metricdata.ResourceMetrics) error {
+	var names []string
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			names = append(names, m.Name)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.batches = append(e.batches, names)
+	return nil
+}
+
+func (e *recordingExporter) ForceFlush(context.Context) error { return nil }
+
+func (e *recordingExporter) Shutdown(context.Context) error { return nil }
 
 func TestPushServesOnlyHealthProbes(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "k8s.pod.name=exporter-0")

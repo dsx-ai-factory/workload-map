@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/otlptranslator"
 	"go.opentelemetry.io/otel"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
@@ -37,8 +38,11 @@ type Application struct {
 	TLSConfig  *tls.Config
 	components Components
 	provider   *sdkmetric.MeterProvider
-	started    atomic.Bool
-	running    atomic.Bool
+	// registration keeps the gauges registered until the provider has shut down,
+	// so a push reader's final collection still includes them.
+	registration metric.Registration
+	started      atomic.Bool
+	running      atomic.Bool
 }
 
 // Components supplies the runtime, definition inventory and shared publication store.
@@ -152,8 +156,7 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 	if err != nil {
 		return errors.Join(fmt.Errorf("register collector: %w", err), listener.Close())
 	}
-	// This defer completes before the outer Serve/ServeListener shuts down the provider.
-	defer func() { err = errors.Join(err, registration.Unregister()) }()
+	a.registration = registration
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server := &http.Server{
@@ -205,8 +208,12 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 func (a *Application) shutdown() error {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := a.provider.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutdown meter provider: %w", err)
+	var err error
+	if shutdownErr := a.provider.Shutdown(ctx); shutdownErr != nil {
+		err = fmt.Errorf("shutdown meter provider: %w", shutdownErr)
 	}
-	return nil
+	if a.registration != nil {
+		err = errors.Join(err, a.registration.Unregister())
+	}
+	return err
 }

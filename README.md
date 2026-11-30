@@ -79,7 +79,7 @@ A LeaderWorkerSet resolved into a uniform tree: groups, roles, GPU counts, and s
 
 ### Try the offline quickstart
 
-See the uniform API read and mutate a JobSet and a LeaderWorkerSet. You need Go 1.27.3 or later and no cluster. Follow [Quickstart - Go Library](docs/getting-started/quickstarts/quickstart-go-library.md). The example code is in [`docs/examples/quickstart/`](docs/examples/quickstart/), and its README shows the full expected output.
+See the uniform API read and mutate a JobSet and a LeaderWorkerSet. You need no cluster and Go at the version in the tutorial's `go.mod` or later. Follow [Read and Modify Workloads Offline](docs/tutorials/quickstart/README.md), which shows the full expected output.
 
 ### Use the Go library
 
@@ -156,7 +156,7 @@ The full JobSet definition is in [`docs/catalog/`](docs/catalog/jobset-x-k8s-io-
 
 ### Build a controller
 
-Watch live LeaderWorkerSet workloads, then inspect and mutate them through their definitions with no per-CRD code. Adding more workload types is a flag change, not a rebuild. You need `kind`, `kubectl`, and `docker`, and Go to build the image. Follow [Tutorial - Build a Controller on Kind](docs/building-on-workload-map/build-a-controller/tutorial-build-a-controller-on-kind.md). The controller code is in [`docs/examples/controller-runtime/`](docs/examples/controller-runtime/).
+Watch live LeaderWorkerSet workloads, then inspect and mutate them through their definitions with no per-CRD code. Adding more workload types is a flag change, not a rebuild. You need `kind`, `kubectl`, and `docker`, and Go to build the image. Follow [Build a Controller on kind](docs/tutorials/controller-runtime/README.md), which includes the controller code.
 
 ## Pre-built Definitions
 
@@ -178,6 +178,11 @@ For the full list, refer to the [Catalog of Definitions](docs/reference/catalog-
 ### Complex example: NVIDIA Dynamo
 
 The [Dynamo definition](docs/catalog/nvidia-com-dynamographdeployment-v1alpha1.yaml) shows Workload Map handling a real-world multi-service inference graph - fragmented pod specs across services, autoscaling with min/max replicas, replica selectors for multi-node workers, gang scheduling, and 6 additional child resource types (DynamoComponentDeployment, LeaderWorkerSet, PodGang, PodClique, PodCliqueSet, PodCliqueScalingGroup). A single definition replaces what would otherwise require hundreds of lines of per-type controller logic.
+
+## Go tutorials
+
+- [Read and change workloads with Go](docs/tutorials/quickstart/README.md). Set a scheduler on the pod templates of a JobSet and a LeaderWorkerSet offline.
+- [Build a controller on Kind](docs/tutorials/controller-runtime/README.md). Inspect and label a live LeaderWorkerSet, then extend the controller to JobSet.
 
 ## Who Uses Workload Map?
 

@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 NVIDIA Corporation
 
-# Publishes the Fern documentation site.
+# Publishes the Fern documentation site when a release tag (vX.Y.Z) is pushed.
 #
-# - On a version tag (vX.Y.Z), it publishes the docs as they are at that tag.
-# - From the Actions tab, it publishes main or a version tag (vX.Y.Z) that you
-#   name. Use this for the first publish, or to re-publish between releases. A
-#   tag must be on the newest release branch (vX.Y). Anything else is refused.
+# Only the highest vX.Y.Z tag in the repository is published. A patch tag on an
+# older release line, such as v0.4.2 after v0.5.1, is skipped with a notice.
+# If a publish fails, use Re-run jobs on that run.
 #
 # The site has one version, so each publish replaces what is live.
 #
@@ -19,13 +18,6 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "main or a version tag to publish (for example main or v0.4.0)"
-        required: true
-        type: string
-        default: main
 
 permissions:
   contents: read
@@ -37,57 +29,37 @@ concurrency:
 jobs:
   publish:
     name: Publish docs
-    # Never run from a fork of this repository. The workflow itself must also
-    # come from main or a version tag, because a manual run uses the workflow
-    # file from the branch chosen in the Actions tab, and that file gets the
-    # Fern token.
-    if: >-
-      github.event.repository.fork == false &&
-      (github.ref == 'refs/heads/main' ||
-      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')))
+    # Never run from a fork of this repository.
+    if: github.event.repository.fork == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      # Only main or a version tag (vX.Y.Z) can be published. A tag must be on
-      # the newest release branch (vX.Y), so an older release line cannot
-      # replace the live docs.
-      - name: Check the ref to publish
-        env:
-          REF: ${{ inputs.ref || github.ref_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if [[ "$REF" == "main" ]]; then
-            echo "Publishing main."
-            exit 0
-          fi
-          if ! [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Only main or a version tag (vX.Y.Z) can be published. Got '$REF'."
-            exit 1
-          fi
-          # Listed outside the pipeline so an API error fails the step.
-          branches=$(gh api --paginate "repos/$REPO/branches" --jq '.[].name')
-          newest=$(printf '%s\n' "$branches" | { grep -E '^v[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
-          if [[ -z "$newest" ]]; then
-            echo "::error::No release branch (vX.Y) found."
-            exit 1
-          fi
-          # The tag must be part of the newest release branch.
-          status=$(gh api "repos/$REPO/compare/${newest}...${REF}" --jq .status)
-          if [[ "$status" != "identical" && "$status" != "behind" ]]; then
-            echo "::error::Tag '$REF' is not on the newest release branch ($newest)."
-            exit 1
-          fi
-          echo "Publishing $REF (newest release branch: $newest)."
-
+      # Full history brings every tag for the next step.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
+      # The check runs when the job starts. If a newer tag was pushed in the
+      # meantime, this run skips and the run for the newer tag publishes.
+      - name: Check that the tag is the latest release
+        id: latest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          if [[ "$TAG" == "$latest" ]]; then
+            echo "Publishing $TAG, the latest release tag."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is not the latest release tag ($latest). The docs are not published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Node.js
+        if: steps.latest.outputs.publish == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 'lts/*'
@@ -95,6 +67,7 @@ jobs:
       # The version comes from the committed config. It is validated as semver
       # first, because `npm install <pkg>@<spec>` also accepts URL specs.
       - name: Install Fern CLI
+        if: steps.latest.outputs.publish == 'true'
         run: |
           set -euo pipefail
           VERSION=$(jq -r .version fern/fern.config.json)
@@ -106,13 +79,15 @@ jobs:
 
       # A broken config or link must not go live.
       - name: Fern check
+        if: steps.latest.outputs.publish == 'true'
         working-directory: ./fern
         run: fern check
 
       - name: Publish docs
+        if: steps.latest.outputs.publish == 'true'
         env:
           FERN_TOKEN: ${{ secrets.FERN_TOKEN }}
-          PUBLISHED_REF: ${{ inputs.ref || github.ref_name }}
+          PUBLISHED_REF: ${{ github.ref_name }}
         working-directory: ./fern
         run: |
           set -euo pipefail

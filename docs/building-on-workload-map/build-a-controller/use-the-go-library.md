@@ -6,13 +6,13 @@ sidebar-title: Use the Go Library
 description: Learn how to use the Workload Map Go library to read the status, scale, and pods of any workload type, and to change its pod templates.
 ---
 
-The `karta/sdk` Go library gives your code one API for every workload type that has a definition. This guide shows the calls that a controller uses. The code in the examples comes from the [example controller](tutorial-build-a-controller-on-kind.md) and the [Go quickstart](../../getting-started/quickstarts/quickstart-go-library.md). For the concepts behind them, refer to [How a Controller Uses Workload Map](how-a-controller-uses-workload-map.md).
+The `karta/sdk` Go library gives your code one API for every workload type that has a definition. This guide shows the calls that a controller uses. The code in the examples comes from the [example controller](../../tutorials/controller-runtime/README.md) and the [Go quickstart](../../tutorials/quickstart/README.md). For the concepts behind them, refer to [How a Controller Uses Workload Map](how-a-controller-uses-workload-map.md).
 
 For the complete API, refer to the [Go library reference](https://pkg.go.dev/github.com/dsx-ai-factory/workload-map/karta/sdk).
 
 ## Prerequisites
 
-- Go 1.27.3 or later. For more information, refer to [Prerequisites](../../getting-started/prerequisites.md#go-library).
+- Go, at the version in `karta/sdk/go.mod` or later. Run `go version` to check your install, or `go list -m -f '{{.GoVersion}}'` to print the required version. For more information, refer to [Prerequisites](../../getting-started/prerequisites.md#go-library).
 - The library added to your Go module. For more information, refer to [Installation](../../getting-started/installation.md#install-the-go-library).
 
 ## Get a Definition
@@ -135,6 +135,6 @@ The tree holds the normalized status in `wt.Status` and the components in `wt.Ch
 
 ## Next Steps
 
-- To run a controller that uses these calls, follow the [tutorial](tutorial-build-a-controller-on-kind.md).
-- To run the offline example, follow the [Go library quickstart](../../getting-started/quickstarts/quickstart-go-library.md).
-- To make a running controller manage another workload type, refer to [Watch Another Workload Type](watch-another-workload-type.md).
+- To run a controller that uses these calls, follow the [tutorial](../../tutorials/controller-runtime/README.md).
+- To run the offline example, follow the [Go library quickstart](../../tutorials/quickstart/README.md).
+- To make a running controller manage another workload type, refer to [Watch Another Workload Type](../../tutorials/controller-runtime/README.md#watch-another-workload-type).

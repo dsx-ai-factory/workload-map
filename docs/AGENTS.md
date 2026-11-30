@@ -25,7 +25,7 @@ To place a new page, ask what the reader does with it: understand, install, look
 
 ## Where Docs Go
 
-`docs/design/`, `docs/keps/`, and `docs/examples/` are contributor material. They are not published. Do not document user-facing behavior only there. A flag, a column, or a default that a user can see belongs on a published page.
+`docs/design/` and `docs/keps/` are contributor material. They are not published. Do not document user-facing behavior only there. A flag, a column, or a default that a user can see belongs on a published page.
 
 The following table lists where a change goes. Update every page in the row, in the same pull request as the code change.
 

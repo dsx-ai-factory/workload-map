@@ -75,4 +75,4 @@ The `kli` command-line tool inspects workloads through their definitions. It sup
 ## Next Steps
 
 - To check what you need before you install, refer to [Prerequisites](../getting-started/prerequisites.md).
-- To see Workload Map work, follow the [Quickstart - CLI](../getting-started/quickstarts/quickstart-cli.md) or the [Quickstart - Go Library](../getting-started/quickstarts/quickstart-go-library.md).
+- To see Workload Map work, follow the [Quickstart - CLI](../getting-started/quickstarts/quickstart-cli.md) or the [offline Go tutorial](../tutorials/quickstart/README.md).

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 NVIDIA Corporation
 title: Quickstart - CLI
-sidebar-title: CLI
+sidebar-title: Quickstart - CLI
 description: Learn how to use the Workload Map kli CLI to see which workloads run in a cluster and how each one is structured.
 ---
 

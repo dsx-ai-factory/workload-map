@@ -23,8 +23,8 @@ New to Workload Map? Start with [What is Workload Map?](about/what-is-workload-m
 | | Observability | Building on Workload Map | Configuration |
 |---|---|---|---|
 | Who | Users who look at workloads in a cluster, with their own credentials | Developers who build schedulers, controllers, and platforms, or who define workload types | Admins who install and run Workload Map in a cluster |
-| Start here | [Quickstart - CLI](getting-started/quickstarts/quickstart-cli.md) | [Quickstart - Go Library](getting-started/quickstarts/quickstart-go-library.md) | [Prerequisites](getting-started/prerequisites.md) |
-| Then | [Inspect Workloads in Headlamp](observability/inspect-workloads-in-headlamp.md) | [Tutorial - Write Your First Workload Definition](getting-started/tutorial-write-your-first-workload-definition.md) | [Installation](getting-started/installation.md) |
+| Start here | [Quickstart - CLI](getting-started/quickstarts/quickstart-cli.md) | [Read and Modify Workloads Offline](tutorials/quickstart/README.md) | [Prerequisites](getting-started/prerequisites.md) |
+| Then | [Inspect Workloads in Headlamp](observability/inspect-workloads-in-headlamp.md) | [Write Your First Workload Definition](getting-started/tutorial-write-your-first-workload-definition.md) | [Installation](getting-started/installation.md) |
 | Then | [Inspect Workloads with the CLI](observability/inspect-workloads-with-the-cli.md) | [Use the Go Library](building-on-workload-map/build-a-controller/use-the-go-library.md) | [Webhook Certificates](configuration/karta-operator/configure-webhook-certificates.md) |
 | Then | [Workload definition catalog](reference/catalog-of-definitions.md) | [Workload Definition Spec](reference/workload-definition-spec.md) | [FIPS 140-3](configuration/karta-operator/run-in-fips-mode.md) |
 

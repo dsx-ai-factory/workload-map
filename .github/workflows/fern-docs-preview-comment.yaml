@@ -116,6 +116,47 @@ jobs:
         working-directory: ./trusted/fern
         run: yq -i '.check.rules.broken-links = "warn"' docs.yml
 
+      # A page can name a file outside the repository, for example
+      # ![x](../../../../proc/self/environ), and the Fern token is in the
+      # environment of the build. The symbolic link check does not catch a plain
+      # ../ path, so every local path in a page must stay inside the repository.
+      - name: Reject paths that leave the repository
+        if: steps.metadata.outputs.stale == 'false'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          root = os.path.realpath("trusted")
+          pattern = re.compile(r'\]\(\s*<?([^)\s>]+)|\b(?:src|href)\s*=\s*["\']([^"\']+)|^\[[^\]]+\]:\s*(\S+)', re.M)
+          bad = []
+          for base, _, names in os.walk("trusted/docs"):
+              for name in names:
+                  if not name.endswith(".md"):
+                      continue
+                  path = os.path.join(base, name)
+                  text = open(path, encoding="utf-8", errors="replace").read()
+                  for m in pattern.finditer(text):
+                      target = next(g for g in m.groups() if g)
+                      if re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', target) or target.startswith(("#", "//")):
+                          continue
+                      target = target.split("#")[0].split("?")[0]
+                      if not target:
+                          continue
+                      if target.startswith("/"):
+                          # A site link such as /release-notes is fine. A path
+                          # that exists on the runner is not.
+                          if os.path.exists(target):
+                              bad.append(f"{path}: {target} (absolute path)")
+                          continue
+                      resolved = os.path.realpath(os.path.join(base, target))
+                      if resolved != root and not resolved.startswith(root + os.sep):
+                          bad.append(f"{path}: {target}")
+          if bad:
+              print("::error::These pages point to files outside the repository:")
+              print("\n".join(bad))
+              sys.exit(1)
+          PY
+
       - name: Set up Node.js
         if: steps.metadata.outputs.stale == 'false'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -135,6 +176,9 @@ jobs:
           fi
           npm install -g --ignore-scripts "fern-api@${VERSION}"
 
+      # fern/docs.yml must never enable settings.substitute-env-vars. With it,
+      # Fern replaces ${VAR} in pages with environment values, including
+      # FERN_TOKEN, and a PR's pages would print the token into the preview.
       - name: Generate preview URL
         id: generate-docs
         if: steps.metadata.outputs.stale == 'false'
@@ -223,8 +267,9 @@ jobs:
 
           # Search every page of comments, so that an existing preview comment is found on a busy PR.
           # Only the workflow's own comments count, so another user cannot post the marker first.
-          COMMENT_ID=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${MARKER}\"))) | .id" | head -1)
+          COMMENT_IDS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${MARKER}\"))) | .id")
+          COMMENT_ID=${COMMENT_IDS%%$'\n'*}
 
           if [ -n "$COMMENT_ID" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -X PATCH -f body="$BODY"

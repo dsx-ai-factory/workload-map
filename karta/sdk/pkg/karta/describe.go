@@ -45,8 +45,8 @@ type ComponentView struct {
 	Kind      string    `json:"kind,omitempty"`
 	Replicas  Replicas  `json:"replicas"`
 	Resources Resources `json:"resources"`
-	// Containers break one pod of the component down, in the order the pod
-	// starts them. Empty for a component that carries no pod spec.
+	// Containers break one pod of the component down. Empty when no container
+	// is declared, as with a request set only on the CR, which Resources counts.
 	Containers []ContainerView `json:"containers,omitempty"`
 	// Nodes are the distinct nodes this component's pods landed on.
 	Nodes    []string        `json:"nodes,omitempty"`
@@ -616,8 +616,8 @@ func requestOf(instance resource.ExtractedInstance) Resources {
 	}
 }
 
-// containersOf lists one replica's containers in start order. A request
-// declared only at the CR level has no container to list.
+// containersOf lists one replica's containers, init containers first for a pod
+// spec. A request declared only at the CR level has no container to list.
 func containersOf(instance resource.ExtractedInstance) []ContainerView {
 	var spec *corev1.PodSpec
 	switch {

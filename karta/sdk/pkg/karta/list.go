@@ -60,7 +60,7 @@ type Cluster struct {
 
 // OwnerChecker reports whether no object in obj's controller owner chain is of
 // a covered kind. An error means the chain could not be walked to its end.
-// ListAllTypes keeps every object when given none.
+// Without one, ListAllTypes also returns the workloads another covered one owns.
 type OwnerChecker interface {
 	TopLevel(ctx context.Context, obj *unstructured.Unstructured, covered func(schema.GroupKind) bool) (bool, error)
 }
@@ -93,7 +93,11 @@ func List(
 	switch {
 	case err == nil:
 	case apierrors.IsNotFound(err) && opts.Name != "":
-		return nil, namespace, nil, fmt.Errorf("%s %q %w%s", gvk.Kind, opts.Name, ErrWorkloadNotFound, inNamespace(namespace))
+		where := ""
+		if namespace != "" {
+			where = " in namespace " + namespace
+		}
+		return nil, namespace, nil, fmt.Errorf("%s %q %w%s", gvk.Kind, opts.Name, ErrWorkloadNotFound, where)
 	case opts.Name != "":
 		return nil, namespace, nil, fmt.Errorf("get %s %q: %w", gvk.Kind, opts.Name, err)
 	case apierrors.IsForbidden(err):
@@ -367,14 +371,6 @@ func list(
 			return objects, nil
 		}
 	}
-}
-
-// inNamespace renders the namespace clause, which a cluster-wide search omits.
-func inNamespace(namespace string) string {
-	if namespace == "" {
-		return ""
-	}
-	return " in namespace " + namespace
 }
 
 func matchesPhase(view *View, requested []string) bool {

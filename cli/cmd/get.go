@@ -443,11 +443,3 @@ func listOptions(namespace string, opts *getOptions) karta.ListOptions {
 		Phases:    opts.phases,
 	}
 }
-
-// inNamespace renders the namespace clause, which a cluster-wide search omits.
-func inNamespace(namespace string) string {
-	if namespace == "" {
-		return ""
-	}
-	return " in namespace " + namespace
-}

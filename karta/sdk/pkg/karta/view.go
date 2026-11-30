@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-// Package workload resolves a workload object into the view the CLI renders,
-// reading it through its Karta definition without contacting the cluster.
+// Package karta resolves workload objects of any covered type into one view,
+// reading each through its Karta definition, and lists them from a cluster.
 package karta
 
 import (

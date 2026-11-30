@@ -46,7 +46,8 @@ func (l *loader) warn(reason, format string, args ...any) {
 }
 
 // Load merges the cluster's definitions over the built-in catalog. A failed read
-// degrades to the catalog with a warning, and a nil client loads the catalog alone.
+// degrades to the catalog with a warning. An untyped nil client loads the catalog
+// alone; a typed nil pointer in the interface is not nil and panics.
 func Load(ctx context.Context, dyn dynamic.Interface, enableExperimental bool) (*Resolver, []Warning) {
 	l := &loader{enableExperimental: enableExperimental}
 	var cluster []*v1alpha1.Karta

@@ -404,14 +404,15 @@ func getOne(
 	case meta.IsNoMatchError(err):
 		// The type is absent, so the named workload cannot exist.
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s is not installed in this cluster", gvk.Kind)}
+			err: fmt.Errorf("%s is %w", gvk.Kind, karta.ErrNotInstalled)}
 	default:
 		return nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)
 	}
 
 	// A cluster-scoped root is not addressed by namespace.
+	where := " in namespace " + namespace
 	if mapping.Scope.Name() == meta.RESTScopeNameRoot {
-		namespace = ""
+		namespace, where = "", ""
 	}
 
 	obj, err := dyn.Resource(mapping.Resource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -420,7 +421,7 @@ func getOne(
 		return obj, nil
 	case apierrors.IsNotFound(err):
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s %q not found%s", gvk.Kind, name, inNamespace(namespace))}
+			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, karta.ErrWorkloadNotFound, where)}
 	case apierrors.IsForbidden(err):
 		return nil, fmt.Errorf("not allowed to read %s: %w", gvk.Kind, err)
 	default:

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/config"
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/tlskeypair"
 )
 
 // NewReader exports to the receiver in cfg once per interval. Each export,
@@ -61,7 +62,7 @@ func NewReader(ctx context.Context, cfg config.OTLPDeliveryConfig) (sdkmetric.Re
 }
 
 // clientTLSConfig returns nil when no files are set, keeping the system roots.
-// The client certificate is read for each handshake, so a renewed one is used
+// The client certificate is checked for each handshake, so a renewed one is used
 // on the next connection.
 func clientTLSConfig(files config.OTLPTLSConfig) (*tls.Config, error) {
 	if files == (config.OTLPTLSConfig{}) {
@@ -79,15 +80,12 @@ func clientTLSConfig(files config.OTLPTLSConfig) (*tls.Config, error) {
 		}
 	}
 	if files.CertFile != "" {
-		if _, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile); err != nil {
+		pair, err := tlskeypair.New(files.CertFile, files.KeyFile)
+		if err != nil {
 			return nil, fmt.Errorf("load otlp client certificate: %w", err)
 		}
 		tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			cert, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
-			if err != nil {
-				return nil, fmt.Errorf("load otlp client certificate: %w", err)
-			}
-			return &cert, nil
+			return pair.Certificate(), nil
 		}
 	}
 	return tlsConfig, nil

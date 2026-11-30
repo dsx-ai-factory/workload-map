@@ -218,6 +218,28 @@ func TestRejectsUnusableClientFiles(t *testing.T) {
 	}
 }
 
+func TestKeepsTheClientCertificateUntilBothFilesChange(t *testing.T) {
+	g := NewWithT(t)
+	ca := newTestCA(t)
+	certFile, keyFile := ca.files(t, "exporter")
+	tlsConfig, err := clientTLSConfig(config.OTLPTLSConfig{CertFile: certFile, KeyFile: keyFile})
+	g.Expect(err).NotTo(HaveOccurred())
+	presented := func() string {
+		cert, err := tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{})
+		g.Expect(err).NotTo(HaveOccurred())
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		g.Expect(err).NotTo(HaveOccurred())
+		return leaf.Subject.CommonName
+	}
+	g.Expect(presented()).To(Equal("exporter"))
+
+	renewedCert, renewedKey := ca.files(t, "renewed")
+	g.Expect(os.Rename(renewedCert, certFile)).To(Succeed())
+	g.Expect(presented()).To(Equal("exporter"), "a certificate without its key must not replace the presented pair")
+	g.Expect(os.Rename(renewedKey, keyFile)).To(Succeed())
+	g.Expect(presented()).To(Equal("renewed"))
+}
+
 var (
 	jobGVK    = schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"}
 	jobSource = store.SourceKey{Resource: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, Namespace: "ns"}

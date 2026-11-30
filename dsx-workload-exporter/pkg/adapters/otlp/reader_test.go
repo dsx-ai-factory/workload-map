@@ -140,13 +140,16 @@ func TestAbandonsASlowExportAndRecovers(t *testing.T) {
 			g := NewWithT(t)
 			r := startReceiver(t, protocol, nil)
 			r.hold = make(chan struct{})
+			// Released on failure too: closing the receiver waits for the held handler.
+			release := sync.OnceFunc(func() { close(r.hold) })
+			t.Cleanup(release)
 			provider := push(t, r.config(protocol), fixture())
 
 			start := time.Now()
 			g.Expect(provider.ForceFlush(t.Context())).NotTo(Succeed())
 			g.Expect(time.Since(start)).To(BeNumerically("<", 3*time.Second), "the export must give up at its timeout")
 
-			close(r.hold)
+			release()
 			g.Expect(provider.ForceFlush(t.Context())).To(Succeed(), "the next export must reach the receiver once it answers")
 			g.Expect(r.count()).To(BeNumerically(">=", 1))
 		})

@@ -13,7 +13,9 @@ make exporter-e2e-down
 
 The harness creates `dsx-exporter-e2e`, builds and loads the exporter image,
 and installs two Helm releases with separate namespace selectors. The HTTPS spec
-installs a third, `exporter-e2e-tls`, with a certificate it generates. The harness
+installs a third, `exporter-e2e-tls`, with a certificate it generates. It uninstalls
+that release before each run rather than after it, so a rerun needs no memory for
+a second exporter Pod and a failed run keeps its Pods. The harness
 also installs JobSet and LeaderWorkerSet at the versions pinned in `hack/e2e/global.env`.
 The test exporters request 100m CPU each, and the HTTPS release 128Mi of memory,
 to fit alongside both operators. Their kubeconfig

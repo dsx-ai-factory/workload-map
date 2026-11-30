@@ -47,6 +47,15 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 	var address string
 
 	BeforeAll(func() {
+		By("uninstalling the HTTPS exporter of an earlier run, so its Pod's memory is free for the new one")
+		// Uninstalled before the spec rather than after it, so a failed run keeps its
+		// Pods for inspection. Foreground deletion makes --wait cover the Pods too.
+		uninstallCtx, cancelUninstall := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancelUninstall()
+		out, err := exec.CommandContext(uninstallCtx, "helm", "uninstall", tlsRelease, "--namespace", tlsRelease,
+			"--ignore-not-found", "--wait", "--cascade", "foreground", "--timeout", "2m").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+
 		By("generating a CA, a serving certificate for the exporter Service and an unrelated CA")
 		ca := newTestCA()
 		certPEM, keyPEM := ca.servingPair(tlsServerName)
@@ -71,7 +80,7 @@ data:
 		harness := filepath.Join("..", "..", "..", "hack", "e2e", "dsx-workload-exporter")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "bash", filepath.Join(harness, "install.sh"),
+		out, err = exec.CommandContext(ctx, "bash", filepath.Join(harness, "install.sh"),
 			tlsRelease, tlsRelease, filepath.Join(harness, "values.yaml"),
 			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
 			"--set", "exporter.selection.namespaceSelector.matchLabels.exporter-e2e-shard=tls",

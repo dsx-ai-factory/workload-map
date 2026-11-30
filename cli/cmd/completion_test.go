@@ -111,6 +111,33 @@ func TestCompleteOffersNamesAfterTheType(t *testing.T) {
 	}
 }
 
+func TestCompleteOffersOnlyNamesMatchingTheSelector(t *testing.T) {
+	nlp, vision := jobSet("preprocess", 1), jobSet("postprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	vision.SetLabels(map[string]string{"team": "vision"})
+	fakeCluster(t, nlp, vision)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"TYPE NAME", []string{"get", "jobset", "-l", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE NAME with --selector", []string{"get", "jobset", "--selector", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE/NAME", []string{"get", "-l", "team=vision", "jobset/"}, []string{"jobset/postprocess"}},
+		{"a set-based selector", []string{"get", "jobset", "-l", "team in (nlp,vision)", ""}, []string{"postprocess", "preprocess"}},
+		{"a selector nothing matches", []string{"get", "jobset", "-l", "team=audio", ""}, nil},
+		{"an invalid selector", []string{"get", "jobset", "-l", "team==", ""}, nil},
+		{"a name already given", []string{"get", "jobset", "preprocess", "-l", "team=nlp", ""}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := complete(t, tc.args...); !slices.Equal(got, tc.want) {
+				t.Errorf("expected %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestCompleteOffersNothingItCannotUse(t *testing.T) {
 	fakeCluster(t, jobSet("preprocess", 1))
 

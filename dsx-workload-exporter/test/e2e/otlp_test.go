@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 	dto "github.com/prometheus/client_model/go"
 	metricpb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -106,10 +105,14 @@ var _ = Describe("OTLP push", Serial, Ordered, func() {
 				if len(batches) < 2 {
 					return false
 				}
+				// Every family is checked: Pod info, status, creation time and the
+				// workload-scoped observation rows all carry the UID.
 				for _, batch := range batches {
-					if len(matching(batch, "dsx_workload_pod_info", map[string]string{"pod_uid": uid})) != 0 ||
-						len(matching(batch, "dsx_workload_status", map[string]string{"workload_uid": uid})) != 0 {
-						return false
+					for name := range batch {
+						if len(matching(batch, name, map[string]string{"pod_uid": uid})) != 0 ||
+							len(matching(batch, name, map[string]string{"workload_uid": uid})) != 0 {
+							return false
+						}
 					}
 				}
 				return true
@@ -134,7 +137,12 @@ func receivedBatches(file string, n int) []map[string]*dto.MetricFamily {
 			continue
 		}
 		var data metricpb.MetricsData
-		Expect(protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal([]byte(line), &data)).To(Succeed(), "parse batch")
+		// The Collector can flush part of a record, so a truncated last line is
+		// read again on the next poll rather than failing the spec.
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(line), &data); err != nil {
+			fmt.Fprintf(GinkgoWriter, "retrying batch read after parse error: %v\n", err)
+			return nil
+		}
 		families := map[string]*dto.MetricFamily{}
 		for _, rm := range data.GetResourceMetrics() {
 			for _, sm := range rm.GetScopeMetrics() {

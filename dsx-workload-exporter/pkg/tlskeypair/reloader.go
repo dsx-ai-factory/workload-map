@@ -8,6 +8,7 @@ package tlskeypair
 import (
 	"crypto/sha256"
 	"crypto/tls"
+	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -55,11 +56,11 @@ func (r *Reloader) Certificate() *tls.Certificate {
 func (r *Reloader) reload() error {
 	certPEM, err := os.ReadFile(r.certFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("read certificate: %w", err)
 	}
 	keyPEM, err := os.ReadFile(r.keyFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("read key: %w", err)
 	}
 	sums := [2][sha256.Size]byte{sha256.Sum256(certPEM), sha256.Sum256(keyPEM)}
 	if r.cert != nil && sums == r.sums {
@@ -68,7 +69,7 @@ func (r *Reloader) reload() error {
 	}
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse key pair %s and %s: %w", r.certFile, r.keyFile, err)
 	}
 	if r.cert != nil {
 		r.log.Info("loaded a renewed TLS certificate", "certFile", r.certFile, "keyFile", r.keyFile)

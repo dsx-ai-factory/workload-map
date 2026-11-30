@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"os"
@@ -22,6 +23,21 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewNamesTheFilesThatFailToLoad(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	writePair(t, dir, 1)
+	writePair(t, other, 2)
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(other, "tls.key")
+	_, err := New(certFile, keyFile)
+	require.ErrorContains(t, err, certFile)
+	require.ErrorContains(t, err, keyFile)
+
+	missing := filepath.Join(t.TempDir(), "tls.key")
+	_, err = New(certFile, missing)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, missing)
+}
 
 func TestCertificateKeepsLastPairUntilBothFilesChange(t *testing.T) {
 	for first, second := range map[string]string{"tls.crt": "tls.key", "tls.key": "tls.crt"} {

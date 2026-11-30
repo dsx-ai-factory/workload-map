@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 NVIDIA Corporation
+
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/google/pprof/profile"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/transport/spdy"
+	"k8s.io/streaming/pkg/httpstream"
+
+	"github.com/dsx-ai-factory/workload-map/hack/loadtest/exporter/internal/config"
+)
+
+// Profiler saves Go profiles of the newest exporter Pod. The chart binds pprof to
+// the Pod's localhost, so every capture goes through an API server port-forward;
+// that works the same from a Job in the cluster and from a laptop.
+type Profiler struct {
+	rest     *rest.Config
+	kube     kubernetes.Interface
+	exporter config.Exporter
+	dir      string
+	log      *slog.Logger
+}
+
+// ErrNoExporterPod is returned when no running exporter Pod exists.
+var ErrNoExporterPod = errors.New("no exporter Pod")
+
+// NewProfiler returns a profiler that writes <label>-<kind>.pb.gz files to dir.
+func NewProfiler(restCfg *rest.Config, exporter config.Exporter, dir string, log *slog.Logger) (*Profiler, error) {
+	kube, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kubernetes client: %w", err)
+	}
+	return &Profiler{rest: restCfg, kube: kube, exporter: exporter, dir: dir, log: log}, nil
+}
+
+// Snapshot saves heap, allocs and goroutine profiles and returns the live heap
+// in bytes. The heap profile runs a GC first (gc=1), so it is the live heap, not
+// the heap at whatever collection ran last; with a high GOMEMLIMIT that can be
+// minutes old.
+func (p *Profiler) Snapshot(ctx context.Context, label string) (int64, error) {
+	base, stop, err := p.forward(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer stop()
+	var errs []error
+	for _, kind := range []struct{ name, path string }{{"heap", "heap?gc=1"}, {"allocs", "allocs"}, {"goroutine", "goroutine"}} {
+		if err := p.fetch(ctx, base+"/"+kind.path, label+"-"+kind.name, 2*time.Minute); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(p.dir, label+"-heap.pb.gz"))
+	if err != nil {
+		return 0, errors.Join(append(errs, err)...)
+	}
+	live, err := liveHeap(data)
+	return live, errors.Join(append(errs, err)...)
+}
+
+// CPU saves a CPU profile over d as <label>-cpu.pb.gz.
+func (p *Profiler) CPU(ctx context.Context, label string, d time.Duration) error {
+	base, stop, err := p.forward(ctx)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	seconds := strconv.Itoa(int(d.Seconds()))
+	return p.fetch(ctx, base+"/profile?seconds="+seconds, label+"-cpu", d+time.Minute)
+}
+
+// fetch saves one profile endpoint as <name>.pb.gz.
+func (p *Profiler) fetch(ctx context.Context, url, name string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("pprof %s: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("pprof %s: %s", name, resp.Status)
+	}
+	if err := os.MkdirAll(p.dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(filepath.Join(p.dir, name+".pb.gz"))
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, resp.Body)
+	return errors.Join(err, f.Close())
+}
+
+// forward opens a port-forward to the pprof port of the newest exporter Pod and
+// returns the base URL of the profiles and a function that closes the forward.
+func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
+	pod, err := newestPod(ctx, p.kube, p.exporter)
+	if err != nil {
+		return "", nil, err
+	}
+	url := p.kube.CoreV1().RESTClient().Post().Resource("pods").
+		Namespace(p.exporter.Namespace).Name(pod).SubResource("portforward").URL()
+	transport, upgrader, err := spdy.RoundTripperFor(p.rest)
+	if err != nil {
+		return "", nil, fmt.Errorf("port-forward transport: %w", err)
+	}
+	spdyDialer := spdy.NewDialerForStreaming(upgrader, &http.Client{Transport: transport}, http.MethodPost, url)
+	// WebSockets first, as kubectl does; SPDY for API servers that do not upgrade.
+	tunnel, err := portforward.NewSPDYOverWebsocketDialerForStreaming(url, p.rest)
+	if err != nil {
+		return "", nil, fmt.Errorf("port-forward dialer: %w", err)
+	}
+	dialer := portforward.NewFallbackDialerForStreaming(tunnel, spdyDialer, func(err error) bool {
+		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
+	})
+
+	fctx, cancel := context.WithCancel(ctx)
+	ready := make(chan struct{})
+	fw, err := portforward.NewOnAddressesForStreamingWithContext(fctx, dialer, []string{"127.0.0.1"},
+		[]string{"0:" + strconv.Itoa(p.exporter.Pprof.Port)}, ready, io.Discard, io.Discard)
+	if err != nil {
+		cancel()
+		return "", nil, fmt.Errorf("port-forward to %s: %w", pod, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- fw.ForwardPorts() }()
+	select {
+	case <-ready:
+	case err := <-done:
+		cancel()
+		return "", nil, fmt.Errorf("port-forward to %s: %w", pod, err)
+	case <-time.After(time.Minute):
+		cancel()
+		return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
+	}
+	ports, err := fw.GetPorts()
+	if err != nil || len(ports) == 0 {
+		cancel()
+		return "", nil, fmt.Errorf("port-forward to %s: no local port: %w", pod, err)
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/debug/pprof", ports[0].Local), cancel, nil
+}
+
+// liveHeap sums the inuse_space samples of a heap profile.
+func liveHeap(data []byte) (int64, error) {
+	prof, err := profile.ParseData(data)
+	if err != nil {
+		return 0, fmt.Errorf("parse heap profile: %w", err)
+	}
+	index := -1
+	for i, st := range prof.SampleType {
+		if st.Type == "inuse_space" {
+			index = i
+		}
+	}
+	if index < 0 {
+		return 0, errors.New("heap profile has no inuse_space samples")
+	}
+	var total int64
+	for _, s := range prof.Sample {
+		total += s.Value[index]
+	}
+	return total, nil
+}
+
+// newestPod is the newest exporter Pod that is not being deleted.
+func newestPod(ctx context.Context, kube kubernetes.Interface, exporter config.Exporter) (string, error) {
+	pods, err := kube.CoreV1().Pods(exporter.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app.kubernetes.io/name=" + exporter.Name,
+	})
+	if err != nil {
+		return "", fmt.Errorf("list exporter Pods: %w", err)
+	}
+	var newest string
+	var created time.Time
+	for _, pod := range pods.Items {
+		if pod.DeletionTimestamp == nil && pod.CreationTimestamp.After(created) {
+			newest, created = pod.Name, pod.CreationTimestamp.Time
+		}
+	}
+	if newest == "" {
+		return "", fmt.Errorf("%w in %s", ErrNoExporterPod, exporter.Namespace)
+	}
+	return newest, nil
+}

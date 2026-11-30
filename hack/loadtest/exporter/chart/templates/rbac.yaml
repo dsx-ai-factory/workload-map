@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# The runner creates the load namespaces and every workload kind of the mix,
+# fails Pods and restarts the exporter. Narrower than cluster-admin, but it can
+# still create Pods in any namespace: use the scale test on a disposable cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: loadtest-runner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-runner
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, create, delete, patch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, create, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list, create, delete]
+  - apiGroups: [jobset.x-k8s.io]
+    resources: [jobsets]
+    verbs: [list, create, delete]
+  - apiGroups: [leaderworkerset.x-k8s.io]
+    resources: [leaderworkersets]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-runner
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-runner
+subjects:
+  - kind: ServiceAccount
+    name: loadtest-runner
+    namespace: {{ .Release.Namespace }}
+---
+# The recover phase restarts the exporter; profiles go through a port-forward.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-runner
+  namespace: {{ .Values.test.exporter.namespace }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get, create]
+{{- with .Values.test.grafana }}
+{{- if .url }}
+---
+# Phase markers: the runner reads the Grafana admin password.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-runner-grafana
+  namespace: {{ .secretNamespace }}
+  labels:
+    {{- include "loadtest.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .secretName }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-runner-grafana
+  namespace: {{ .secretNamespace }}
+  labels:
+    {{- include "loadtest.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Name }}-runner-grafana
+subjects:
+  - kind: ServiceAccount
+    name: loadtest-runner
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-runner
+  namespace: {{ .Values.test.exporter.namespace }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-runner
+subjects:
+  - kind: ServiceAccount
+    name: loadtest-runner
+    namespace: {{ .Release.Namespace }}

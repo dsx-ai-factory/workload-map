@@ -22,12 +22,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates loadtest
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release hack/loadtest/exporter \
 	docs/examples/quickstart docs/examples/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -299,6 +299,40 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 
 .PHONY: check-operator-updates
 check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
+
+##@ Scale test runner
+
+.PHONY: fmt-loadtest
+fmt-loadtest: ## Format the scale test runner
+	cd hack/loadtest/exporter && go fmt ./...
+
+.PHONY: fmt-check-loadtest
+fmt-check-loadtest: ## Check scale test runner formatting
+	@set -e; \
+	cd hack/loadtest/exporter; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-loadtest
+vet-loadtest: ## Vet the scale test runner
+	cd hack/loadtest/exporter && go vet ./...
+
+.PHONY: lint-loadtest
+lint-loadtest: golangci-lint ## Lint the scale test runner
+	cd hack/loadtest/exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-loadtest
+test-loadtest: ## Test the scale test runner offline
+	cd hack/loadtest/exporter && go test ./...
+
+.PHONY: modules-check-loadtest
+modules-check-loadtest: ## Verify scale test runner module metadata
+	cd hack/loadtest/exporter && go mod tidy -diff
+	cd hack/loadtest/exporter && go mod verify
+
+.PHONY: check-loadtest
+check-loadtest: fmt-check-loadtest vet-loadtest lint-loadtest modules-check-loadtest test-loadtest ## Full scale test runner presubmit
 
 ##@ CLI
 
@@ -870,43 +904,59 @@ E2E_SHELL := hack/e2e/up.sh hack/e2e/down.sh hack/e2e/check-updates.sh \
 
 .PHONY: lint-shell
 lint-shell: ## shellcheck the e2e, scale test and commit attribution scripts (-x follows sourced files)
-	shellcheck -x $(E2E_SHELL) hack/loadtest/*.sh hack/commit-attribution/*.sh hack/demo-grafana-exporter/*.sh
+	shellcheck -x $(E2E_SHELL) hack/loadtest/exporter/*.sh hack/commit-attribution/*.sh hack/demo-grafana-exporter/*.sh
 
 ##@ Scale test
 
-# Exporter scale test on KWOK fake nodes; see hack/loadtest/README.md. Every setting in
-# hack/loadtest/loadtest.env is a make variable: make loadtest-run TIER=50k PHASES_STEADY=1800
+# Exporter scale test on KWOK fake nodes; see hack/loadtest/exporter/README.md. A Go runner
+# runs the phases as a Job in the cluster, installed with the chart in
+# hack/loadtest/exporter/chart. LOADTEST_VALUES=<file> and LOADTEST_SET=<key=value,...> pass
+# Helm values to both releases: make loadtest-run TIER=50k LOADTEST_SET=test.phases.steady=30m
 TIER ?= 10k
 export TIER
 
 .PHONY: loadtest-up
-loadtest-up: ## Provision the scale test cluster with KWOK, Prometheus and the exporter (TIER=10k|50k|150k|custom)
-	./hack/loadtest/up.sh
+loadtest-up: ## Provision the scale test cluster with KWOK, Prometheus, Grafana, the exporter and the runner chart (TIER=10k|50k|150k|custom)
+	./hack/loadtest/exporter/up.sh
 
 .PHONY: loadtest-run
-loadtest-run: ## Run create, sync, steady, churn and recover phases, then print the budget report
-	./hack/loadtest/run.sh
+loadtest-run: ## Run the scale test as a Job in the cluster, copy its results to hack/loadtest/exporter/results and print the budget report
+	./hack/loadtest/exporter/run.sh
 
 .PHONY: loadtest-report
-loadtest-report: ## Print the budget report of the newest run (RESULTS=<dir> for another)
-	./hack/loadtest/report.sh $(RESULTS)
+loadtest-report: ## Print the budget report of the newest run again (RESULTS=<dir> for another)
+	./hack/loadtest/exporter/report.sh $(RESULTS)
+
+.PHONY: loadtest-grafana
+loadtest-grafana: ## Port-forward Grafana and print the dashboard link and admin password
+	@bash -c 'source hack/loadtest/exporter/common.sh; svc="$$(grafana_service)"; \
+	echo "http://localhost:$${GRAFANA_PORT}/d/karta-load  user admin, password: $$(kubectl -n "$${MONITORING_NAMESPACE}" get secret "$${svc}" -o jsonpath="{.data.admin-password}" | base64 -d)"; \
+	kubectl -n "$${MONITORING_NAMESPACE}" port-forward "svc/$${svc}" "$${GRAFANA_PORT}:80"'
 
 .PHONY: loadtest-image
-loadtest-image: ## CLUSTER_MODE=existing: build the exporter image and import it into every real node through kubectl
-	./hack/loadtest/image.sh
+loadtest-image: ## CLUSTER_MODE=existing: build the exporter and runner images and import them into every real node through kubectl
+	./hack/loadtest/exporter/image.sh
+
+.PHONY: loadtest-runner-image
+loadtest-runner-image: ## Build the scale test runner image for the host arch (LOADTEST_IMAGE=<repo:tag>)
+	$(CONTAINER_TOOL) build $(BUILD_ARGS) \
+		--build-arg TARGETARCH=$(shell go env GOARCH) \
+		--build-arg GO_VERSION=$(shell awk '/^go /{print $$2; exit}' hack/loadtest/exporter/go.mod) \
+		--tag $(or $(LOADTEST_IMAGE),karta-loadtest:dev) \
+		-f hack/loadtest/exporter/Dockerfile hack/loadtest/exporter
 
 .PHONY: loadtest-profile
 loadtest-profile: ## Capture CPU (PROFILE_SECONDS, default 30), heap, allocs and goroutine profiles from the exporter (LABEL=<name>)
-	./hack/loadtest/profile.sh "$(or $(LABEL),manual-$(shell date +%H%M%S))" $(RESULTS)
+	./hack/loadtest/exporter/profile.sh "$(or $(LABEL),manual-$(shell date +%H%M%S))" $(RESULTS)
 
 .PHONY: loadtest-flamegraph
 loadtest-flamegraph: ## Open a profile in the pprof web UI; pick View > Flame Graph (PROFILE=<file.pb.gz>)
-	@[ -n "$(PROFILE)" ] || { echo "usage: make loadtest-flamegraph PROFILE=hack/loadtest/results/<run>/pprof/<file>.pb.gz"; exit 2; }
+	@[ -n "$(PROFILE)" ] || { echo "usage: make loadtest-flamegraph PROFILE=hack/loadtest/exporter/results/<run>/pprof/<file>.pb.gz"; exit 2; }
 	cd dsx-workload-exporter && go tool pprof -http=localhost:8081 "$(abspath $(PROFILE))"
 
 .PHONY: loadtest-down
 loadtest-down: ## kind: delete the cluster; CLUSTER_MODE=existing: remove only what the scale test added
-	./hack/loadtest/down.sh
+	./hack/loadtest/exporter/down.sh
 
 .PHONY: loadtest-bench
 loadtest-bench: ## Benchmark the exporter Store and /metrics at 10k, 50k and 150k Pods, without a cluster

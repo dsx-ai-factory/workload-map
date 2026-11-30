@@ -127,7 +127,6 @@ func TestCompleteOffersOnlyNamesMatchingTheSelector(t *testing.T) {
 		{"TYPE/NAME", []string{"get", "-l", "team=vision", "jobset/"}, []string{"jobset/postprocess"}},
 		{"a set-based selector", []string{"get", "jobset", "-l", "team in (nlp,vision)", ""}, []string{"postprocess", "preprocess"}},
 		{"a selector nothing matches", []string{"get", "jobset", "-l", "team=audio", ""}, nil},
-		{"an invalid selector", []string{"get", "jobset", "-l", "team==", ""}, nil},
 		{"a name already given", []string{"get", "jobset", "preprocess", "-l", "team=nlp", ""}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,6 +185,20 @@ func TestCompleteOffersNoNamespacesWhenTheListFails(t *testing.T) {
 	})
 
 	if got := complete(t, "get", "-n", ""); len(got) != 0 {
+		t.Errorf("expected no candidates, got %v", got)
+	}
+}
+
+// When the API server rejects the selector, completion offers no names. The
+// fake client panics on a malformed selector before any reactor runs, so the
+// reactor rejects a well-formed one instead.
+func TestCompleteOffersNoNamesWhenTheSelectorIsRejected(t *testing.T) {
+	client := fakeCluster(t, jobSet("preprocess", 1))
+	client.PrependReactor("list", "jobsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewBadRequest("unable to parse requirement")
+	})
+
+	if got := complete(t, "get", "jobset", "-l", "team=nlp", ""); len(got) != 0 {
 		t.Errorf("expected no candidates, got %v", got)
 	}
 }

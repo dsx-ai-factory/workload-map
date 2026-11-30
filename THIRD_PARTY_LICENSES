@@ -38,12 +38,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/api
 - Name: k8s.io/api
-- Version: v0.37.2
+- Version: v0.37.3
 - License: Apache-2.0
 
 ### k8s.io/apimachinery
 - Name: k8s.io/apimachinery
-- Version: v0.37.2
+- Version: v0.37.3
 - License: Apache-2.0
 
 ### k8s.io/utils
@@ -118,7 +118,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/mod
 - Name: golang.org/x/mod
-- Version: v0.41.0
+- Version: v0.42.0
 - License: BSD-3-Clause
 
 ### golang.org/x/net
@@ -128,7 +128,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/sync
 - Name: golang.org/x/sync
-- Version: v0.24.0
+- Version: v0.25.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sys
@@ -138,12 +138,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/text
 - Name: golang.org/x/text
-- Version: v0.43.0
+- Version: v0.44.0
 - License: BSD-3-Clause
 
 ### golang.org/x/tools
 - Name: golang.org/x/tools
-- Version: v0.51.0
+- Version: v0.52.0
 - License: BSD-3-Clause
 
 ### gopkg.in/inf.v0
@@ -163,7 +163,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### sigs.k8s.io/json
 - Name: sigs.k8s.io/json
-- Version: v0.0.0-20250730193827-2d320260d730
+- Version: v0.0.0-20260909141634-11ed52e25bc5
 - License: Apache-2.0
 
 ### sigs.k8s.io/randfill
@@ -193,12 +193,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/cli-runtime
 - Name: k8s.io/cli-runtime
-- Version: v0.37.2
+- Version: v0.37.3
 - License: Apache-2.0
 
 ### k8s.io/client-go
 - Name: k8s.io/client-go
-- Version: v0.37.2
+- Version: v0.37.3
 - License: Apache-2.0
 
 ### github.com/Azure/go-ansiterm

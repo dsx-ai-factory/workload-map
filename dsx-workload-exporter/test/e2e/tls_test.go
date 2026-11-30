@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -45,6 +46,15 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 	var address string
 
 	BeforeAll(func() {
+		By("uninstalling the HTTPS exporter of an earlier run, so its Pod's memory is free for the new one")
+		// Uninstalled before the spec rather than after it, so a failed run keeps its
+		// Pods for inspection. Foreground deletion makes --wait cover the Pods too.
+		uninstallCtx, cancelUninstall := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancelUninstall()
+		out, err := exec.CommandContext(uninstallCtx, "helm", "uninstall", tlsRelease, "--namespace", tlsRelease,
+			"--ignore-not-found", "--wait", "--cascade", "foreground", "--timeout", "2m").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+
 		By("generating a CA, a serving certificate for the exporter Service and an unrelated CA")
 		ca := newTestCA()
 		certPEM, keyPEM := ca.servingPair(tlsServerName)

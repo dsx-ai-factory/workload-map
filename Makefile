@@ -17,6 +17,9 @@ VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*.[0-9]*.
 # Freeze the fallback once so image variables do not rerun it per recipe.
 VERSION := $(VERSION)
 
+# Root release tags keep GoReleaser from parsing slashes in Go module tags.
+ROOT_RELEASE_TAG = $(shell git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v0.0.0)
+
 VERSION_PKG := github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version
 GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
@@ -28,7 +31,7 @@ COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updat
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
 GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
-	docs/examples/quickstart docs/examples/controller-runtime \
+	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
 KARTA_CHART_DIR := $(PROJECT_DIR)/charts/karta
@@ -328,7 +331,7 @@ test-cli: ## Run the CLI unit tests
 
 .PHONY: build-cli
 build-cli: goreleaser $(LOCALBIN) ## Build the karta CLI binary into bin/
-	VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
 
 .PHONY: cli-verify-version
 cli-verify-version: build-cli ## Assert the CLI binary reports the stamped version
@@ -528,18 +531,20 @@ exporter-version-smoke: build-exporter ## Verify the exporter reports the stampe
 	[ "$$out" = "$(VERSION)" ] || { \
 		echo "version mismatch: got '$$out', want '$(VERSION)'" >&2; exit 1; }
 
+EXPORTER_EXAMPLES_DIR := dsx-workload-exporter/examples
+
 .PHONY: promtool-check
 promtool-check: promtool ## Validate and unit-test example Prometheus rules with promtool
 	@set -eu; \
-	found=0; \
-	for f in dsx-workload-exporter/examples/*/*rules*.yaml; do \
-		[ -e "$$f" ] || continue; \
-		found=$$((found + 1)); \
+	EXAMPLES_DIR="$(EXPORTER_EXAMPLES_DIR)"; \
+	rule_files="$$(find "$$EXAMPLES_DIR" -type f -name '*rules*.yaml' | sort)"; \
+	[ -n "$$rule_files" ] || { echo "no Prometheus rule files matched under $$EXAMPLES_DIR" >&2; exit 1; }; \
+	printf '%s\n' "$$rule_files" | while IFS= read -r f; do \
 		$(PROMTOOL) check rules --lint-fatal "$$f"; \
 	done; \
-	[ "$$found" -gt 0 ] || { echo "no Prometheus rule files matched dsx-workload-exporter/examples/*/*rules*.yaml" >&2; exit 1; }; \
-	for t in dsx-workload-exporter/examples/*/tests/*.test.yaml; do \
-		[ -e "$$t" ] || continue; \
+	test_files="$$(find "$$EXAMPLES_DIR" -type f -name '*test*.yaml' | sort)"; \
+	[ -n "$$test_files" ] || { echo "no Prometheus rule test files matched under $$EXAMPLES_DIR" >&2; exit 1; }; \
+	printf '%s\n' "$$test_files" | while IFS= read -r t; do \
 		echo "Testing $$t"; \
 		$(PROMTOOL) test rules "$$t"; \
 	done
@@ -584,7 +589,7 @@ release-build: build-cli build-operator ## Build both executable definitions for
 
 .PHONY: release-snapshot
 release-snapshot: goreleaser release-validate ## Build the complete release locally without publishing
-	VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
 
 .PHONY: release-verify
 release-verify: ## Verify the CLI archives, stamped executable versions, and Homebrew cask in dist/

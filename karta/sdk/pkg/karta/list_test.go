@@ -238,6 +238,34 @@ var _ = Describe("ListAllTypes", func() {
 		}))
 	})
 
+	It("leaves out a filtered workload without warning about its owner chain", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment()}, nil)
+		owners := ownerStub{broken: map[string]error{"top": errors.New("replicasets is forbidden")}}
+
+		views, warnings, err := ListAllTypes(ctx, cluster, resolver, owners,
+			ListOptions{Namespace: "team", Phases: []string{"Failed"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(views).To(BeEmpty())
+		Expect(warnings).To(BeEmpty())
+	})
+
+	It("lists without failed-group warnings or owner checks when given neither", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment(), kartaFor("widget", widgetGVK)}, nil)
+		cluster.Discovery = nil
+
+		views, warnings, err := ListAllTypes(ctx, cluster, resolver, nil, ListOptions{Namespace: "team"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warnings).To(BeEmpty())
+		Expect(namesOf(views)).To(ConsistOf("top", "nested"))
+	})
+
+	It("rejects a name, since it lists every type", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment()}, nil)
+
+		_, _, err := ListAllTypes(ctx, cluster, resolver, ownerStub{}, ListOptions{Name: "top"})
+		Expect(err).To(MatchError(ErrNameAcrossTypes))
+	})
+
 	It("fails when discovery cannot be read at all", func() {
 		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment()}, nil)
 		cluster.Discovery = brokenDiscovery{}

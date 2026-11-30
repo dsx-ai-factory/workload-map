@@ -28,6 +28,9 @@ var (
 	ErrNotInstalled = errors.New("not installed in this cluster")
 	// ErrWorkloadNotFound reports a named workload the cluster does not hold.
 	ErrWorkloadNotFound = errors.New("not found")
+	// ErrNameAcrossTypes reports a name given to ListAllTypes, which lists
+	// every type and so has no single type to read the name from.
+	ErrNameAcrossTypes = errors.New("listing every type takes no name")
 )
 
 // ListOptions narrows a listing.
@@ -50,13 +53,14 @@ type ListOptions struct {
 type Cluster struct {
 	Dynamic dynamic.Interface
 	// Discovery tells an API group that failed discovery from one that is
-	// absent. It should read live: a cached read may predate the failure.
+	// absent, and should read live. Nil skips the failed-group warnings.
 	Discovery discovery.DiscoveryInterface
 	Mapper    meta.RESTMapper
 }
 
 // OwnerChecker reports whether no object in obj's controller owner chain is of
 // a covered kind. An error means the chain could not be walked to its end.
+// ListAllTypes keeps every object when given none.
 type OwnerChecker interface {
 	TopLevel(ctx context.Context, obj *unstructured.Unstructured, covered func(schema.GroupKind) bool) (bool, error)
 }
@@ -120,9 +124,15 @@ func List(
 func ListAllTypes(
 	ctx context.Context, cluster Cluster, resolver *definitions.Resolver, owners OwnerChecker, opts ListOptions,
 ) ([]View, []string, error) {
-	failed, err := failedGroups(cluster.Discovery)
-	if err != nil {
-		return nil, nil, err
+	if opts.Name != "" {
+		return nil, nil, ErrNameAcrossTypes
+	}
+	var failed map[string]error
+	if cluster.Discovery != nil {
+		var err error
+		if failed, err = failedGroups(cluster.Discovery); err != nil {
+			return nil, nil, err
+		}
 	}
 	versions, kinds := resolver.CoveredVersions()
 
@@ -294,7 +304,10 @@ func topLevelViews(
 		for i := range kind.objects {
 			object := &kind.objects[i]
 			// Walking first drops nested objects before the costlier resolve.
-			top, walkErr := owners.TopLevel(ctx, object, covered)
+			top, walkErr := true, error(nil)
+			if owners != nil {
+				top, walkErr = owners.TopLevel(ctx, object, covered)
+			}
 			if !top {
 				continue
 			}

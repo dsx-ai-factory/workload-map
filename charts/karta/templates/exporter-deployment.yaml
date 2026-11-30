@@ -119,6 +119,6 @@ spec:
         {{- with $tlsSecret }}
         - name: tls
           secret:
-            secretName: {{ . }}
+            secretName: {{ . | quote }}
         {{- end }}
 {{- end }}

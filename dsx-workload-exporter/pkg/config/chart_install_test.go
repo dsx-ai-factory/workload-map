@@ -351,6 +351,20 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 		Expect(exporterConfigFile(t, out)).NotTo(ContainSubstring("delivery"))
 	})
 
+	ginkgo.DescribeTable("keeps a Secret name that YAML would read as another type a string",
+		func(name string) {
+			t := ginkgo.GinkgoT()
+			out := renderExporterChart(t, "", "--set-string", "exporter.metrics.delivery.prometheus.tls.existingSecret="+name)
+			Expect(exporterDeployment(t, out).Spec.Template.Spec.Volumes).To(ContainElement(corev1.Volume{
+				Name:         "tls",
+				VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name}},
+			}))
+		},
+		ginkgo.Entry("integer", "123"),
+		ginkgo.Entry("float", "1e3"),
+		ginkgo.Entry("boolean", "true"),
+	)
+
 	ginkgo.DescribeTable("rejects TLS settings the chart cannot apply",
 		func(message string, args ...string) {
 			out, err := runExporterChart(ginkgo.GinkgoT(), "", args...)
@@ -362,5 +376,7 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 			"--set", "exporter.serviceMonitor.enabled=true", "--set", "exporter.serviceMonitor.tlsConfig.serverName=exporter"),
 		ginkgo.Entry("file paths in place of a Secret", "certFile",
 			"--set", "exporter.metrics.delivery.prometheus.tls.certFile=/tls/tls.crt"),
+		ginkgo.Entry("a Secret name given as a number", "existingSecret",
+			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=123"),
 	)
 })

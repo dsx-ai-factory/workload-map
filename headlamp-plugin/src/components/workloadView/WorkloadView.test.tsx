@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 NVIDIA Corporation
+
+import { render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  useKartaDefinitions,
+  useServedKinds,
+  useGet,
+  makeWorkloadClass,
+  evaluatePhases,
+  headerProps,
+  routeParams,
+} = vi.hoisted(() => ({
+  useKartaDefinitions: vi.fn(),
+  useServedKinds: vi.fn(),
+  useGet: vi.fn(),
+  makeWorkloadClass: vi.fn(),
+  evaluatePhases: vi.fn(),
+  headerProps: [] as any[],
+  routeParams: { current: {} as Record<string, string> },
+}));
+
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
+  SectionBox: ({ children }: any) => <div>{children}</div>,
+  Loader: ({ title }: any) => <div>{title}</div>,
+  Link: ({ children }: any) => <a href="/link">{children}</a>,
+}));
+vi.mock('../../hooks/useKartaDefinitions/useKartaDefinitions', () => ({ useKartaDefinitions }));
+vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
+  useServedKinds,
+  servedKindKey: (group: string, version: string, kind: string) => `${group}/${version}/${kind}`,
+  groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
+}));
+vi.mock('../../lib/karta/workloads', () => ({ makeWorkloadClass }));
+vi.mock('../../lib/karta/kartaUtil', () => ({ evaluatePhases }));
+vi.mock('../workloadHeader/WorkloadHeader', () => ({
+  WorkloadHeader: (props: any) => {
+    headerProps.push(props);
+    return <div data-testid="header">{props.phases.join(',')}</div>;
+  },
+}));
+
+import { fromWorkloadRouteParams } from './workloadRoute';
+import { WorkloadView } from './WorkloadView';
+
+const definition = {
+  origin: 'cluster',
+  rootKind: { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
+  karta: { apiVersion: 'run.ai/v1alpha1', kind: 'Karta', metadata: { name: 'pytorchjob' } },
+};
+
+function item(resourceVersion = '1') {
+  return { jsonData: { metadata: { name: 'bert', resourceVersion } } };
+}
+
+beforeEach(() => {
+  headerProps.length = 0;
+  routeParams.current = {
+    clusterName: 'prod',
+    group: 'kubeflow.org',
+    version: 'v1',
+    kind: 'PyTorchJob',
+    namespace: 'ml',
+    name: 'bert',
+  };
+  makeWorkloadClass.mockReset();
+  makeWorkloadClass.mockReturnValue({ useGet });
+  useKartaDefinitions.mockReturnValue({
+    definitions: [definition],
+    loading: false,
+    error: null,
+    installed: true,
+    crdMissing: false,
+  });
+  useServedKinds.mockReturnValue({
+    served: new Map([['kubeflow.org/v1/PyTorchJob', { plural: 'pytorchjobs', namespaced: true }]]),
+    failedGroupVersions: new Set(),
+    loading: false,
+    error: null,
+  });
+  useGet.mockReturnValue([item(), null]);
+  evaluatePhases.mockResolvedValue(['Running']);
+});
+
+// What the page hands the view: the reference decoded from the address.
+function routeRef() {
+  return fromWorkloadRouteParams(routeParams.current);
+}
+
+describe('WorkloadView', () => {
+  it('shows the header with the evaluated status', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect((await screen.findByTestId('header')).textContent).toBe('Running');
+    expect(useGet).toHaveBeenCalledWith('bert', 'ml', { cluster: 'prod' });
+    expect(makeWorkloadClass).toHaveBeenCalledWith(
+      { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
+      'pytorchjobs',
+      true
+    );
+  });
+
+  // A core kind has no group and a cluster-scoped one has no namespace, and
+  // both travel as "_" in the address. Asking for the namespace "_" would be a
+  // false "not found".
+  it('reads a cluster-scoped core workload without a group or namespace', async () => {
+    routeParams.current = {
+      clusterName: 'prod',
+      group: '_',
+      version: 'v1',
+      kind: 'Node',
+      namespace: '_',
+      name: 'node-1',
+    };
+    useKartaDefinitions.mockReturnValue({
+      definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
+      loading: false,
+      error: null,
+      installed: true,
+      crdMissing: false,
+    });
+    useServedKinds.mockReturnValue({
+      served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: null,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(await screen.findByTestId('header')).toBeTruthy();
+    expect(makeWorkloadClass).toHaveBeenCalledWith(
+      { group: '', version: 'v1', kind: 'Node' },
+      'nodes',
+      false
+    );
+    expect(useGet).toHaveBeenCalledWith('node-1', undefined, { cluster: 'prod' });
+  });
+
+  it('shows a loader while the workload is being read', () => {
+    useGet.mockReturnValue([null, null]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Loading workload')).toBeTruthy();
+  });
+
+  it('reports a missing workload as not found', () => {
+    useGet.mockReturnValue([null, { status: 404, message: 'gone' }]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Workload not found')).toBeTruthy();
+    expect(screen.queryByText('Access denied')).toBeNull();
+  });
+
+  it.each([401, 403])('reports a %i as access denied, apart from not found', status => {
+    useGet.mockReturnValue([null, { status, message: 'forbidden' }]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Access denied')).toBeTruthy();
+    expect(screen.queryByText('Workload not found')).toBeNull();
+  });
+
+  it('reports any other failure with its message', () => {
+    useGet.mockReturnValue([null, { status: 500, message: 'boom' }]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Unable to read workload')).toBeTruthy();
+    expect(screen.getByText(/boom/)).toBeTruthy();
+  });
+
+  it('keeps the header when a refresh fails after the workload was read', () => {
+    useGet.mockReturnValue([item(), { status: 500, message: 'boom' }]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByTestId('header')).toBeTruthy();
+  });
+
+  it('says so when no definition describes the kind', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: null,
+      installed: true,
+      crdMissing: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('No Karta definition')).toBeTruthy();
+  });
+
+  // The hook reports loading once the catalog is read. A definition that lives
+  // only on the cluster would otherwise show as missing until the CRs arrive.
+  it('waits for the cluster definitions before concluding there is none', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: null,
+      installed: false,
+      crdMissing: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Loading workload')).toBeTruthy();
+    expect(screen.queryByText('No Karta definition')).toBeNull();
+  });
+
+  it('stops waiting when the Karta CRD is not installed', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: null,
+      installed: false,
+      crdMissing: true,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('No Karta definition')).toBeTruthy();
+  });
+
+  it('stops waiting when the cluster definitions fail to load', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: new Error('forbidden'),
+      installed: false,
+      crdMissing: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText(/Definitions could not be read: forbidden/)).toBeTruthy();
+  });
+
+  it('says so when the cluster does not serve the kind', () => {
+    useServedKinds.mockReturnValue({
+      served: new Map(),
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: null,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Kind not served')).toBeTruthy();
+  });
+
+  // The group is listed but its resource list did not answer: that is a
+  // failure to retry, not a kind the cluster lacks.
+  it('reports a group that did not answer as a discovery failure', () => {
+    useServedKinds.mockReturnValue({
+      served: new Map(),
+      failedGroupVersions: new Set(['kubeflow.org/v1']),
+      loading: false,
+      error: null,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Discovery failed')).toBeTruthy();
+    expect(screen.getByText(/discovery failed for kubeflow.org\/v1/)).toBeTruthy();
+    expect(screen.queryByText('Kind not served')).toBeNull();
+  });
+
+  it('reports a discovery error with its message', () => {
+    useServedKinds.mockReturnValue({
+      served: null,
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: new Error('nope'),
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText(/Discovery failed on cluster prod: nope/)).toBeTruthy();
+  });
+
+  it('shows the status as unavailable when the engine fails', async () => {
+    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() => expect(headerProps.slice(-1)[0].statusError).toBe('wasm down'));
+  });
+
+  it('evaluates again only for a new version of the workload', async () => {
+    const { rerender } = render(<WorkloadView workload={routeRef()} />);
+    await waitFor(() => expect(evaluatePhases).toHaveBeenCalledTimes(1));
+
+    rerender(<WorkloadView workload={routeRef()} />);
+    expect(evaluatePhases).toHaveBeenCalledTimes(1);
+
+    useGet.mockReturnValue([item('2'), null]);
+    rerender(<WorkloadView workload={routeRef()} />);
+    await waitFor(() => expect(evaluatePhases).toHaveBeenCalledTimes(2));
+  });
+
+  // The route params are decoded before they reach the API path, so a value
+  // like "..%2F..%2Fapi" arrives as "../../api".
+  it.each([
+    ['name', { name: '../../api', namespace: 'ml' }],
+    ['name', { name: 'a%2Fb', namespace: 'ml' }],
+    ['name', { name: '..', namespace: 'ml' }],
+    ['namespace', { name: 'bert', namespace: 'a/b' }],
+  ])('refuses a %s that can change the request path', (_field, parts) => {
+    render(
+      <WorkloadView
+        workload={{
+          cluster: 'prod',
+          group: 'kubeflow.org',
+          version: 'v1',
+          kind: 'PyTorchJob',
+          ...parts,
+        }}
+      />
+    );
+
+    expect(screen.getByText('Invalid workload reference')).toBeTruthy();
+    expect(useGet).not.toHaveBeenCalled();
+  });
+
+  // API objects always carry metadata, so this only guards partial data.
+  it('does not throw for an object without metadata', () => {
+    useGet.mockReturnValue([{ jsonData: {} }, null]);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByTestId('header')).toBeTruthy();
+  });
+
+  // Both workloads report the same resourceVersion, which is per cluster and
+  // can repeat, so only the identity tells them apart.
+  it('does not carry one workload status over to the next', async () => {
+    const ref = (name: string) => ({
+      cluster: 'prod',
+      group: 'kubeflow.org',
+      version: 'v1',
+      kind: 'PyTorchJob',
+      namespace: 'ml',
+      name,
+    });
+    const { rerender } = render(<WorkloadView workload={ref('a')} />);
+    await waitFor(() => expect(screen.getByTestId('header').textContent).toBe('Running'));
+
+    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    rerender(<WorkloadView workload={ref('b')} />);
+
+    expect(screen.getByTestId('header').textContent).toBe('');
+  });
+
+  describe('while the definitions and discovery resolve', () => {
+    it('shows a loader while the catalog is being read', () => {
+      useKartaDefinitions.mockReturnValue({
+        definitions: [],
+        loading: true,
+        error: null,
+        installed: false,
+        crdMissing: false,
+      });
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByText('Loading workload')).toBeTruthy();
+      expect(screen.queryByText('No Karta definition')).toBeNull();
+    });
+
+    it('shows a loader while discovery is running', () => {
+      useServedKinds.mockReturnValue({
+        served: null,
+        failedGroupVersions: new Set(),
+        loading: true,
+        error: null,
+      });
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByText('Loading workload')).toBeTruthy();
+      expect(screen.queryByText('Kind not served')).toBeNull();
+    });
+
+    // Discovery has not answered yet, which is not the same as having answered
+    // without the kind.
+    it('shows a loader while discovery has not answered, without an error', () => {
+      useServedKinds.mockReturnValue({
+        served: null,
+        failedGroupVersions: new Set(),
+        loading: false,
+        error: null,
+      });
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByText('Loading workload')).toBeTruthy();
+    });
+  });
+
+  describe('the way back', () => {
+    it('is offered when no definition describes the kind', () => {
+      useKartaDefinitions.mockReturnValue({
+        definitions: [],
+        loading: false,
+        error: null,
+        installed: true,
+        crdMissing: false,
+      });
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+    });
+
+    it('is offered when the cluster does not serve the kind', () => {
+      useServedKinds.mockReturnValue({
+        served: new Map(),
+        failedGroupVersions: new Set(),
+        loading: false,
+        error: null,
+      });
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+    });
+
+    it('is offered when the workload cannot be read', () => {
+      useGet.mockReturnValue([null, { status: 404, message: 'gone' }]);
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+    });
+  });
+
+  it('names the definitions error and keeps the way back', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: new Error('catalog unreadable'),
+      installed: true,
+      crdMissing: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText(/Definitions could not be read: catalog unreadable/)).toBeTruthy();
+  });
+});

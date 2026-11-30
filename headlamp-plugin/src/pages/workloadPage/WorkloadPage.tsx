@@ -10,5 +10,9 @@ import { WorkloadView } from '../../components/workloadView/WorkloadView';
 
 // Route target for /karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name.
 export function WorkloadPage() {
-  return <WorkloadView workload={fromWorkloadRouteParams(useParams<WorkloadRouteParams>())} />;
+  const workload = fromWorkloadRouteParams(useParams<WorkloadRouteParams>());
+  // The route stays mounted between workloads. Discovery is per cluster and is
+  // cleared in an effect, so a view kept across a cluster change would read the
+  // previous cluster's answers with the new cluster for one render.
+  return <WorkloadView key={workload.cluster} workload={workload} />;
 }

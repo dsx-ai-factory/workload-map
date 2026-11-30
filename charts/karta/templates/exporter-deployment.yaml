@@ -105,8 +105,8 @@ spec:
             - name: OTEL_EXPORTER_OTLP_METRICS_HEADERS
               valueFrom:
                 secretKeyRef:
-                  name: {{ .name }}
-                  key: {{ .key }}
+                  name: {{ .name | quote }}
+                  key: {{ .key | quote }}
             {{- end }}
           {{- end }}
           resources:
@@ -148,22 +148,22 @@ spec:
         {{- with $ca.configMapKeyRef }}
         - name: otlp-ca
           configMap:
-            name: {{ .name }}
+            name: {{ .name | quote }}
             items:
-              - key: {{ .key }}
+              - key: {{ .key | quote }}
                 path: ca.crt
         {{- end }}
         {{- with $ca.secretKeyRef }}
         - name: otlp-ca
           secret:
-            secretName: {{ .name }}
+            secretName: {{ .name | quote }}
             items:
-              - key: {{ .key }}
+              - key: {{ .key | quote }}
                 path: ca.crt
         {{- end }}
         {{- with $clientSecret }}
         - name: otlp-client
           secret:
-            secretName: {{ . }}
+            secretName: {{ . | quote }}
         {{- end }}
 {{- end }}

@@ -474,6 +474,37 @@ var _ = ginkgo.Describe("chart exporter OTLP delivery", func() {
 		}}}))
 	})
 
+	ginkgo.DescribeTable("keeps reference names and keys that YAML would read as another type strings",
+		func(value string) {
+			t := ginkgo.GinkgoT()
+			otlp := "exporter.metrics.delivery.otlp."
+			ref := corev1.LocalObjectReference{Name: value}
+			items := []corev1.KeyToPath{{Key: value, Path: "ca.crt"}}
+			for source, ca := range map[string]corev1.VolumeSource{
+				"configMapKeyRef": {ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: ref, Items: items}},
+				"secretKeyRef":    {Secret: &corev1.SecretVolumeSource{SecretName: value, Items: items}},
+			} {
+				out := renderExporterChart(t, "", "--set", "exporter.metrics.delivery.mode=otlp",
+					"--set", otlp+"endpoint=https://collector:4318/v1/metrics",
+					"--set-string", otlp+"headers.secretKeyRef.name="+value, "--set-string", otlp+"headers.secretKeyRef.key="+value,
+					"--set-string", otlp+"tls.ca."+source+".name="+value, "--set-string", otlp+"tls.ca."+source+".key="+value,
+					"--set-string", otlp+"tls.clientSecret="+value)
+				pod := exporterPod(t, out)
+				Expect(pod.Containers[0].Env).To(ContainElement(corev1.EnvVar{
+					Name:      "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+					ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: ref, Key: value}},
+				}), source)
+				Expect(pod.Volumes).To(ContainElements(
+					corev1.Volume{Name: "otlp-ca", VolumeSource: ca},
+					corev1.Volume{Name: "otlp-client", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: value}}},
+				), source)
+			}
+		},
+		ginkgo.Entry("integer", "123"),
+		ginkgo.Entry("float", "1e3"),
+		ginkgo.Entry("boolean", "true"),
+	)
+
 	ginkgo.DescribeTable("rejects settings the exporter cannot push with",
 		func(message string, args ...string) {
 			out, err := runExporterChart(ginkgo.GinkgoT(), "", args...)

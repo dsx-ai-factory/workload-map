@@ -12,6 +12,7 @@ interface Plan {
   discoveryError?: Error | null;
   discoveryLoading?: boolean;
   failedGroupVersions?: string[];
+  groupVersionErrors?: [string, unknown][];
   crdMissing?: boolean;
   error?: Error | null;
   // Never reports, like a fetcher whose hooks have not answered yet.
@@ -60,6 +61,7 @@ vi.mock('./DefinitionsFetcher', () => ({
         discovery: {
           served: new Map(),
           failedGroupVersions: new Set(plan.failedGroupVersions ?? []),
+          groupVersionErrors: new Map(plan.groupVersionErrors ?? []),
           loading: !!plan.discoveryLoading,
           error: plan.discoveryError ?? null,
         },
@@ -69,6 +71,7 @@ vi.mock('./DefinitionsFetcher', () => ({
   },
 }));
 
+import { isForbidden } from '../../lib/karta/isForbidden';
 import { useDefinitionRows, type UseDefinitionRowsResult } from './useDefinitionRows';
 
 function mount() {
@@ -167,7 +170,8 @@ describe('useDefinitionRows', () => {
     clustersRef.current = ['a', 'b'];
     out.rerender();
     await act(async () => {});
-    expect(out.current.rows).toBeNull();
+    expect(out.current.loading).toBe(true);
+    expect(out.current.rows?.map(row => row.id)).toEqual(['a/catalog/Pod']);
     expect(out.current.discoveryByCluster.b).toBeUndefined();
   });
 
@@ -218,6 +222,7 @@ describe('useDefinitionRows', () => {
     plans.b = { silent: true };
     await act(async () => out.current.retry());
     expect(out.current.loading).toBe(true);
+    expect(out.current.rows?.map(row => row.id)).toEqual(['a/catalog/Pod']);
     expect(out.current.failures).toEqual([]);
     expect(Object.keys(out.current.discoveryByCluster)).toEqual(['a']);
   });
@@ -266,6 +271,34 @@ describe('useDefinitionRows', () => {
     expect(out.current.failures).toHaveLength(1);
     expect(out.current.failures[0]).toMatchObject({ cluster: 'a', scope: 'instances' });
     expect(out.current.failures[0].error.message).toBe('x/v1, y/v2 did not answer');
+    expect(isForbidden(out.current.failures[0].error)).toBe(false);
+  });
+
+  it('treats group versions as forbidden only when every one of them refused', async () => {
+    const refused = Object.assign(new Error('forbidden'), { status: 403 });
+    const broken = Object.assign(new Error('bad gateway'), { status: 502 });
+    clustersRef.current = ['a', 'b'];
+    plans.a = {
+      names: ['Pod'],
+      failedGroupVersions: ['x/v1', 'y/v2'],
+      groupVersionErrors: [
+        ['x/v1', refused],
+        ['y/v2', refused],
+      ],
+    };
+    plans.b = {
+      names: ['Pod'],
+      failedGroupVersions: ['x/v1', 'y/v2'],
+      groupVersionErrors: [
+        ['x/v1', refused],
+        ['y/v2', broken],
+      ],
+    };
+    const out = mount();
+    await act(async () => {});
+    const byCluster = Object.fromEntries(out.current.failures.map(f => [f.cluster, f.error]));
+    expect(isForbidden(byCluster.a)).toBe(true);
+    expect(isForbidden(byCluster.b)).toBe(false);
   });
 
   it('keeps the definitions error when discovery failed too, and waits out discovery', async () => {

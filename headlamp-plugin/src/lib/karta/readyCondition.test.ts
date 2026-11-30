@@ -40,6 +40,7 @@ describe('readyCondition', () => {
   it('is unknown when the Ready condition itself is Unknown', () => {
     expect(readyCondition(karta([{ type: 'Ready', status: 'Unknown' }]))).toEqual({
       state: 'unknown',
+      reported: true,
     });
   });
 });
@@ -114,6 +115,20 @@ describe('readyStatusItem', () => {
     const item = readyStatusItem({ state: 'unknown' });
     expect(item.status).toBe('');
     expect(item.tooltip).toMatch(/operator may not be running/);
+  });
+
+  it('does not blame the operator when it reported Ready as Unknown', () => {
+    const item = readyStatusItem({ state: 'unknown', reported: true });
+    expect(item.label).toBe('Unknown');
+    expect(item.tooltip).toBe('Readiness is unknown');
+    expect(
+      readyStatusItem({
+        state: 'unknown',
+        reported: true,
+        reason: 'Probing',
+        message: 'warming up',
+      }).tooltip
+    ).toBe('Readiness is unknown: Probing: warming up');
   });
 });
 

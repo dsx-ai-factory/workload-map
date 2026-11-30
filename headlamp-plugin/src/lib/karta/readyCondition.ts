@@ -13,6 +13,9 @@ export interface ReadyCondition {
   state: ReadyState;
   reason?: string;
   message?: string;
+  // Of an unknown one: the operator reported Ready as Unknown, as opposed to
+  // no Ready condition being there at all.
+  reported?: boolean;
   // Of a stale one: the generation of the spec and the one the operator last
   // handled, which say how far behind it is.
   generation?: number;
@@ -55,6 +58,13 @@ export function readyCondition(karta: Karta): ReadyCondition {
       return { state: 'ready' };
     case 'False':
       return { state: 'not-ready', reason: condition.reason, message: condition.message };
+    case 'Unknown':
+      return {
+        state: 'unknown',
+        reported: true,
+        reason: condition.reason,
+        message: condition.message,
+      };
     default:
       return { state: 'unknown' };
   }
@@ -91,7 +101,14 @@ export function readyStatusItem(condition: ReadyCondition): StatusItem {
       return {
         label: 'Unknown',
         status: '',
-        tooltip: 'No Ready condition reported: the Karta operator may not be running',
+        tooltip: condition.reported
+          ? [
+              'Readiness is unknown',
+              [condition.reason, condition.message].filter(Boolean).join(': '),
+            ]
+              .filter(Boolean)
+              .join(': ')
+          : 'No Ready condition reported: the Karta operator may not be running',
       };
   }
 }

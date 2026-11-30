@@ -196,6 +196,9 @@ describe('useServedKinds', () => {
     // passing for one the cluster does not have.
     expect(result.current.served?.has(servedKindKey('ray.io', 'v1', 'RayJob'))).toBe(false);
     expect(result.current.failedGroupVersions).toEqual(new Set(['ray.io/v1']));
+    expect((result.current.groupVersionErrors.get('ray.io/v1') as Error).message).toBe(
+      'ray.io discovery timed out'
+    );
     // Not fatal: apps/v1 answered, so there is a usable map.
     expect(result.current.error).toBeNull();
   });
@@ -840,6 +843,7 @@ describe('kindDiscovery', () => {
       [servedKindKey('apps', 'v1', 'Deployment'), { plural: 'deployments', namespaced: true }],
     ]),
     failedGroupVersions: new Set<string>(),
+    groupVersionErrors: new Map<string, unknown>(),
     answeredGroupVersions: new Set(['v1', 'apps/v1']),
     loading: false,
     error: null,
@@ -883,6 +887,22 @@ describe('kindDiscovery', () => {
       phase: 'failed',
       forbidden: false,
     });
+  });
+
+  it('tells a group/version the cluster refused from one that broke', () => {
+    const failed = (status: number) => ({
+      ...answered,
+      failedGroupVersions: new Set(['apps/v1']),
+      groupVersionErrors: new Map([['apps/v1', Object.assign(new Error('x'), { status })]]),
+    });
+    expect(kindDiscovery(failed(403), apps)).toEqual({ phase: 'failed', forbidden: true });
+    expect(kindDiscovery(failed(502), apps)).toEqual({ phase: 'failed', forbidden: false });
+    expect(
+      kindDiscovery(
+        { ...answered, failedGroupVersions: new Set(['apps/v1']), groupVersionErrors: new Map() },
+        apps
+      )
+    ).toEqual({ phase: 'failed', forbidden: false });
   });
 
   it('settles a kind as soon as its own group/version answered, while others still load', () => {

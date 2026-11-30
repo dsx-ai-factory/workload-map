@@ -51,9 +51,11 @@ const hookResult = (name = 'apps-deployment-v1', overrides: object = {}) => ({
 // The answers a real discovery hook keeps in state, so their identity is stable.
 const served = new Map();
 const failedGroupVersions = new Set<string>();
+const groupVersionErrors = new Map<string, unknown>();
 const discovery = (overrides: object = {}) => ({
   served,
   failedGroupVersions,
+  groupVersionErrors,
   loading: false,
   error: null,
   ...overrides,
@@ -87,7 +89,7 @@ describe('DefinitionsFetcher', () => {
       loading: false,
       statusPending: true,
       error: null,
-      discovery: { served, failedGroupVersions, loading: true, error: apisDown },
+      discovery: { served, failedGroupVersions, groupVersionErrors, loading: true, error: apisDown },
     });
     // Whole, not copied field by field, so a field added to it is reported too.
     expect(onState.mock.calls[0][1].discovery).toBe(discoveryResult.current);

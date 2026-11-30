@@ -3,6 +3,7 @@
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { buildDefinitionRow, type DefinitionRow } from '../../components/definitions/definitionRow';
+import { isForbidden } from '../../lib/karta/isForbidden';
 import { useClusters } from '../useClusters/useClusters';
 import {
   type ClusterDefinitions,
@@ -15,7 +16,8 @@ import {
 export type FailureScope = 'definitions' | 'instances';
 
 export interface UseDefinitionRowsResult {
-  // null until every selected cluster has answered.
+  // null until every selected cluster has answered once. After that, rows of
+  // clusters that are reloading are left out and the rest stay.
   rows: DefinitionRow[] | null;
   loading: boolean;
   // Clusters with something that could not be read, one entry each. Rows may
@@ -71,16 +73,28 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
 
   const loading = clusters.some(cluster => !states[cluster] || states[cluster].loading);
 
+  // Set once every cluster has answered, so a later retry or newly selected
+  // cluster does not take the table back to its first-load state.
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  useEffect(() => {
+    if (!loading) {
+      setLoadedOnce(true);
+    }
+  }, [loading]);
+
   const rows = useMemo(
     () =>
-      loading
+      loading && !loadedOnce
         ? null
-        : clusters.flatMap(cluster =>
-            states[cluster].definitions.map(definition =>
-              buildDefinitionRow(definition, cluster, states[cluster].statusPending)
-            )
-          ),
-    [loading, clusters, states]
+        : clusters.flatMap(cluster => {
+            const state = states[cluster];
+            return !state || state.loading
+              ? []
+              : state.definitions.map(definition =>
+                  buildDefinitionRow(definition, cluster, state.statusPending)
+                );
+          }),
+    [loading, loadedOnce, clusters, states]
   );
 
   const failures = useMemo(
@@ -101,15 +115,23 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
           return [{ cluster, scope: 'instances' as const, error: state.discovery.error }];
         }
         const failedGroupVersions = [...state.discovery.failedGroupVersions];
-        return failedGroupVersions.length > 0
-          ? [
-              {
-                cluster,
-                scope: 'instances' as const,
-                error: new Error(`${failedGroupVersions.join(', ')} did not answer`),
-              },
-            ]
-          : [];
+        if (failedGroupVersions.length === 0) {
+          return [];
+        }
+        const error = new Error(`${failedGroupVersions.join(', ')} did not answer`);
+        // Forbidden only when every group refused: one 502 among them is still
+        // a fault worth retrying.
+        return [
+          {
+            cluster,
+            scope: 'instances' as const,
+            error: failedGroupVersions.every(groupVersion =>
+              isForbidden(state.discovery.groupVersionErrors.get(groupVersion))
+            )
+              ? Object.assign(error, { status: 403 })
+              : error,
+          },
+        ];
       }),
     [clusters, states]
   );

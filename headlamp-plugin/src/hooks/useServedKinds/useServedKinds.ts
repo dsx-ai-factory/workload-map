@@ -18,6 +18,8 @@ export interface UseServedKindsResult {
   // Group/versions that did not answer, so a kind missing from `served` can be
   // told from one the cluster does not have.
   failedGroupVersions: Set<string>;
+  // Why each of those failed, so a 403 can be told from a 502 or a timeout.
+  groupVersionErrors: Map<string, unknown>;
   // Group/versions that answered, served or not, so a kind can settle before
   // the slowest group/version does.
   answeredGroupVersions: Set<string>;
@@ -51,7 +53,10 @@ export function kindDiscovery(
 ): KindDiscovery {
   const groupVersion = groupVersionOf(kind.group, kind.version);
   if (discovery?.error || discovery?.failedGroupVersions.has(groupVersion)) {
-    return { phase: 'failed', forbidden: isForbidden(discovery.error) };
+    return {
+      phase: 'failed',
+      forbidden: isForbidden(discovery.error ?? discovery.groupVersionErrors.get(groupVersion)),
+    };
   }
   if (!discovery) {
     return { phase: 'loading' };
@@ -110,6 +115,7 @@ interface ResolvedGroupVersion {
   groupVersion: string;
   served: Map<string, ServedKind>;
   failed: boolean;
+  error?: unknown;
 }
 
 // Reads one group/version's resources, which supply the plural and scope.
@@ -126,9 +132,9 @@ async function fetchResources(
       false,
       true
     )) as ApiResourceList;
-  } catch {
+  } catch (err) {
     // One group failing must not discard what the others answered.
-    return { groupVersion, served, failed: true };
+    return { groupVersion, served, failed: true, error: err };
   }
 
   const separator = groupVersion.lastIndexOf('/');
@@ -168,6 +174,7 @@ interface DiscoveryCache {
   sequence: number;
   served: Map<string, ServedKind>;
   failed: Set<string>;
+  errors: Map<string, unknown>;
   pending: Map<string, Promise<void>>;
   asked: Set<string>;
   // Group/versions the cluster did not list, and when. Entries expire, since
@@ -183,6 +190,7 @@ function newCache(cluster: string): DiscoveryCache {
     sequence: 0,
     served: new Map(),
     failed: new Set(),
+    errors: new Map(),
     pending: new Map(),
     asked: new Set(),
     missing: new Map(),
@@ -221,6 +229,7 @@ export function useServedKinds(
 ): UseServedKindsResult {
   const [served, setServed] = useState<Map<string, ServedKind> | null>(null);
   const [failedGroupVersions, setFailedGroupVersions] = useState<Set<string>>(new Set());
+  const [groupVersionErrors, setGroupVersionErrors] = useState<Map<string, unknown>>(new Map());
   const [answeredGroupVersions, setAnsweredGroupVersions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -263,6 +272,7 @@ export function useServedKinds(
       cache.current = newCache(cluster);
       setServed(null);
       setFailedGroupVersions(new Set());
+      setGroupVersionErrors(new Map());
       setAnsweredGroupVersions(new Set());
     }
     setError(null);
@@ -290,6 +300,7 @@ export function useServedKinds(
       if (!cancelled) {
         setServed(new Map(runCache.served));
         setFailedGroupVersions(new Set(runCache.failed));
+        setGroupVersionErrors(new Map(runCache.errors));
         setAnsweredGroupVersions(new Set([...runCache.asked, ...runCache.missing.keys()]));
       }
     };
@@ -378,6 +389,7 @@ export function useServedKinds(
               runCache.failed.add(groupVersion);
             } else {
               runCache.failed.delete(groupVersion);
+              runCache.errors.delete(groupVersion);
               runCache.missing.set(groupVersion, Date.now());
             }
             publish();
@@ -391,9 +403,11 @@ export function useServedKinds(
               // Retried on the next wave, rather than silence passing for an
               // answer.
               runCache.failed.add(groupVersion);
+              runCache.errors.set(groupVersion, resolved.error);
               return;
             }
             runCache.failed.delete(groupVersion);
+            runCache.errors.delete(groupVersion);
             runCache.missing.delete(groupVersion);
             runCache.asked.add(groupVersion);
             for (const [key, value] of resolved.served) {
@@ -425,10 +439,17 @@ export function useServedKinds(
     return cleanup;
   }, [cluster, requested, recheck, attempt]);
 
-  // Changes identity only when one of the five does, so a caller can depend on
+  // Changes identity only when one of the six does, so a caller can depend on
   // the object whole instead of naming each field.
   return useMemo(
-    () => ({ served, failedGroupVersions, answeredGroupVersions, loading, error }),
-    [served, failedGroupVersions, answeredGroupVersions, loading, error]
+    () => ({
+      served,
+      failedGroupVersions,
+      groupVersionErrors,
+      answeredGroupVersions,
+      loading,
+      error,
+    }),
+    [served, failedGroupVersions, groupVersionErrors, answeredGroupVersions, loading, error]
   );
 }

@@ -193,13 +193,20 @@ func TestCompleteOffersNoNamespacesWhenTheListFails(t *testing.T) {
 // fake client panics on a malformed selector before any reactor runs, so the
 // reactor rejects a well-formed one instead.
 func TestCompleteOffersNoNamesWhenTheSelectorIsRejected(t *testing.T) {
-	client := fakeCluster(t, jobSet("preprocess", 1))
+	nlp := jobSet("preprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	client := fakeCluster(t, nlp)
+	rejected := false
 	client.PrependReactor("list", "jobsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		rejected = true
 		return true, nil, apierrors.NewBadRequest("unable to parse requirement")
 	})
 
 	if got := complete(t, "get", "jobset", "-l", "team=nlp", ""); len(got) != 0 {
 		t.Errorf("expected no candidates, got %v", got)
+	}
+	if !rejected {
+		t.Error("expected the list to be rejected")
 	}
 }
 

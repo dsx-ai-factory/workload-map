@@ -15,6 +15,11 @@ export interface UseKartaDefinitionsResult {
   // cluster CRs refine it, so waiting on them would block what is already
   // usable, and an unreachable cluster held the table for 7.3s that way.
   loading: boolean;
+  // The cluster's Karta CRs have not been answered yet, by a list or by an
+  // error. Apart from loading, which the catalog alone satisfies, and from
+  // error, which a failed catalog also sets: a consumer that needs the cluster
+  // definitions has to wait for this one alone.
+  clusterLoading: boolean;
   error: Error | null;
 }
 
@@ -77,6 +82,7 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
     installed,
     crdMissing,
     loading: catalogLoading,
+    clusterLoading: clusterKartas === null && !clusterError,
     error: catalogError ?? (clusterError && !crdMissing ? clusterError : null),
   };
 }

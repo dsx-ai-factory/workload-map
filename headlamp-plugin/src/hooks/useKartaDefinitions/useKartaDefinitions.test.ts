@@ -186,4 +186,51 @@ describe('useKartaDefinitions', () => {
     expect(result.current.error?.message).toBe('wasm not loaded');
     expect(result.current.definitions).toEqual([]);
   });
+
+  describe('clusterLoading', () => {
+    it('is true while the cluster list has neither answered nor failed', async () => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([null, null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.clusterLoading).toBe(true);
+    });
+
+    it('ends with the list', async () => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([[], null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.clusterLoading).toBe(false);
+    });
+
+    it.each([
+      ['a missing CRD', { status: 404 }],
+      ['a denied read', { status: 403, message: 'forbidden' }],
+    ])('ends with %s', async (_case, listError) => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([null, listError]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.clusterLoading).toBe(false);
+    });
+
+    // The shared error says nothing about the cluster read, so a consumer that
+    // read it as the end of the wait would stop too early.
+    it('stays true when only the catalog failed', async () => {
+      listCatalog.mockRejectedValue(new Error('catalog unreadable'));
+      useListMock.mockReturnValue([null, null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.error?.message).toBe('catalog unreadable'));
+
+      expect(result.current.clusterLoading).toBe(true);
+    });
+  });
 });

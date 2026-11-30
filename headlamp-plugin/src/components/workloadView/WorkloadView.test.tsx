@@ -71,8 +71,7 @@ beforeEach(() => {
     definitions: [definition],
     loading: false,
     error: null,
-    installed: true,
-    crdMissing: false,
+    clusterLoading: false,
   });
   useServedKinds.mockReturnValue({
     served: new Map([['kubeflow.org/v1/PyTorchJob', { plural: 'pytorchjobs', namespaced: true }]]),
@@ -118,8 +117,7 @@ describe('WorkloadView', () => {
       definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
       loading: false,
       error: null,
-      installed: true,
-      crdMissing: false,
+      clusterLoading: false,
     });
     useServedKinds.mockReturnValue({
       served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
@@ -187,8 +185,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: null,
-      installed: true,
-      crdMissing: false,
+      clusterLoading: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -203,8 +200,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: null,
-      installed: false,
-      crdMissing: false,
+      clusterLoading: true,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -218,8 +214,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: null,
-      installed: false,
-      crdMissing: true,
+      clusterLoading: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -232,13 +227,29 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: new Error('forbidden'),
-      installed: false,
-      crdMissing: false,
+      clusterLoading: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);
 
     expect(screen.getByText(/Definitions could not be read: forbidden/)).toBeTruthy();
+  });
+
+  // A failed catalog sets the error too. It must not end the wait while the
+  // cluster read is still pending, or a cluster-only definition would show as
+  // missing.
+  it('keeps waiting for the cluster definitions when the catalog failed', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: false,
+      error: new Error('catalog unreadable'),
+      clusterLoading: true,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Loading workload')).toBeTruthy();
+    expect(screen.queryByText(/Definitions could not be read/)).toBeNull();
   });
 
   it('says so when the cluster does not serve the kind', () => {
@@ -337,6 +348,42 @@ describe('WorkloadView', () => {
     expect(screen.getByTestId('header')).toBeTruthy();
   });
 
+  // A namespace and a name can repeat across kinds, so the kind is part of the
+  // identity too.
+  it('does not carry one workload status over to another kind of the same name', async () => {
+    const tfJob = { ...definition, rootKind: { group: 'kubeflow.org', version: 'v1', kind: 'TFJob' } };
+    useKartaDefinitions.mockReturnValue({
+      definitions: [definition, tfJob],
+      loading: false,
+      error: null,
+      clusterLoading: false,
+    });
+    useServedKinds.mockReturnValue({
+      served: new Map([
+        ['kubeflow.org/v1/PyTorchJob', { plural: 'pytorchjobs', namespaced: true }],
+        ['kubeflow.org/v1/TFJob', { plural: 'tfjobs', namespaced: true }],
+      ]),
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: null,
+    });
+    const ref = (kind: string) => ({
+      cluster: 'prod',
+      group: 'kubeflow.org',
+      version: 'v1',
+      kind,
+      namespace: 'ml',
+      name: 'bert',
+    });
+    const { rerender } = render(<WorkloadView workload={ref('PyTorchJob')} />);
+    await waitFor(() => expect(screen.getByTestId('header').textContent).toBe('Running'));
+
+    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    rerender(<WorkloadView workload={ref('TFJob')} />);
+
+    expect(screen.getByTestId('header').textContent).toBe('');
+  });
+
   // Both workloads report the same resourceVersion, which is per cluster and
   // can repeat, so only the identity tells them apart.
   it('does not carry one workload status over to the next', async () => {
@@ -363,8 +410,7 @@ describe('WorkloadView', () => {
         definitions: [],
         loading: true,
         error: null,
-        installed: false,
-        crdMissing: false,
+        clusterLoading: true,
       });
 
       render(<WorkloadView workload={routeRef()} />);
@@ -409,8 +455,7 @@ describe('WorkloadView', () => {
         definitions: [],
         loading: false,
         error: null,
-        installed: true,
-        crdMissing: false,
+        clusterLoading: false,
       });
 
       render(<WorkloadView workload={routeRef()} />);
@@ -445,8 +490,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: new Error('catalog unreadable'),
-      installed: true,
-      crdMissing: false,
+      clusterLoading: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);

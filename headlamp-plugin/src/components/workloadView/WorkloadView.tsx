@@ -37,13 +37,13 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
     definitions,
     loading: definitionsLoading,
     error: definitionsError,
-    installed,
-    crdMissing,
+    clusterLoading,
   } = useKartaDefinitions(ref.cluster);
   // The hook reports loading once the catalog is read, before the cluster's
   // Karta CRs arrive. A definition that exists only on the cluster would show
   // as missing, and a catalog one would be swapped for the cluster's mid-view.
-  const clusterPending = !installed && !crdMissing && !definitionsError;
+  // Waits on the cluster read alone: a failed catalog sets the error too, and
+  // must not end the wait while that read is still pending.
 
   const refKey = gvkKey(ref);
   const definition = definitions.find(candidate => gvkKey(candidate.rootKind) === refKey);
@@ -63,7 +63,7 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
 
   if (
     definitionsLoading ||
-    clusterPending ||
+    clusterLoading ||
     (definition && (servedLoading || served === null) && !servedError)
   ) {
     return <Loader title="Loading workload" />;
@@ -123,8 +123,9 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
     <WorkloadDetail
       // Status is state of one workload: without a key, a route change keeps
       // the previous workload's phases until the new evaluation lands, and
-      // never replaces them when both share a resourceVersion.
-      key={`${ref.cluster}/${ref.namespace}/${ref.name}`}
+      // never replaces them when both share a resourceVersion. The kind is part
+      // of the identity: two kinds can hold the same namespace and name.
+      key={`${ref.cluster}/${ref.group}/${ref.version}/${ref.kind}/${ref.namespace}/${ref.name}`}
       cluster={ref.cluster}
       namespace={ref.namespace}
       name={ref.name}

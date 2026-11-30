@@ -3,7 +3,7 @@
 
 // Package workload resolves a workload object into the view the CLI renders,
 // reading it through its Karta definition without contacting the cluster.
-package workload
+package karta
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/tree"
 )

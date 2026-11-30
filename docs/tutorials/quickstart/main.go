@@ -38,6 +38,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/tree"
 )
@@ -64,13 +66,6 @@ type workloadExample struct {
 type opts struct {
 	scheduler    string
 	printMutated bool
-}
-
-func formatQuantity(q *apiresource.Quantity) string {
-	if q == nil || q.IsZero() {
-		return "<none>"
-	}
-	return q.String()
 }
 
 // eachComponent visits every (ComponentNode, InstanceNode) pair depth-first,
@@ -135,8 +130,8 @@ func run(ctx context.Context, ex workloadExample, o opts) error {
 	if err != nil {
 		return fmt.Errorf("read Karta definition %s: %w", ex.kartaPath, err)
 	}
-	karta := &v1alpha1.Karta{}
-	if err := yaml.Unmarshal(kartaYAML, karta); err != nil {
+	def := &v1alpha1.Karta{}
+	if err := yaml.Unmarshal(kartaYAML, def); err != nil {
 		return fmt.Errorf("parse Karta: %w", err)
 	}
 
@@ -148,7 +143,7 @@ func run(ctx context.Context, ex workloadExample, o opts) error {
 	obj := &unstructured.Unstructured{Object: rawObj}
 
 	// Create a ComponentFactory — the single entry point for all Karta operations.
-	factory := resource.NewComponentFactoryFromObject(karta, obj)
+	factory := resource.NewComponentFactoryFromObject(def, obj)
 
 	// Build a WorkloadTree for uniform inspection of status, scale, and spec resources.
 	wt, err := tree.Build(ctx, factory)
@@ -183,36 +178,37 @@ func run(ctx context.Context, ex workloadExample, o opts) error {
 	fmt.Println()
 
 	// ── Step 3: Resource requests per component ─────────────────────────────
-	// PodTemplateSpec is extracted from the workload spec via Karta, so container
-	// resources are directly accessible — no per-CRD path knowledge required.
+	// The resolved view reports what the scheduler charges per component, with
+	// the per-pod containers behind it, whatever shape the pod spec takes.
 	fmt.Println("=== Resource requests per component ===")
-	eachComponent(wt.Children, func(comp tree.ComponentNode, inst tree.InstanceNode) {
-		if !comp.HasPodDefinition || inst.ExtractedInstance == nil || inst.ExtractedInstance.PodTemplateSpec == nil {
-			return
-		}
-		compLabel := comp.Name
-		if inst.InstanceKey != nil {
-			compLabel = fmt.Sprintf("%s[%s]", comp.Name, *inst.InstanceKey)
-		}
-		for _, c := range inst.ExtractedInstance.PodTemplateSpec.Spec.Containers {
-			req := c.Resources.Requests
-			lim := c.Resources.Limits
-			cpu := req.Cpu()
-			mem := req.Memory()
-			// Extended resources (e.g. GPUs) are often set only in limits;
-			// the API server normalises requests=limits, but offline YAML won't.
-			gpu := req[corev1.ResourceName("nvidia.com/gpu")]
-			if gpu.IsZero() {
-				gpu = lim[corev1.ResourceName("nvidia.com/gpu")]
+	view, err := karta.ResolveDescribe(ctx, obj, definitions.Definition{Karta: def}, nil)
+	if err != nil {
+		return fmt.Errorf("resolve view: %w", err)
+	}
+	var printComponents func([]karta.ComponentView)
+	printComponents = func(components []karta.ComponentView) {
+		for _, comp := range components {
+			if !comp.IsGrouping() {
+				request := comp.OwnRequest()
+				fmt.Printf("  %-28s replicas=%-3d cpu=%-8s memory=%-10s gpu=%d\n",
+					comp.Name, comp.Replicas.Desired,
+					apiresource.NewMilliQuantity(request.CPUMillis, apiresource.DecimalSI),
+					apiresource.NewQuantity(request.MemoryBytes, apiresource.BinarySI),
+					request.GPUs,
+				)
+				for _, c := range comp.Containers {
+					fmt.Printf("      %-9s %-18s cpu=%-8s memory=%-10s gpu=%d\n",
+						c.Role, c.Name,
+						apiresource.NewMilliQuantity(c.Resources.CPUMillis, apiresource.DecimalSI),
+						apiresource.NewQuantity(c.Resources.MemoryBytes, apiresource.BinarySI),
+						c.Resources.GPUs,
+					)
+				}
 			}
-			fmt.Printf("  %-28s container=%-12s cpu=%-8s memory=%-10s gpu=%s\n",
-				compLabel, c.Name,
-				formatQuantity(cpu),
-				formatQuantity(mem),
-				formatQuantity(&gpu),
-			)
+			printComponents(comp.Children)
 		}
-	})
+	}
+	printComponents(view.Components)
 	fmt.Println()
 
 	// ── Step 4: Inject scheduler + label into all pod-bearing components ─────

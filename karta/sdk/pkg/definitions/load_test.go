@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,11 +23,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
@@ -37,27 +35,12 @@ import (
 
 var kartasResource = schema.GroupResource{Group: "run.ai", Resource: "kartas"}
 
-// noKubeconfigGetter is a RESTClientGetter with nothing configured, which is what
-// running without a kubeconfig looks like to fetchCluster.
-func noKubeconfigGetter() genericclioptions.RESTClientGetter {
-	return genericclioptions.NewTestConfigFlags().WithClientConfig(
-		clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-			&clientcmd.ClientConfigLoadingRules{},
-			&clientcmd.ConfigOverrides{},
-		),
-	)
-}
-
-// serverConfigGetter points a RESTClientGetter at an in-process test server.
-func serverConfigGetter(server *httptest.Server) genericclioptions.RESTClientGetter {
-	cfg := clientcmdapi.NewConfig()
-	cfg.CurrentContext = "test"
-	cfg.Clusters["test"] = &clientcmdapi.Cluster{Server: server.URL}
-	cfg.Contexts["test"] = &clientcmdapi.Context{Cluster: "test", AuthInfo: "test"}
-	cfg.AuthInfos["test"] = &clientcmdapi.AuthInfo{}
-
-	return genericclioptions.NewTestConfigFlags().
-		WithClientConfig(clientcmd.NewDefaultClientConfig(*cfg, &clientcmd.ConfigOverrides{}))
+// serverClient points a dynamic client at an in-process test server.
+func serverClient(server *httptest.Server) dynamic.Interface {
+	GinkgoHelper()
+	client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
+	Expect(err).NotTo(HaveOccurred())
+	return client
 }
 
 // kartaListJSON renders the API response for a list of Kartas that all claim
@@ -80,43 +63,11 @@ func kartaListJSON(names ...string) string {
 	return body + `]}`
 }
 
-var _ = Describe("classify", func() {
-	It("stays silent for a wrapped empty-config error from the real fetchCluster", func() {
-		_, err := (&loader{}).fetchCluster(context.Background(), noKubeconfigGetter())
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("kubernetes config"))
-		Expect(err.Error()).To(ContainSubstring("no configuration has been provided"))
-
-		// The wrapping is exactly what defeats clientcmd.IsEmptyConfig, so classify
-		// has to unwrap before it can recognise the offline case.
-		Expect(clientcmd.IsEmptyConfig(err)).To(BeFalse())
-		Expect(clientcmd.IsEmptyConfig(errors.Unwrap(err))).To(BeTrue())
-
-		_, ok := classify(err)
-		Expect(ok).To(BeFalse())
-	})
-
-	It("warns when an explicit kubeconfig path does not exist", func() {
-		missing := filepath.Join(GinkgoT().TempDir(), "missing-kubeconfig")
-		flags := genericclioptions.NewConfigFlags(false)
-		flags.KubeConfig = &missing
-
-		_, err := (&loader{}).fetchCluster(context.Background(), flags)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("kubernetes config"))
-		Expect(err.Error()).To(ContainSubstring("missing-kubeconfig"))
-
-		got, ok := classify(err)
-		Expect(ok).To(BeTrue())
-		Expect(got.Reason).To(Equal(ReasonUnreachable))
-		Expect(got.Message).To(ContainSubstring("missing-kubeconfig"))
-	})
-
+var _ = Describe("ReadWarning", func() {
 	It("warns when the Karta CRD is not installed", func() {
 		err := fmt.Errorf("list Karta definitions: %w", apierrors.NewNotFound(kartasResource, ""))
 
-		got, ok := classify(err)
-		Expect(ok).To(BeTrue())
+		got := ReadWarning(err)
 		Expect(got.Reason).To(Equal(ReasonNoCRD))
 		Expect(got.Message).To(ContainSubstring("kartas.run.ai"))
 	})
@@ -125,8 +76,7 @@ var _ = Describe("classify", func() {
 		err := fmt.Errorf("list Karta definitions: %w",
 			apierrors.NewForbidden(kartasResource, "", errors.New("RBAC: access denied")))
 
-		got, ok := classify(err)
-		Expect(ok).To(BeTrue())
+		got := ReadWarning(err)
 		Expect(got.Reason).To(Equal(ReasonForbidden))
 		Expect(got.Message).To(ContainSubstring("kartas.run.ai"))
 		Expect(got.Message).To(ContainSubstring("list"))
@@ -135,8 +85,7 @@ var _ = Describe("classify", func() {
 	It("warns with the cause for any other failure", func() {
 		err := fmt.Errorf("list Karta definitions: %w", errors.New("connection refused"))
 
-		got, ok := classify(err)
-		Expect(ok).To(BeTrue())
+		got := ReadWarning(err)
 		Expect(got.Reason).To(Equal(ReasonUnreachable))
 		Expect(got.Message).To(ContainSubstring("connection refused"))
 	})
@@ -144,7 +93,7 @@ var _ = Describe("classify", func() {
 	It("never leaks apimachinery no-match wording", func() {
 		err := fmt.Errorf("list Karta definitions: %w", apierrors.NewNotFound(kartasResource, ""))
 
-		got, _ := classify(err)
+		got := ReadWarning(err)
 		Expect(got.Message).NotTo(ContainSubstring("no matches for kind"))
 	})
 })
@@ -156,8 +105,8 @@ var _ = Describe("Load", func() {
 		ctx = context.Background()
 	})
 
-	It("falls back to the built-in catalog when no cluster is reachable", func() {
-		resolver, warnings := Load(ctx, noKubeconfigGetter(), false)
+	It("loads the built-in catalog alone without a client", func() {
+		resolver, warnings := Load(ctx, nil, false)
 
 		Expect(warnings).To(BeEmpty())
 
@@ -169,9 +118,24 @@ var _ = Describe("Load", func() {
 		}
 	})
 
+	It("degrades to the catalog with a warning when the cluster read fails", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		DeferCleanup(server.Close)
+
+		resolver, warnings := Load(ctx, serverClient(server), false)
+
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0].Reason).To(Equal(ReasonUnreachable))
+		for _, def := range resolver.List() {
+			Expect(def.Origin).To(Equal(OriginCatalog))
+		}
+	})
+
 	DescribeTable("filters experimental catalog definitions",
 		func(enabled bool) {
-			resolver, warnings := Load(ctx, noKubeconfigGetter(), enabled)
+			resolver, warnings := Load(ctx, nil, enabled)
 			Expect(warnings).To(BeEmpty())
 			gvk := catalog.RootKey(kartas.KueueWorkload())
 			def, err := resolver.Resolve(gvk)
@@ -205,7 +169,7 @@ var _ = Describe("Load", func() {
 			}))
 			DeferCleanup(server.Close)
 
-			resolver, warnings := Load(ctx, serverConfigGetter(server), enabled)
+			resolver, warnings := Load(ctx, serverClient(server), enabled)
 			Expect(warnings).To(BeEmpty())
 			def, err := resolver.Resolve(deploymentGVK)
 			Expect(err).NotTo(HaveOccurred())
@@ -229,13 +193,13 @@ var _ = Describe("Load", func() {
 		}))
 		DeferCleanup(server.Close)
 
-		resolver, warnings := Load(ctx, serverConfigGetter(server), false)
+		resolver, warnings := Load(ctx, serverClient(server), false)
 		Expect(warnings).To(BeEmpty())
 		def, err := resolver.Resolve(deploymentGVK)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(def.Origin).To(Equal(OriginCatalog))
 
-		_, warnings = Load(ctx, serverConfigGetter(server), true)
+		_, warnings = Load(ctx, serverClient(server), true)
 		Expect(warnings).To(HaveLen(1))
 		Expect(warnings[0].Reason).To(Equal(ReasonCollision))
 	})
@@ -249,7 +213,7 @@ var _ = Describe("Load", func() {
 		}))
 		DeferCleanup(server.Close)
 
-		resolver, warnings := Load(ctx, serverConfigGetter(server), false)
+		resolver, warnings := Load(ctx, serverClient(server), false)
 
 		Expect(warnings).To(BeEmpty())
 		Expect(requestPaths).To(Equal([]string{"/apis/run.ai/v1alpha1/kartas"}))
@@ -268,7 +232,7 @@ var _ = Describe("Load", func() {
 			}))
 			DeferCleanup(server.Close)
 
-			resolver, warnings := Load(ctx, serverConfigGetter(server), false)
+			resolver, warnings := Load(ctx, serverClient(server), false)
 
 			Expect(warnings).To(HaveLen(1))
 			Expect(warnings[0].Reason).To(Equal(ReasonCollision))

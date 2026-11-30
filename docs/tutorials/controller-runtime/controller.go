@@ -22,6 +22,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 )
 
@@ -38,7 +40,6 @@ const (
 	// managedByLabel is injected into every pod-bearing component's template through Karta.
 	managedByLabelKey   = "app.kubernetes.io/managed-by"
 	managedByLabelValue = "karta"
-	gpuResourceName     = "nvidia.com/gpu"
 )
 
 // parseGVKs parses a comma-separated list of "group/version/kind" entries into
@@ -86,7 +87,7 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 	// controller does not assume a Karta name: it selects the Karta whose root
 	// component matches this workload's GVK, the same way a real consumer
 	// resolves a definition for an arbitrary workload type.
-	karta, err := r.kartaForGVK(ctx, r.GVK)
+	def, err := r.kartaForGVK(ctx, r.GVK)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.Info("no Karta describes this workload; apply one before workloads", "gvk", r.GVK.String())
@@ -108,7 +109,7 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 	previousStatus := obj.GetAnnotations()[annotationStatus]
 
 	// Step 2: the single Karta entry point for all read and write operations.
-	factory := resource.NewComponentFactoryFromObject(karta, obj)
+	factory := resource.NewComponentFactoryFromObject(def, obj)
 	components, err := allComponents(factory)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -116,7 +117,7 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 
 	// Step 3: inspect status, scale and resource requests uniformly across every
 	// component (root and children), regardless of where pods are defined.
-	summary, err := inspect(ctx, factory, components)
+	summary, err := inspect(ctx, def, obj)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -189,63 +190,38 @@ func allComponents(factory *resource.ComponentFactory) ([]*resource.Component, e
 	return append(children, root), nil
 }
 
-// inspect reads the unified status from the root and aggregates replica counts
-// and resource requests across all components. It returns the annotation summary
-// to write back to the workload.
-func inspect(ctx context.Context, factory *resource.ComponentFactory, components []*resource.Component) (map[string]string, error) {
-	root, err := factory.GetRootComponent()
+// inspect summarizes the workload's status, desired replicas and scheduled
+// requests as the annotations to write back to it.
+func inspect(ctx context.Context, def *v1alpha1.Karta, obj *unstructured.Unstructured) (map[string]string, error) {
+	view, err := karta.ResolveDescribe(ctx, obj, definitions.Definition{Karta: def, Origin: definitions.OriginCluster}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("get root component: %w", err)
-	}
-	status, err := root.GetStatus(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get status: %w", err)
+		return nil, fmt.Errorf("resolve view: %w", err)
 	}
 
-	matched := make(map[v1alpha1.ResourceStatus]bool, len(status.MatchedStatuses))
-	for _, s := range status.MatchedStatuses {
-		matched[s] = true
+	matched := make(map[v1alpha1.ResourceStatus]bool, len(view.Phases))
+	for _, phase := range view.Phases {
+		matched[v1alpha1.ResourceStatus(phase)] = true
 	}
 
-	replicas := int32(0)
-	cpu, mem, gpu := apiresource.Quantity{}, apiresource.Quantity{}, apiresource.Quantity{}
-	for _, comp := range components {
-		scales, err := comp.GetScale(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("get scale for %s: %w", comp.Name(), err)
-		}
-		for _, scale := range scales {
-			if scale.Replicas != nil {
-				replicas += *scale.Replicas
+	// A grouping component only repeats its children's replicas, so counting
+	// it as well would count the same pods twice.
+	var replicas int32
+	var count func([]karta.ComponentView)
+	count = func(components []karta.ComponentView) {
+		for _, comp := range components {
+			if !comp.IsGrouping() {
+				replicas += comp.Replicas.Desired
 			}
-		}
-
-		if !comp.HasPodDefinition() {
-			continue
-		}
-		podTemplateSpecs, err := comp.GetPodTemplateSpec(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("get pod template spec for %s: %w", comp.Name(), err)
-		}
-		for _, pts := range podTemplateSpecs {
-			for _, c := range pts.Spec.Containers {
-				req := c.Resources.Requests
-				cpu.Add(*req.Cpu())
-				mem.Add(*req.Memory())
-				if g, ok := req[corev1.ResourceName(gpuResourceName)]; ok {
-					gpu.Add(g)
-				} else if g, ok := c.Resources.Limits[corev1.ResourceName(gpuResourceName)]; ok {
-					gpu.Add(g)
-				}
-			}
+			count(comp.Children)
 		}
 	}
+	count(view.Components)
 
 	summary := map[string]string{
 		annotationReplicas: fmt.Sprintf("%d", replicas),
-		annotationCPU:      cpu.String(),
-		annotationMemory:   mem.String(),
-		annotationGPU:      gpu.String(),
+		annotationCPU:      apiresource.NewMilliQuantity(view.Resources.CPUMillis, apiresource.DecimalSI).String(),
+		annotationMemory:   apiresource.NewQuantity(view.Resources.MemoryBytes, apiresource.BinarySI).String(),
+		annotationGPU:      fmt.Sprintf("%d", view.Resources.GPUs),
 	}
 	// Record a single canonical status. When no mapping matches (an undefined
 	// moment between real states) the status key is omitted, so the controller
@@ -354,8 +330,8 @@ func (r *WorkloadReconciler) kartaForGVK(ctx context.Context, gvk schema.GroupVe
 }
 
 // rootComponentGVK returns the GVK of a Karta's root component, or nil if unset.
-func rootComponentGVK(karta *v1alpha1.Karta) *schema.GroupVersionKind {
-	kind := karta.Spec.StructureDefinition.RootComponent.Kind
+func rootComponentGVK(def *v1alpha1.Karta) *schema.GroupVersionKind {
+	kind := def.Spec.StructureDefinition.RootComponent.Kind
 	if kind == nil {
 		return nil
 	}
@@ -381,18 +357,18 @@ func (r *WorkloadReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // workloadsForKarta enqueues all workloads of this reconciler's GVK when a Karta
 // describing that GVK changes.
 func (r *WorkloadReconciler) workloadsForKarta(ctx context.Context, obj client.Object) []reconcile.Request {
-	karta, ok := obj.(*v1alpha1.Karta)
+	def, ok := obj.(*v1alpha1.Karta)
 	if !ok {
 		return nil
 	}
-	if rootGVK := rootComponentGVK(karta); rootGVK == nil || *rootGVK != r.GVK {
+	if rootGVK := rootComponentGVK(def); rootGVK == nil || *rootGVK != r.GVK {
 		return nil
 	}
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(r.GVK.GroupVersion().WithKind(r.GVK.Kind + "List"))
 	if err := r.List(ctx, list); err != nil {
 		log.FromContext(ctx).Error(err, "list workloads for Karta change",
-			"gvk", r.GVK.String(), "karta", karta.GetName())
+			"gvk", r.GVK.String(), "karta", def.GetName())
 		return nil
 	}
 	requests := make([]reconcile.Request, 0, len(list.Items))

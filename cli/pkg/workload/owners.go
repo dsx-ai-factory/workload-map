@@ -220,31 +220,3 @@ func listOwners(ctx context.Context, client metadata.ResourceInterface) (map[str
 		}
 	}
 }
-
-// WalkFailures groups the objects whose owner chain could not be walked by the
-// error that stopped each walk, in the order the causes were first met.
-type WalkFailures struct {
-	causes  []string
-	objects map[string][]string
-}
-
-// Add records object under the cause err names.
-func (f *WalkFailures) Add(err error, object string) {
-	cause := err.Error()
-	if f.objects == nil {
-		f.objects = map[string][]string{}
-	}
-	if _, seen := f.objects[cause]; !seen {
-		f.causes = append(f.causes, cause)
-	}
-	f.objects[cause] = append(f.objects[cause], object)
-}
-
-// Warnings renders one warning per cause.
-func (f *WalkFailures) Warnings(warning func(cause string, objects []string) string) []string {
-	warnings := make([]string, 0, len(f.causes))
-	for _, cause := range f.causes {
-		warnings = append(warnings, warning(cause, f.objects[cause]))
-	}
-	return warnings
-}

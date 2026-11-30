@@ -11,8 +11,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 var _ = Describe("config loading", func() {

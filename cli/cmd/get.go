@@ -12,10 +12,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
@@ -23,10 +20,10 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
 )
 
 const (
@@ -249,13 +246,13 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 	}
 
 	var (
-		views        []workload.View
+		views        []karta.View
 		searched     = look.namespace
 		listWarnings []string
-		typeOf       func(workload.View) string
+		typeOf       func(karta.View) string
 	)
 	if opts.allTypes {
-		views, listWarnings, err = collectAllTypes(ctx, look, opts)
+		views, listWarnings, err = collectAllTypes(ctx, clusterAccess(), look, opts)
 		typeOf = typeColumn(look.resolver)
 	} else {
 		views, searched, listWarnings, err = collect(ctx, look.dyn, look.mapper, look.definition, look.namespace, opts)
@@ -283,8 +280,8 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 // workload is at the top, and a missing creation time reads as the oldest and
 // sorts last. Remaining ties fall back to kind, name, namespace and API
 // version, so the order does not depend on the order the cluster listed them.
-func sortViews(views []workload.View, key sortKey) {
-	slices.SortStableFunc(views, func(a, b workload.View) int {
+func sortViews(views []karta.View, key sortKey) {
+	slices.SortStableFunc(views, func(a, b karta.View) int {
 		switch key {
 		case sortByName:
 			if c := strings.Compare(a.Name, b.Name); c != 0 {
@@ -314,9 +311,6 @@ type lookup struct {
 	resolver  *definitions.Resolver
 	// definition is unset under --all-types, which names no type.
 	definition definitions.Definition
-	// failedGroups holds the API groups discovery could not read, by group,
-	// and is read under --all-types only.
-	failedGroups map[string]error
 }
 
 // resolveLookup runs the prologue both commands share. The definition-loading
@@ -351,10 +345,6 @@ func resolveLookup(cmd *cobra.Command, opts *getOptions) (lookup, []string, erro
 
 	look := lookup{namespace: namespace, dyn: dyn, metadata: metadataClient, mapper: mapper, resolver: resolver}
 	if opts.allTypes {
-		look.failedGroups, err = failedGroups(access)
-		if err != nil {
-			return lookup{}, warnings, err
-		}
 		return look, warnings, nil
 	}
 
@@ -371,26 +361,14 @@ func resolveTarget(
 	resolver *definitions.Resolver,
 	mapper meta.RESTMapper,
 ) (definitions.Definition, error) {
-	// Discovery resolves short names, plurals and qualified forms. A dotted
-	// token has two readings, and ParseResourceArg leaves the choice to callers.
-	qualified, groupResource := schema.ParseResourceArg(strings.ToLower(opts.typeToken))
-	candidates := []schema.GroupVersionResource{groupResource.WithVersion("")}
-	if qualified != nil {
-		candidates = append([]schema.GroupVersionResource{*qualified}, candidates...)
+	matches, err := resolver.ResolveToken(mapper, opts.typeToken)
+	switch {
+	case errors.Is(err, definitions.ErrAmbiguous):
+		return definitions.Definition{}, exitError{code: ExitUsage, err: err}
+	case err != nil:
+		return definitions.Definition{}, err
 	}
-	for _, candidate := range candidates {
-		def, ok, err := resolveVia(mapper, resolver, candidate)
-		if err != nil {
-			return definitions.Definition{}, err
-		}
-		if ok {
-			return def, nil
-		}
-	}
-
-	// Without discovery only an exact Kind matches, but a type whose CRD is
-	// absent must still resolve, including the qualified form suggested below.
-	switch matches := matchDefinitions(resolver, opts.typeToken); len(matches) {
+	switch len(matches) {
 	case 0:
 		return definitions.Definition{}, noDefinitionForType(opts.typeToken)
 	case 1:
@@ -429,60 +407,8 @@ func qualifiedToken(gvk schema.GroupVersionKind) string {
 	return fmt.Sprintf("%s.%s.%s", strings.ToLower(gvk.Kind), gvk.Version, gvk.Group)
 }
 
-// matchDefinitions matches a type token against the definitions themselves,
-// narrowing by group and version when the token carries them.
-func matchDefinitions(resolver *definitions.Resolver, token string) []definitions.Definition {
-	qualified, groupKind := schema.ParseKindArg(token)
-
-	matches := resolver.ByRootKind(groupKind.Kind)
-	if groupKind.Group == "" {
-		return matches
-	}
-
-	narrowed := make([]definitions.Definition, 0, len(matches))
-	for _, match := range matches {
-		switch gvk := catalog.RootKey(match.Karta); {
-		case qualified != nil && strings.EqualFold(gvk.Group, qualified.Group) &&
-			strings.EqualFold(gvk.Version, qualified.Version):
-			narrowed = append(narrowed, match)
-		case strings.EqualFold(gvk.Group, groupKind.Group):
-			narrowed = append(narrowed, match)
-		}
-	}
-	return narrowed
-}
-
-// resolveVia turns a partial resource into a kind and looks it up. A miss lets
-// the caller try the next reading; a collision must not fall through.
-func resolveVia(
-	mapper meta.RESTMapper,
-	resolver *definitions.Resolver,
-	gvr schema.GroupVersionResource,
-) (definitions.Definition, bool, error) {
-	gvk, err := mapper.KindFor(gvr)
-	switch {
-	case err == nil:
-	case meta.IsNoMatchError(err), meta.IsAmbiguousError(err):
-		return definitions.Definition{}, false, nil
-	default:
-		// Discovery failing is not the same as the type being unknown, and
-		// reporting it as unknown would depend on how the type was spelled.
-		return definitions.Definition{}, false, fmt.Errorf("discover %q: %w", gvr.Resource, err)
-	}
-
-	def, err := resolver.Resolve(gvk)
-	switch {
-	case err == nil:
-		return def, true, nil
-	case errors.Is(err, definitions.ErrAmbiguous):
-		return definitions.Definition{}, false, exitError{code: ExitUsage, err: err}
-	default:
-		return definitions.Definition{}, false, nil
-	}
-}
-
-// collect lists the target type and resolves every object into a view. A single
-// object that fails to resolve degrades to a warning; the listing itself does not.
+// collect lists the target type through the SDK and maps what it reports to
+// exit codes and warnings.
 func collect(
 	ctx context.Context,
 	dyn dynamic.Interface,
@@ -490,99 +416,31 @@ func collect(
 	def definitions.Definition,
 	namespace string,
 	opts *getOptions,
-) (views []workload.View, searched string, warnings []string, err error) {
-	gvk := catalog.RootKey(def.Karta)
-
-	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
-	switch {
-	case meta.IsNoMatchError(err) && opts.name != "":
-		// The type is absent, so the named workload cannot exist: the caller
-		// needs the same "no such workload" fallback as a plain miss.
-		return nil, namespace, nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s is not installed in this cluster", gvk.Kind)}
-	case meta.IsNoMatchError(err):
-		// No object of this type can exist, so an empty result is the answer.
-		return nil, namespace,
-			[]string{fmt.Sprintf("%s is not installed in this cluster", gvk.Kind)}, nil
-	case err != nil:
-		// Discovery failed, so reporting this type as "not installed" would be
-		// misleading.
-		return nil, namespace, nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)
-	}
-
-	// A cluster-scoped root is searched cluster-wide, so the namespace must drop
-	// out of the diagnostics too.
-	if mapping.Scope.Name() == meta.RESTScopeNameRoot {
-		namespace = ""
-	}
-
-	objects, err := list(ctx, dyn, mapping, namespace, opts)
+) (views []karta.View, searched string, warnings []string, err error) {
+	views, searched, warnings, err = karta.List(ctx, dyn, mapper, def, listOptions(namespace, opts))
 	switch {
 	case err == nil:
-	case apierrors.IsNotFound(err) && opts.name != "":
-		return nil, namespace, nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s %q not found%s", gvk.Kind, opts.name, inNamespace(namespace))}
-	case opts.name != "":
-		return nil, namespace, nil, exitError{code: ExitError,
-			err: fmt.Errorf("get %s %q: %w", gvk.Kind, opts.name, err)}
-	case apierrors.IsForbidden(err):
-		// Being denied is not an empty result: the caller cannot be told either
-		// way, so it must not read as "no workloads found".
-		return nil, namespace, nil, exitError{code: ExitError,
-			err: fmt.Errorf("not allowed to list %s: %w", gvk.Kind, err)}
+		return views, searched, warnings, nil
+	case errors.Is(err, karta.ErrNotInstalled) && opts.name == "":
+		// No object of this type can exist, so an empty result is the answer.
+		return nil, searched, []string{err.Error()}, nil
+	case errors.Is(err, karta.ErrNotInstalled), errors.Is(err, karta.ErrWorkloadNotFound):
+		// An absent type cannot hold the named workload either, so the caller
+		// needs the same "no such workload" fallback as a plain miss.
+		return nil, searched, nil, exitError{code: ExitWorkloadNotFound, err: err}
 	default:
-		return nil, namespace, nil, fmt.Errorf("list %s: %w", gvk.Kind, err)
+		return nil, searched, nil, err
 	}
-
-	for i := range objects {
-		object := &objects[i]
-		view, err := workload.Resolve(ctx, object, def)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("could not resolve %s/%s: %v",
-				gvk.Kind, object.GetName(), err))
-			continue
-		}
-		if !matchesPhase(view, opts.phases) {
-			continue
-		}
-		views = append(views, *view)
-	}
-
-	return views, namespace, warnings, nil
 }
 
-// list reads one type, following continuation tokens. A named request is a Get,
-// so a missing name is NotFound rather than an empty list.
-func list(
-	ctx context.Context,
-	dyn dynamic.Interface,
-	mapping *meta.RESTMapping,
-	namespace string,
-	opts *getOptions,
-) ([]unstructured.Unstructured, error) {
-	client := dyn.Resource(mapping.Resource).Namespace(namespace)
-
-	if opts.name != "" {
-		object, err := client.Get(ctx, opts.name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-		return []unstructured.Unstructured{*object}, nil
-	}
-
-	var objects []unstructured.Unstructured
-	options := metav1.ListOptions{Limit: opts.chunkSize, LabelSelector: opts.selector}
-	for {
-		page, err := client.List(ctx, options)
-		if err != nil {
-			return nil, err
-		}
-		objects = append(objects, page.Items...)
-
-		options.Continue = page.GetContinue()
-		if options.Continue == "" {
-			return objects, nil
-		}
+// listOptions carries the get flags into an SDK listing.
+func listOptions(namespace string, opts *getOptions) karta.ListOptions {
+	return karta.ListOptions{
+		Namespace: namespace,
+		Name:      opts.name,
+		Selector:  opts.selector,
+		ChunkSize: opts.chunkSize,
+		Phases:    opts.phases,
 	}
 }
 
@@ -592,17 +450,4 @@ func inNamespace(namespace string) string {
 		return ""
 	}
 	return " in namespace " + namespace
-}
-
-func matchesPhase(view *workload.View, requested []string) bool {
-	if len(requested) == 0 {
-		return true
-	}
-	// Both sides come from the ResourceStatus enum, so the match is exact.
-	for _, want := range requested {
-		if slices.Contains(view.Phases, want) {
-			return true
-		}
-	}
-	return false
 }

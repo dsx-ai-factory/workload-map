@@ -352,9 +352,16 @@ type ComponentView struct {
     Kind      string          `json:"kind,omitempty"` // empty for a grouping component
     Replicas  Replicas        `json:"replicas"`
     Resources Resources       `json:"resources"`      // request times desired scale
+    Containers []ContainerView `json:"containers,omitempty"` // one pod, in start order
     Nodes     []string        `json:"nodes,omitempty"`
     Pods      []PodView       `json:"pods,omitempty"`
     Children  []ComponentView `json:"children,omitempty"`
+}
+
+type ContainerView struct {
+    Name      string    `json:"name,omitempty"`
+    Role      string    `json:"role"`      // init | sidecar | container
+    Resources Resources `json:"resources"` // this container's own request
 }
 
 type Replicas struct {

@@ -13,25 +13,25 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
 )
 
 func TestSortViews(t *testing.T) {
 	now := time.Date(2026, time.November, 12, 10, 0, 0, 0, time.UTC)
 	// view builds a row; a zero age means the creation time is missing.
-	view := func(kind, namespace, name string, age time.Duration) workload.View {
-		v := workload.View{Kind: kind, Namespace: namespace, Name: name, APIVersion: "v1"}
+	view := func(kind, namespace, name string, age time.Duration) karta.View {
+		v := karta.View{Kind: kind, Namespace: namespace, Name: name, APIVersion: "v1"}
 		if age != 0 {
 			v.CreatedAt = now.Add(-age)
 		}
 		return v
 	}
 	// inGroup returns v served under apiVersion instead.
-	inGroup := func(v workload.View, apiVersion string) workload.View {
+	inGroup := func(v karta.View, apiVersion string) karta.View {
 		v.APIVersion = apiVersion
 		return v
 	}
-	ids := func(views []workload.View) []string {
+	ids := func(views []karta.View) []string {
 		out := make([]string, 0, len(views))
 		for _, v := range views {
 			out = append(out, v.Kind+"/"+v.Namespace+"/"+v.Name+"@"+v.APIVersion)
@@ -42,19 +42,19 @@ func TestSortViews(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		key   sortKey
-		views []workload.View
+		views []karta.View
 		want  []string
 	}{
 		{
 			name:  "age is newest first",
 			key:   sortByAge,
-			views: []workload.View{view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "zebra", 2*time.Minute)},
+			views: []karta.View{view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "zebra", 2*time.Minute)},
 			want:  []string{"JobSet/ml/zebra@v1", "JobSet/ml/alpha@v1"},
 		},
 		{
 			name: "age puts a missing creation time last",
 			key:  sortByAge,
-			views: []workload.View{
+			views: []karta.View{
 				view("JobSet", "ml", "unset", 0), view("JobSet", "ml", "old", 5*time.Hour), view("JobSet", "ml", "new", time.Minute),
 			},
 			want: []string{"JobSet/ml/new@v1", "JobSet/ml/old@v1", "JobSet/ml/unset@v1"},
@@ -62,7 +62,7 @@ func TestSortViews(t *testing.T) {
 		{
 			name: "equal ages fall back to kind, then name",
 			key:  sortByAge,
-			views: []workload.View{
+			views: []karta.View{
 				view("Pod", "ml", "debug", time.Hour), view("JobSet", "ml", "preprocess", time.Hour), view("Deployment", "ml", "web", time.Hour),
 			},
 			want: []string{"Deployment/ml/web@v1", "JobSet/ml/preprocess@v1", "Pod/ml/debug@v1"},
@@ -70,19 +70,19 @@ func TestSortViews(t *testing.T) {
 		{
 			name:  "an unset key sorts by age",
 			key:   "",
-			views: []workload.View{view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "zebra", 2*time.Minute)},
+			views: []karta.View{view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "zebra", 2*time.Minute)},
 			want:  []string{"JobSet/ml/zebra@v1", "JobSet/ml/alpha@v1"},
 		},
 		{
 			name:  "name is alphabetical whatever the age",
 			key:   sortByName,
-			views: []workload.View{view("JobSet", "ml", "zebra", 2*time.Minute), view("JobSet", "ml", "alpha", time.Hour)},
+			views: []karta.View{view("JobSet", "ml", "zebra", 2*time.Minute), view("JobSet", "ml", "alpha", time.Hour)},
 			want:  []string{"JobSet/ml/alpha@v1", "JobSet/ml/zebra@v1"},
 		},
 		{
 			name: "name keeps missing creation times in name order",
 			key:  sortByName,
-			views: []workload.View{
+			views: []karta.View{
 				view("JobSet", "ml", "beta", 0), view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "gamma", 0),
 			},
 			want: []string{"JobSet/ml/alpha@v1", "JobSet/ml/beta@v1", "JobSet/ml/gamma@v1"},
@@ -90,7 +90,7 @@ func TestSortViews(t *testing.T) {
 		{
 			name: "equal names fall back to kind, then namespace",
 			key:  sortByName,
-			views: []workload.View{
+			views: []karta.View{
 				view("JobSet", "b", "web", time.Minute), view("Deployment", "b", "web", time.Hour), view("Deployment", "a", "web", 0),
 			},
 			want: []string{"Deployment/a/web@v1", "Deployment/b/web@v1", "JobSet/b/web@v1"},
@@ -98,7 +98,7 @@ func TestSortViews(t *testing.T) {
 		{
 			name: "equal ages and kinds fall back to name",
 			key:  sortByAge,
-			views: []workload.View{
+			views: []karta.View{
 				view("JobSet", "ml", "gamma", time.Hour), view("JobSet", "ml", "alpha", time.Hour), view("JobSet", "ml", "beta", time.Hour),
 			},
 			want: []string{"JobSet/ml/alpha@v1", "JobSet/ml/beta@v1", "JobSet/ml/gamma@v1"},
@@ -106,7 +106,7 @@ func TestSortViews(t *testing.T) {
 		{
 			name: "age falls back to API version last",
 			key:  sortByAge,
-			views: []workload.View{
+			views: []karta.View{
 				inGroup(view("Job", "ml", "etl", time.Hour), "batch/v1"), inGroup(view("Job", "ml", "etl", time.Hour), "acme.io/v1"),
 			},
 			want: []string{"Job/ml/etl@acme.io/v1", "Job/ml/etl@batch/v1"},
@@ -114,7 +114,7 @@ func TestSortViews(t *testing.T) {
 		{
 			name: "name falls back to API version last",
 			key:  sortByName,
-			views: []workload.View{
+			views: []karta.View{
 				inGroup(view("Job", "ml", "etl", time.Minute), "batch/v1"), inGroup(view("Job", "ml", "etl", time.Hour), "acme.io/v1"),
 			},
 			want: []string{"Job/ml/etl@acme.io/v1", "Job/ml/etl@batch/v1"},
@@ -174,7 +174,7 @@ func TestGetSortBy(t *testing.T) {
 				t.Fatalf("json: expected exit 0, got %d\n%s", code, errOut)
 			}
 			var list struct {
-				Items []workload.View `json:"items"`
+				Items []karta.View `json:"items"`
 			}
 			if err := json.Unmarshal([]byte(out), &list); err != nil {
 				t.Fatalf("decode json: %v\n%s", err, out)

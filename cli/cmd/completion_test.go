@@ -21,10 +21,10 @@ import (
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog/kartas"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 // complete runs cobra's hidden completion command, returning the candidates

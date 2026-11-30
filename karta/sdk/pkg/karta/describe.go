@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-package workload
+package karta
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/tree"
 )
@@ -45,10 +45,92 @@ type ComponentView struct {
 	Kind      string    `json:"kind,omitempty"`
 	Replicas  Replicas  `json:"replicas"`
 	Resources Resources `json:"resources"`
+	// Containers break one pod of the component down, in the order the pod
+	// starts them. Empty for a component that carries no pod spec.
+	Containers []ContainerView `json:"containers,omitempty"`
 	// Nodes are the distinct nodes this component's pods landed on.
 	Nodes    []string        `json:"nodes,omitempty"`
 	Pods     []PodView       `json:"pods,omitempty"`
 	Children []ComponentView `json:"children,omitempty"`
+}
+
+// Health ranks a component by the most urgent state anywhere under it, most
+// urgent first, so the values order with min and the comparison operators.
+type Health int
+
+const (
+	// HealthUnhealthy is an unhealthy pod anywhere under the component, which is
+	// direct evidence of a problem.
+	HealthUnhealthy Health = iota
+	// HealthMissingPods is fewer pods than desired. The view cannot tell pods
+	// never created from pods cleaned up after finishing, so it ranks below
+	// HealthUnhealthy and is a fact, not a failure.
+	HealthMissingPods
+	HealthOK
+)
+
+// Health reports the most urgent health anywhere under the component. It is
+// meaningless for a view built without pods, such as one from a manifest.
+func (c ComponentView) Health() Health {
+	if slices.ContainsFunc(c.Pods, PodView.Unhealthy) {
+		return HealthUnhealthy
+	}
+	health := HealthOK
+	if c.Replicas.Current < c.Replicas.Desired {
+		health = HealthMissingPods
+	}
+	for _, child := range c.Children {
+		health = min(health, child.Health())
+	}
+	return health
+}
+
+// IsGrouping reports a component that only repeats its children: it runs no
+// pods of its own, requests nothing beyond theirs, and its replicas are their sum.
+func (c ComponentView) IsGrouping() bool {
+	if len(c.Children) == 0 || len(c.Pods) > 0 {
+		return false
+	}
+	var replicas int32
+	for _, child := range c.Children {
+		replicas += child.Replicas.Desired
+	}
+	return c.OwnRequest().isEmpty() && c.Replicas.Desired == replicas
+}
+
+// OwnRequest is what the component requests beyond its children, whose totals
+// Resources already includes.
+func (c ComponentView) OwnRequest() Resources {
+	request := c.Resources
+	for _, child := range c.Children {
+		request.GPUs -= child.Resources.GPUs
+		request.CPUMillis -= child.Resources.CPUMillis
+		request.MemoryBytes -= child.Resources.MemoryBytes
+	}
+	return request
+}
+
+// ContainerRole says how a container counts toward its pod's request.
+type ContainerRole string
+
+const (
+	// ContainerRoleInit runs to completion before the pod starts, so it counts
+	// only at its peak, with the sidecars started before it.
+	ContainerRoleInit ContainerRole = "init"
+	// ContainerRoleSidecar is an init container that keeps running, so it adds
+	// to every container started after it.
+	ContainerRoleSidecar ContainerRole = "sidecar"
+	// ContainerRoleMain is a regular container, running for the pod's lifetime.
+	ContainerRoleMain ContainerRole = "container"
+)
+
+// ContainerView is one container of one pod, with its own request. The
+// component's Resources already combine these the way the scheduler does.
+type ContainerView struct {
+	// Name is empty for a container a definition extracts without one.
+	Name      string        `json:"name,omitempty"`
+	Role      ContainerRole `json:"role"`
+	Resources Resources     `json:"resources"`
 }
 
 // Replicas counts a component three ways: what the spec asks for, how many
@@ -73,6 +155,12 @@ type PodView struct {
 	// Reason explains a pod that is not running, e.g. "Unschedulable".
 	Reason    string    `json:"reason,omitempty"`
 	Resources Resources `json:"resources"`
+}
+
+// Unhealthy separates a pod needing attention from one that finished: a
+// completed pod is not ready either.
+func (p PodView) Unhealthy() bool {
+	return !p.Ready && p.Phase != string(corev1.PodSucceeded)
 }
 
 // Resources is a request total. CPU is in millicores and memory in bytes, so
@@ -305,6 +393,11 @@ func buildPodBearingComponent(
 		component.Replicas.Desired += replicas
 		if instance.ExtractedInstance != nil {
 			component.Resources.add(requestOf(*instance.ExtractedInstance).scaled(replicas))
+			// The instances of one component share a pod spec, so the first
+			// that carries one describes them all.
+			if component.Containers == nil {
+				component.Containers = containersOf(*instance.ExtractedInstance)
+			}
 		}
 
 		for _, node := range instance.Children {
@@ -521,6 +614,49 @@ func requestOf(instance resource.ExtractedInstance) Resources {
 	default:
 		return Resources{}
 	}
+}
+
+// containersOf lists one replica's containers in start order. A request
+// declared only at the CR level has no container to list.
+func containersOf(instance resource.ExtractedInstance) []ContainerView {
+	var spec *corev1.PodSpec
+	switch {
+	case instance.PodTemplateSpec != nil:
+		spec = &instance.PodTemplateSpec.Spec
+	case instance.PodSpec != nil:
+		spec = instance.PodSpec
+	case instance.FragmentedPodSpec != nil:
+		fragments := instance.FragmentedPodSpec.Containers
+		if instance.FragmentedPodSpec.Container != nil {
+			fragments = append(slices.Clone(fragments), *instance.FragmentedPodSpec.Container)
+		}
+		var containers []ContainerView
+		for _, container := range fragments {
+			containers = append(containers, ContainerView{
+				Name: container.Name, Role: ContainerRoleMain, Resources: requirementsOf(container.Resources),
+			})
+		}
+		return containers
+	default:
+		return nil
+	}
+
+	containers := make([]ContainerView, 0, len(spec.InitContainers)+len(spec.Containers))
+	for _, container := range spec.InitContainers {
+		role := ContainerRoleInit
+		if container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			role = ContainerRoleSidecar
+		}
+		containers = append(containers, ContainerView{
+			Name: container.Name, Role: role, Resources: requirementsOf(container.Resources),
+		})
+	}
+	for _, container := range spec.Containers {
+		containers = append(containers, ContainerView{
+			Name: container.Name, Role: ContainerRoleMain, Resources: requirementsOf(container.Resources),
+		})
+	}
+	return containers
 }
 
 // fragmentedRequest sums a fragmented spec. A definition may set several of

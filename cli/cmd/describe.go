@@ -23,10 +23,11 @@ import (
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
 )
 
 const (
@@ -208,7 +209,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 // the caller to print once the view is out.
 func resolveView(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*karta.DescribeView, []string, error) {
 	if opts.file != "" {
 		return describeManifest(ctx, cmd, opts)
 	}
@@ -218,7 +219,7 @@ func resolveView(
 // describeLive reads the named workload and its pods from the cluster.
 func describeLive(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*karta.DescribeView, []string, error) {
 	look, warnings, err := resolveLookup(cmd, &opts.getOptions)
 	if err != nil {
 		return nil, warnings, err
@@ -241,7 +242,7 @@ func describeLive(
 		return nil, warnings, fmt.Errorf("attribute pods: %w", err)
 	}
 
-	view, err := workload.ResolveDescribe(ctx, obj, look.definition, owned)
+	view, err := karta.ResolveDescribe(ctx, obj, look.definition, owned)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s %q: %w", obj.GetKind(), obj.GetName(), err)
 	}
@@ -252,7 +253,7 @@ func describeLive(
 // the manifest, so no discovery is involved and no cluster is required.
 func describeManifest(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*karta.DescribeView, []string, error) {
 	obj, err := readManifest(cmd, opts.file)
 	if err != nil {
 		return nil, nil, err
@@ -269,33 +270,23 @@ func describeManifest(
 			"%s declares no apiVersion and kind, so there is nothing to resolve it by", opts.file))
 	}
 
-	target, err := resolver.Resolve(gvk)
-	switch {
-	case err == nil:
-	case errors.Is(err, definitions.ErrAmbiguous):
+	matches, err := resolver.ResolveAnyVersion(gvk)
+	if err != nil {
 		return nil, warnings, usageError(cmd, err)
+	}
+	var target definitions.Definition
+	switch len(matches) {
+	case 0:
+		return nil, warnings, noDefinitionFor(gvk)
+	case 1:
+		target = matches[0]
 	default:
-		// A CRD serves several versions, and a definition covers the kind at
-		// one of them, so a manifest written at another still resolves.
-		var matches []definitions.Definition
-		for _, match := range resolver.ByRootKind(gvk.Kind) {
-			if strings.EqualFold(catalog.RootKey(match.Karta).Group, gvk.Group) {
-				matches = append(matches, match)
-			}
-		}
-		switch len(matches) {
-		case 0:
-			return nil, warnings, noDefinitionFor(gvk)
-		case 1:
-			target = matches[0]
-		default:
-			return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
-		}
+		return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
 	}
 
 	// No pods: a manifest that never reached the cluster has none, and inventing
 	// zeroes would read as a workload whose pods have all gone.
-	view, err := workload.ResolveDescribe(ctx, obj, target, nil)
+	view, err := karta.ResolveDescribe(ctx, obj, target, nil)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s: %w", opts.file, err)
 	}

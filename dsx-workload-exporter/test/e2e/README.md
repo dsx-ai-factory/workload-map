@@ -15,7 +15,7 @@ The harness creates `dsx-exporter-e2e`, builds and loads the exporter image,
 and installs two Helm releases with separate namespace selectors. The HTTPS spec
 installs a third, `exporter-e2e-tls`, with a certificate it generates. The OTLP
 spec installs one per protocol, pushing to an OpenTelemetry Collector in
-`exporter-otlp`. The HTTPS spec uninstalls its release before installing it rather
+`exporter-otlp`. Each spec uninstalls its releases before installing them rather
 than after, so a rerun needs no memory for a second exporter Pod and a failed run
 keeps its Pods. The harness also installs JobSet and LeaderWorkerSet at the
 versions pinned in `hack/e2e/global.env`, and loads the busybox and Collector

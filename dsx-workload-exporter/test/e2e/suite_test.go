@@ -107,17 +107,26 @@ func submitWorkload(name string) {
 	command(string(body), "apply", "-f", "-")
 }
 
-// installExporter installs or upgrades a release of the harness values in a
-// namespace of the same name and waits for its rollout. The small requests leave
-// room on the single node for the shards and both operators.
+// installExporter installs a release of the harness values in a namespace of the
+// same name and waits for its rollout. The small requests leave room on the single
+// node for the shards and both operators.
 func installExporter(release string, args ...string) {
 	GinkgoHelper()
+	By("uninstalling " + release + " from an earlier run, so its Pod's memory is free for the new one")
+	// Uninstalled before the spec rather than after it, so a failed run keeps its
+	// Pods for inspection. Foreground deletion makes --wait cover the Pods too.
+	uninstallCtx, cancelUninstall := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancelUninstall()
+	out, err := exec.CommandContext(uninstallCtx, "helm", "uninstall", release, "--namespace", release,
+		"--ignore-not-found", "--wait", "--cascade", "foreground", "--timeout", "2m").CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), string(out))
+
 	harness := filepath.Join("..", "..", "..", "hack", "e2e", "dsx-workload-exporter")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	args = append([]string{filepath.Join(harness, "install.sh"), release, release, filepath.Join(harness, "values.yaml"),
 		"--set", "exporter.resources.requests.cpu=25m", "--set", "exporter.resources.requests.memory=64Mi"}, args...)
-	out, err := exec.CommandContext(ctx, "bash", args...).CombinedOutput()
+	out, err = exec.CommandContext(ctx, "bash", args...).CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), string(out))
 }
 

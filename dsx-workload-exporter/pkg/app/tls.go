@@ -6,23 +6,22 @@ package app
 import (
 	"crypto/tls"
 	"fmt"
+
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/tlskeypair"
 )
 
-// ServerTLSConfig serves the key pair in certFile and keyFile. The pair is read
-// again for each new connection, so a renewed certificate is picked up without
+// ServerTLSConfig serves the key pair in certFile and keyFile. Each new
+// connection checks the files again, so a renewed certificate is served without
 // a restart.
 func ServerTLSConfig(certFile, keyFile string) (*tls.Config, error) {
-	if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+	pair, err := tlskeypair.New(certFile, keyFile)
+	if err != nil {
 		return nil, fmt.Errorf("load metrics TLS certificate: %w", err)
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-			if err != nil {
-				return nil, fmt.Errorf("load metrics TLS certificate: %w", err)
-			}
-			return &cert, nil
+			return pair.Certificate(), nil
 		},
 	}, nil
 }

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 NVIDIA Corporation
+
+package tlskeypair
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"log/slog"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestCertificateKeepsLastPairUntilBothFilesChange(t *testing.T) {
+	for first, second := range map[string]string{"tls.crt": "tls.key", "tls.key": "tls.crt"} {
+		t.Run(first+" replaced first", func(t *testing.T) {
+			dir := t.TempDir()
+			writePair(t, dir, 1)
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+			served := pair.Certificate()
+			require.Same(t, served, pair.Certificate(), "unchanged files must not be parsed again")
+
+			next := t.TempDir()
+			writePair(t, next, 2)
+			require.NoError(t, os.Rename(filepath.Join(next, first), filepath.Join(dir, first)))
+			require.Same(t, served, pair.Certificate(), "a file without its counterpart must not replace the served pair")
+			require.Same(t, served, pair.Certificate())
+			require.Equal(t, 1, strings.Count(logs.String(), "keeping the last loaded TLS certificate"), "a pair that does not load is logged once")
+
+			require.NoError(t, os.Rename(filepath.Join(next, second), filepath.Join(dir, second)))
+			require.EqualValues(t, 2, serial(t, pair.Certificate()))
+			require.Contains(t, logs.String(), "loaded a renewed TLS certificate")
+		})
+	}
+}
+
+func TestCertificateKeepsLastPairWhileAFileIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	keyFile := filepath.Join(dir, "tls.key")
+	pair, err := New(filepath.Join(dir, "tls.crt"), keyFile)
+	require.NoError(t, err)
+	pair.log = slog.New(slog.DiscardHandler)
+	served := pair.Certificate()
+
+	require.NoError(t, os.Remove(keyFile))
+	require.Same(t, served, pair.Certificate())
+
+	writePair(t, dir, 2)
+	require.EqualValues(t, 2, serial(t, pair.Certificate()))
+}
+
+// writePair writes a self-signed tls.crt and its tls.key into dir.
+func writePair(t *testing.T, dir string, serial int64) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(serial),
+		Subject:      pkix.Name{CommonName: "tlskeypair test"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
+}
+
+func serial(t *testing.T, cert *tls.Certificate) int64 {
+	t.Helper()
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	require.NoError(t, err)
+	return leaf.SerialNumber.Int64()
+}

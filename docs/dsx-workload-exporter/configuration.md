@@ -216,8 +216,11 @@ exporter:
 
 The exporter reads the certificate again for each new connection. A renewed
 Secret, for example from cert-manager, is served once the kubelet updates the
-mounted files, without restarting the Pod. A standalone exporter sets both file
-paths instead:
+mounted files, without restarting the Pod. Until both files hold a matching
+pair, new connections keep the last pair that loaded, so a tool that writes
+`tls.crt` before `tls.key` does not interrupt scrapes. The exporter logs a
+warning when it keeps the old pair. A standalone exporter sets both file paths
+instead:
 
 ```yaml
 metrics:

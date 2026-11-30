@@ -94,7 +94,11 @@ func TestApplicationServesTLSWithRenewedCertificate(t *testing.T) {
 	require.EqualValues(t, 2, resp.TLS.PeerCertificates[0].SerialNumber.Int64())
 	require.Equal(t, http.StatusBadRequest, get("http").StatusCode, "plain HTTP must not be served")
 
-	ca.writeServingPair(t, dir, 3)
+	renewedCert, renewedKey := ca.writeServingPair(t, t.TempDir(), 3)
+	require.NoError(t, os.Rename(renewedCert, certFile))
+	resp = get("https")
+	require.EqualValues(t, 2, resp.TLS.PeerCertificates[0].SerialNumber.Int64(), "a certificate without its key must not replace the served pair")
+	require.NoError(t, os.Rename(renewedKey, keyFile))
 	resp = get("https")
 	require.EqualValues(t, 3, resp.TLS.PeerCertificates[0].SerialNumber.Int64(), "a new connection must use the renewed certificate")
 }

@@ -43,10 +43,8 @@ The first run downloads the Go dependencies. For each workload, the program prin
   replicatedjob[workers]       replicas=8
 
 === Resource requests per component ===
-  leader                       replicas=1   cpu=4        memory=32Gi       gpu=1
-      container training           cpu=4        memory=32Gi       gpu=1
-  workers                      replicas=8   cpu=64       memory=512Gi      gpu=32
-      container training           cpu=8        memory=64Gi       gpu=4
+  replicatedjob[leader]        container=training     cpu=4        memory=32Gi       gpu=1
+  replicatedjob[workers]       container=training     cpu=8        memory=64Gi       gpu=4
 
 === Injecting scheduler "kai-scheduler" + label ===
   Injected into "replicatedjob" (2 instances)
@@ -70,10 +68,8 @@ The first run downloads the Go dependencies. For each workload, the program prin
   worker                       replicas=9
 
 === Resource requests per component ===
-  leader                       replicas=3   cpu=1500m    memory=1536Mi     gpu=0
-      container nginx2             cpu=500m     memory=512Mi      gpu=0
-  worker                       replicas=9   cpu=1800m    memory=2304Mi     gpu=0
-      container nginx              cpu=200m     memory=256Mi      gpu=0
+  leader                       container=nginx2       cpu=500m     memory=512Mi      gpu=<none>
+  worker                       container=nginx        cpu=200m     memory=256Mi      gpu=<none>
 
 === Injecting scheduler "kai-scheduler" + label ===
   Injected into "leader" (1 instance)
@@ -108,14 +104,8 @@ The program embeds [jobset.yaml](https://github.com/dsx-ai-factory/workload-map/
 The `run` function builds a component factory from the definition and the workload object, then builds a tree to read status, replicas, and resources:
 
 ```go
-factory := resource.NewComponentFactoryFromObject(def, obj)
+factory := resource.NewComponentFactoryFromObject(karta, obj)
 wt, err := tree.Build(ctx, factory)
-```
-
-The resource requests come from the resolved view, which `karta.ResolveDescribe` builds from the same definition and object. The view reads every pod spec shape a definition can extract. It computes the request the scheduler charges for one pod, including init containers, sidecars, pod-level requests and overhead. It then multiplies that request by the replicas of each component, so each component line is a total. The indented lines list the containers of one pod, each marked `init`, `sidecar` or `container`:
-
-```go
-view, err := karta.ResolveDescribe(ctx, obj, definitions.Definition{Karta: def}, nil)
 ```
 
 The program reads the templates of each pod-bearing component with `GetPodTemplateSpec`. It updates the scheduler and label in those templates, keeps their instance IDs, and passes the changes to `UpdatePodTemplateSpec`. Finally, `factory.GetResource()` returns the updated workload. A controller can submit that object to the API server. You can follow the complete sequence in [main.go](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/quickstart/main.go).

@@ -14,31 +14,31 @@ import (
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 // collectAllTypes lists the top-level workloads of every covered type. A type
 // or an owner the caller cannot read degrades the result with a warning.
 func collectAllTypes(
 	ctx context.Context, access genericclioptions.RESTClientGetter, look lookup, opts *getOptions,
-) ([]karta.View, []string, error) {
+) ([]view.View, []string, error) {
 	// Live discovery, not the cached client: a cached read may predate a group
 	// failing, and the listing tells a failed group from an absent one.
 	cached, err := access.ToDiscoveryClient()
 	if err != nil {
 		return nil, nil, fmt.Errorf("kubernetes discovery: %w", err)
 	}
-	cluster := karta.Cluster{
+	cluster := workload.Cluster{
 		Dynamic:   look.dyn,
 		Discovery: discovery.NewDiscoveryClient(cached.RESTClient()),
 		Mapper:    look.mapper,
 	}
-	return karta.ListAllTypes(ctx, cluster, look.resolver, workload.NewOwnerWalker(look.metadata, look.mapper),
+	return workload.ListAllTypes(ctx, cluster, look.resolver, workload.NewOwnerWalker(look.metadata, look.mapper),
 		listOptions(look.namespace, opts))
 }
 
 // typeColumn names a row by Kind, as Kind.group where covered groups share it.
-func typeColumn(resolver *definitions.Resolver) func(karta.View) string {
+func typeColumn(resolver *definitions.Resolver) func(view.View) string {
 	groups := map[string]map[string]bool{}
 	for _, def := range resolver.List() {
 		gvk := catalog.RootKey(def.Karta)
@@ -47,11 +47,11 @@ func typeColumn(resolver *definitions.Resolver) func(karta.View) string {
 		}
 		groups[gvk.Kind][gvk.Group] = true
 	}
-	return func(view karta.View) string {
-		group := schema.FromAPIVersionAndKind(view.APIVersion, view.Kind).Group
-		if len(groups[view.Kind]) < 2 || group == "" {
-			return view.Kind
+	return func(dv view.View) string {
+		group := schema.FromAPIVersionAndKind(dv.APIVersion, dv.Kind).Group
+		if len(groups[dv.Kind]) < 2 || group == "" {
+			return dv.Kind
 		}
-		return view.Kind + "." + group
+		return dv.Kind + "." + group
 	}
 }

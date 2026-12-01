@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -27,7 +28,7 @@ import (
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 const (
@@ -188,7 +189,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 
 	// Warnings go out last, after the tree and before main reports any error, so
 	// a long tree cannot scroll them out of view.
-	view, warnings, err := resolveView(ctx, cmd, opts)
+	dv, warnings, err := resolveView(ctx, cmd, opts)
 	defer func() {
 		if writeErr := printWarnings(cmd.ErrOrStderr(), warnings); err == nil {
 			err = writeErr
@@ -198,7 +199,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 		return reportNoDefinition(cmd, format, err)
 	}
 
-	return generator.RenderWorkload(cmd.OutOrStdout(), view, generator.DescribeOptions{
+	return generator.RenderWorkload(cmd.OutOrStdout(), dv, generator.DescribeOptions{
 		Output:         format,
 		PodLimit:       opts.podLimit,
 		ComponentLimit: opts.componentLimit,
@@ -209,7 +210,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 // the caller to print once the view is out.
 func resolveView(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*karta.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	if opts.file != "" {
 		return describeManifest(ctx, cmd, opts)
 	}
@@ -219,7 +220,7 @@ func resolveView(
 // describeLive reads the named workload and its pods from the cluster.
 func describeLive(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*karta.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	look, warnings, err := resolveLookup(cmd, &opts.getOptions)
 	if err != nil {
 		return nil, warnings, err
@@ -242,18 +243,18 @@ func describeLive(
 		return nil, warnings, fmt.Errorf("attribute pods: %w", err)
 	}
 
-	view, err := karta.ResolveDescribe(ctx, obj, look.definition, owned)
+	dv, err := view.ResolveDescribe(ctx, obj, look.definition, owned)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s %q: %w", obj.GetKind(), obj.GetName(), err)
 	}
-	return view, warnings, nil
+	return dv, warnings, nil
 }
 
 // describeManifest builds the view from a manifest alone. The kind comes from
 // the manifest, so no discovery is involved and no cluster is required.
 func describeManifest(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*karta.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	obj, err := readManifest(cmd, opts.file)
 	if err != nil {
 		return nil, nil, err
@@ -281,17 +282,29 @@ func describeManifest(
 	case 1:
 		target = matches[0]
 	default:
-		return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
+		// File mode takes no type token, so the retry hint names the
+		// versions to write the manifest at instead.
+		versions := make([]string, 0, len(matches))
+		for _, match := range matches {
+			versions = append(versions, catalog.RootKey(match.Karta).GroupVersion().String())
+		}
+		slices.Sort(versions)
+		if versions = slices.Compact(versions); len(versions) == 1 {
+			return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
+		}
+		return nil, warnings, usageError(cmd, fmt.Errorf(
+			"%s is at %s, which no Karta definition covers; write it at one of: %s",
+			opts.file, gvk.GroupVersion(), strings.Join(versions, ", ")))
 	}
 
 	// No pods: a manifest that never reached the cluster has none, and inventing
 	// zeroes would read as a workload whose pods have all gone.
-	view, err := karta.ResolveDescribe(ctx, obj, target, nil)
+	dv, err := view.ResolveDescribe(ctx, obj, target, nil)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s: %w", opts.file, err)
 	}
-	view.FileMode = true
-	return view, warnings, nil
+	dv.FileMode = true
+	return dv, warnings, nil
 }
 
 // readManifest decodes one workload manifest, from stdin when path is "-".
@@ -404,7 +417,7 @@ func getOne(
 	case meta.IsNoMatchError(err):
 		// The type is absent, so the named workload cannot exist.
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s is %w", gvk.Kind, karta.ErrNotInstalled)}
+			err: fmt.Errorf("%s is %w", gvk.Kind, workload.ErrNotInstalled)}
 	default:
 		return nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)
 	}
@@ -421,7 +434,7 @@ func getOne(
 		return obj, nil
 	case apierrors.IsNotFound(err):
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, karta.ErrWorkloadNotFound, where)}
+			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, workload.ErrWorkloadNotFound, where)}
 	case apierrors.IsForbidden(err):
 		return nil, fmt.Errorf("not allowed to read %s: %w", gvk.Kind, err)
 	default:

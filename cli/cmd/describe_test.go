@@ -654,6 +654,27 @@ func TestDescribeFileModeResolvesAnotherServedVersion(t *testing.T) {
 	}
 }
 
+// File mode rejects a type token, so a manifest whose kind is covered at
+// several other versions must be told which versions to write it at.
+func TestDescribeFileModeNamesTheCoveredVersions(t *testing.T) {
+	noCluster(t)
+
+	manifest := "apiVersion: nvidia.com/v9\nkind: DynamoGraphDeployment\nmetadata:\n  name: graph\n"
+	path := writeManifest(t, manifest)
+	_, errOut, code := runDescribeCmd(t, "-f", path)
+	if code != ExitUsage {
+		t.Fatalf("expected exit %d, got %d\n%s", ExitUsage, code, errOut)
+	}
+	want := path + " is at nvidia.com/v9, which no Karta definition covers; " +
+		"write it at one of: nvidia.com/v1alpha1, nvidia.com/v1beta1"
+	if !strings.Contains(errOut, want) {
+		t.Errorf("expected %q in\n%s", want, errOut)
+	}
+	if strings.Contains(errOut, "retry with") {
+		t.Errorf("file mode must not suggest a type token\n%s", errOut)
+	}
+}
+
 // The same kind in another group is a different type, not another version.
 func TestDescribeFileModeKeepsTheGroupStrict(t *testing.T) {
 	noCluster(t)

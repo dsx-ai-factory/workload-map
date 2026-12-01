@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
@@ -42,12 +43,12 @@ func loadClusterDefinitions(
 		cfg.WarningHandler = rest.NoWarnings{}
 		var dyn dynamic.Interface
 		if dyn, err = dynamic.NewForConfig(cfg); err == nil {
-			return definitions.Load(ctx, dyn, enableExperimental)
+			return readDefinitions(ctx, dyn, enableExperimental)
 		}
 		err = fmt.Errorf("kubernetes dynamic client: %w", err)
 	}
 
-	resolver, warnings := definitions.Load(ctx, nil, enableExperimental)
+	resolver, warnings := definitions.Load(nil, enableExperimental)
 	// The error arrives wrapped, which defeats clientcmd.IsEmptyConfig on its own.
 	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
 		if clientcmd.IsEmptyConfig(cause) {
@@ -55,4 +56,20 @@ func loadClusterDefinitions(
 		}
 	}
 	return resolver, append([]definitions.Warning{definitions.ReadWarning(err)}, warnings...)
+}
+
+// readDefinitions lists the cluster's Kartas and merges them over the catalog.
+// A failed list degrades to the catalog with a warning. Kartas are
+// cluster-scoped, so the request carries no namespace and no selector.
+func readDefinitions(
+	ctx context.Context, dyn dynamic.Interface, enableExperimental bool,
+) (*definitions.Resolver, []definitions.Warning) {
+	list, err := dyn.Resource(definitions.GVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		resolver, warnings := definitions.Load(nil, enableExperimental)
+		return resolver, append([]definitions.Warning{
+			definitions.ReadWarning(fmt.Errorf("list Karta definitions: %w", err)),
+		}, warnings...)
+	}
+	return definitions.Load(list.Items, enableExperimental)
 }

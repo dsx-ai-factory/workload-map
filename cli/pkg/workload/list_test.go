@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-package karta
+package workload
 
 import (
 	"context"
@@ -24,10 +24,10 @@ import (
 	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog/kartas"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 var (
-	deploymentGVK = schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"}
 	deploymentGVR = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	widgetGVK     = schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}
 )
@@ -77,7 +77,7 @@ func catalogDeployment() definitions.Definition {
 	return definitions.Definition{Karta: kartas.Deployment(), Origin: definitions.OriginCatalog}
 }
 
-func namesOf(views []View) []string {
+func namesOf(views []view.View) []string {
 	names := make([]string, 0, len(views))
 	for _, view := range views {
 		names = append(names, view.Name)
@@ -107,6 +107,18 @@ func (d groupFailure) ServerGroupsAndResources() ([]*metav1.APIGroup, []*metav1.
 		return nil, nil, nil
 	}
 	return nil, nil, &discovery.ErrGroupDiscoveryFailed{Groups: d.failed}
+}
+
+// contextDiscovery is a context-aware discovery client that fails with the
+// error of the context it is given.
+type contextDiscovery struct {
+	*discoveryfake.FakeDiscovery
+}
+
+func (contextDiscovery) ServerGroupsAndResourcesWithContext(
+	ctx context.Context,
+) ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
+	return nil, nil, ctx.Err()
 }
 
 var _ = Describe("List", func() {
@@ -149,6 +161,19 @@ var _ = Describe("List", func() {
 		_, _, _, err = List(ctx, dyn, mapper, catalogDeployment(), ListOptions{Namespace: "team", Name: "gone"})
 		Expect(err).To(MatchError(ErrWorkloadNotFound))
 		Expect(err).To(MatchError(`Deployment "gone" not found in namespace team`))
+	})
+
+	It("rejects a name combined with a selector", func() {
+		_, _, _, err := List(ctx, fakeDynamic(deployment("team", "a")), restMapper(deploymentGVK), catalogDeployment(),
+			ListOptions{Namespace: "team", Name: "a", Selector: "env=prod"})
+		Expect(err).To(MatchError(ErrNameWithSelector))
+	})
+
+	It("rejects a name for a namespaced type without a namespace", func() {
+		_, _, _, err := List(ctx, fakeDynamic(deployment("team", "a")), restMapper(deploymentGVK), catalogDeployment(),
+			ListOptions{Name: "a"})
+		Expect(err).To(MatchError(ErrNameWithoutNamespace))
+		Expect(err).To(MatchError(`Deployment "a": a name needs a namespace`))
 	})
 
 	It("reports a type the cluster does not serve", func() {
@@ -202,6 +227,43 @@ var _ = Describe("ListAllTypes", func() {
 		Expect(namesOf(views)).To(ConsistOf("top", "nested"))
 		Expect(warnings).To(HaveLen(1))
 		Expect(warnings[0]).To(MatchRegexp(`^listing Deployment/\w+ and 1 more, though they may belong to another workload: replicasets is forbidden$`))
+	})
+
+	It("keeps a workload whose owner walk failed, even when the walk reported it nested", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment()}, nil)
+		denied := errors.New("replicasets is forbidden")
+		owners := ownerStub{nested: map[string]bool{"top": true}, broken: map[string]error{"top": denied}}
+
+		views, warnings, err := ListAllTypes(ctx, cluster, resolver, owners, ListOptions{Namespace: "team"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(namesOf(views)).To(ConsistOf("top", "nested"))
+		Expect(warnings).To(Equal([]string{
+			"listing Deployment/top, though it may belong to another workload: replicasets is forbidden",
+		}))
+	})
+
+	It("names every failed version of a covered kind's API group", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment(), kartaFor("widget", widgetGVK)}, nil)
+		cluster.Discovery = groupFailure{failed: map[schema.GroupVersion]error{
+			{Group: "example.com", Version: "v1beta1"}: errors.New("502"),
+			widgetGVK.GroupVersion():                   errors.New("503"),
+		}}
+
+		_, warnings, err := ListAllTypes(ctx, cluster, resolver, ownerStub{}, ListOptions{Namespace: "team"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warnings).To(Equal([]string{
+			"not listing Widget: API discovery failed for example.com/v1: 503; example.com/v1beta1: 502",
+		}))
+	})
+
+	It("passes the caller's context to discovery", func() {
+		resolver := definitions.New([]*v1alpha1.Karta{kartas.Deployment()}, nil)
+		cluster.Discovery = contextDiscovery{&discoveryfake.FakeDiscovery{Fake: &k8stesting.Fake{}}}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+
+		_, _, err := ListAllTypes(canceled, cluster, resolver, ownerStub{}, ListOptions{Namespace: "team"})
+		Expect(err).To(MatchError(context.Canceled))
 	})
 
 	It("warns about a covered kind whose API group failed discovery", func() {

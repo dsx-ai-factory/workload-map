@@ -21,9 +21,10 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
+	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 const (
@@ -246,10 +247,10 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 	}
 
 	var (
-		views        []karta.View
+		views        []view.View
 		searched     = look.namespace
 		listWarnings []string
-		typeOf       func(karta.View) string
+		typeOf       func(view.View) string
 	)
 	if opts.allTypes {
 		views, listWarnings, err = collectAllTypes(ctx, clusterAccess(), look, opts)
@@ -280,8 +281,8 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 // workload is at the top, and a missing creation time reads as the oldest and
 // sorts last. Remaining ties fall back to kind, name, namespace and API
 // version, so the order does not depend on the order the cluster listed them.
-func sortViews(views []karta.View, key sortKey) {
-	slices.SortStableFunc(views, func(a, b karta.View) int {
+func sortViews(views []view.View, key sortKey) {
+	slices.SortStableFunc(views, func(a, b view.View) int {
 		switch key {
 		case sortByName:
 			if c := strings.Compare(a.Name, b.Name); c != 0 {
@@ -407,7 +408,7 @@ func qualifiedToken(gvk schema.GroupVersionKind) string {
 	return fmt.Sprintf("%s.%s.%s", strings.ToLower(gvk.Kind), gvk.Version, gvk.Group)
 }
 
-// collect lists the target type through the SDK and maps what it reports to
+// collect lists the target type and maps what it reports to
 // exit codes and warnings.
 func collect(
 	ctx context.Context,
@@ -416,15 +417,15 @@ func collect(
 	def definitions.Definition,
 	namespace string,
 	opts *getOptions,
-) (views []karta.View, searched string, warnings []string, err error) {
-	views, searched, warnings, err = karta.List(ctx, dyn, mapper, def, listOptions(namespace, opts))
+) (views []view.View, searched string, warnings []string, err error) {
+	views, searched, warnings, err = workload.List(ctx, dyn, mapper, def, listOptions(namespace, opts))
 	switch {
 	case err == nil:
 		return views, searched, warnings, nil
-	case errors.Is(err, karta.ErrNotInstalled) && opts.name == "":
+	case errors.Is(err, workload.ErrNotInstalled) && opts.name == "":
 		// No object of this type can exist, so an empty result is the answer.
 		return nil, searched, []string{err.Error()}, nil
-	case errors.Is(err, karta.ErrNotInstalled), errors.Is(err, karta.ErrWorkloadNotFound):
+	case errors.Is(err, workload.ErrNotInstalled), errors.Is(err, workload.ErrWorkloadNotFound):
 		// An absent type cannot hold the named workload either, so the caller
 		// needs the same "no such workload" fallback as a plain miss.
 		return nil, searched, nil, exitError{code: ExitWorkloadNotFound, err: err}
@@ -434,8 +435,8 @@ func collect(
 }
 
 // listOptions carries the get flags into an SDK listing.
-func listOptions(namespace string, opts *getOptions) karta.ListOptions {
-	return karta.ListOptions{
+func listOptions(namespace string, opts *getOptions) workload.ListOptions {
+	return workload.ListOptions{
 		Namespace: namespace,
 		Name:      opts.name,
 		Selector:  opts.selector,

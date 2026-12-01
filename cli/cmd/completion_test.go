@@ -111,6 +111,31 @@ func TestCompleteOffersNamesAfterTheType(t *testing.T) {
 	}
 }
 
+// An empty page with a continuation token is not the end of the list, so
+// completion must follow the token to the names on the next page.
+func TestCompleteFollowsTheTokenPastAnEmptyPage(t *testing.T) {
+	client := fakeCluster(t)
+	var continues []string
+	client.PrependReactor("list", "jobsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		token := action.(k8stesting.ListActionImpl).GetListOptions().Continue
+		continues = append(continues, token)
+		page := &unstructured.UnstructuredList{Object: map[string]any{"apiVersion": "v1", "kind": "List"}}
+		if token == "" {
+			page.SetContinue("next")
+			return true, page, nil
+		}
+		page.Items = []unstructured.Unstructured{*jobSet("etl-1", 1)}
+		return true, page, nil
+	})
+
+	if got, want := complete(t, "get", "jobset", ""), []string{"etl-1"}; !slices.Equal(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+	if want := []string{"", "next"}; !slices.Equal(continues, want) {
+		t.Errorf("expected continuation tokens %q, got %q", want, continues)
+	}
+}
+
 func TestCompleteOffersNothingItCannotUse(t *testing.T) {
 	fakeCluster(t, jobSet("preprocess", 1))
 

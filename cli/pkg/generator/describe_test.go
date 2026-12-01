@@ -16,7 +16,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/karta"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 // decodeYAML reads yaml through json, so one struct tag set serves both.
@@ -24,9 +24,9 @@ func decodeYAML(data []byte, into any) error { return yaml.Unmarshal(data, into)
 
 // detailView is the worked example from the describe design: a PyTorchJob with
 // a ready master and a worker whose last replica cannot be scheduled.
-func detailView() *karta.DescribeView {
-	return &karta.DescribeView{
-		View: karta.View{
+func detailView() *view.DescribeView {
+	return &view.DescribeView{
+		View: view.View{
 			Name:       "llama-finetune",
 			Namespace:  "ml-team",
 			Kind:       "PyTorchJob",
@@ -35,23 +35,23 @@ func detailView() *karta.DescribeView {
 			Origin:     "catalog",
 			Phases:     []string{"Running"},
 		},
-		Resources: karta.Resources{GPUs: 33, CPUMillis: 20000, MemoryBytes: 80 << 30},
-		Components: []karta.ComponentView{
+		Resources: view.Resources{GPUs: 33, CPUMillis: 20000, MemoryBytes: 80 << 30},
+		Components: []view.ComponentView{
 			{
 				Name:      "master",
-				Replicas:  karta.Replicas{Desired: 1, Current: 1, Ready: 1},
-				Resources: karta.Resources{GPUs: 1, CPUMillis: 4000, MemoryBytes: 16 << 30},
+				Replicas:  view.Replicas{Desired: 1, Current: 1, Ready: 1},
+				Resources: view.Resources{GPUs: 1, CPUMillis: 4000, MemoryBytes: 16 << 30},
 				Nodes:     []string{"node-01"},
-				Pods: []karta.PodView{
+				Pods: []view.PodView{
 					{Name: "master-0", Phase: "Running", Ready: true, Node: ptr.To("node-01")},
 				},
 			},
 			{
 				Name:      "worker",
-				Replicas:  karta.Replicas{Desired: 4, Current: 4, Ready: 3},
-				Resources: karta.Resources{GPUs: 32, CPUMillis: 16000, MemoryBytes: 64 << 30},
+				Replicas:  view.Replicas{Desired: 4, Current: 4, Ready: 3},
+				Resources: view.Resources{GPUs: 32, CPUMillis: 16000, MemoryBytes: 64 << 30},
 				Nodes:     []string{"node-02", "node-03"},
-				Pods: []karta.PodView{
+				Pods: []view.PodView{
 					{Name: "worker-0", Phase: "Running", Ready: true, Node: ptr.To("node-02")},
 					{Name: "worker-1", Phase: "Running", Ready: true, Node: ptr.To("node-02")},
 					{Name: "worker-2", Phase: "Running", Ready: true, Node: ptr.To("node-03")},
@@ -64,23 +64,23 @@ func detailView() *karta.DescribeView {
 
 // nestedView is a definition-driven shape the catalog does not produce but a
 // custom Karta does: a pod-bearing component that also owns a child.
-func nestedView() *karta.DescribeView {
-	return &karta.DescribeView{
-		View:      karta.View{Name: "svc", Namespace: "ml-team", Kind: "Deployment", Phases: []string{"Running"}},
-		Resources: karta.Resources{GPUs: 13},
-		Components: []karta.ComponentView{{
+func nestedView() *view.DescribeView {
+	return &view.DescribeView{
+		View:      view.View{Name: "svc", Namespace: "ml-team", Kind: "Deployment", Phases: []string{"Running"}},
+		Resources: view.Resources{GPUs: 13},
+		Components: []view.ComponentView{{
 			Name:      "mid",
-			Replicas:  karta.Replicas{Desired: 2, Current: 2, Ready: 2},
-			Resources: karta.Resources{GPUs: 13},
-			Pods: []karta.PodView{
+			Replicas:  view.Replicas{Desired: 2, Current: 2, Ready: 2},
+			Resources: view.Resources{GPUs: 13},
+			Pods: []view.PodView{
 				{Name: "mid-0", Phase: "Running", Ready: true, Node: ptr.To("node-02")},
 				{Name: "mid-1", Phase: "Running", Ready: true, Node: ptr.To("node-02")},
 			},
-			Children: []karta.ComponentView{{
+			Children: []view.ComponentView{{
 				Name:      "leaf",
-				Replicas:  karta.Replicas{Desired: 3, Current: 3, Ready: 3},
-				Resources: karta.Resources{GPUs: 3},
-				Pods:      []karta.PodView{{Name: "leaf-0", Phase: "Running", Ready: true, Node: ptr.To("node-03")}},
+				Replicas:  view.Replicas{Desired: 3, Current: 3, Ready: 3},
+				Resources: view.Resources{GPUs: 3},
+				Pods:      []view.PodView{{Name: "leaf-0", Phase: "Running", Ready: true, Node: ptr.To("node-03")}},
 			}},
 		}},
 	}
@@ -88,32 +88,32 @@ func nestedView() *karta.DescribeView {
 
 // wideView is a workload whose root fans out into n components with one ready
 // pod each, the shape --component-limit exists for.
-func wideView(n int) *karta.DescribeView {
-	children := make([]karta.ComponentView, 0, n)
+func wideView(n int) *view.DescribeView {
+	children := make([]view.ComponentView, 0, n)
 	for i := range n {
 		name := fmt.Sprintf("job-%d", i)
-		children = append(children, karta.ComponentView{
+		children = append(children, view.ComponentView{
 			Name:     name,
-			Replicas: karta.Replicas{Desired: 1, Current: 1, Ready: 1},
-			Pods: []karta.PodView{
+			Replicas: view.Replicas{Desired: 1, Current: 1, Ready: 1},
+			Pods: []view.PodView{
 				{Name: name + "-0", Phase: "Running", Ready: true, Node: ptr.To("node-01")},
 			},
 		})
 	}
-	return &karta.DescribeView{
-		View: karta.View{Name: "train", Namespace: "ml-team", Kind: "JobSet", Phases: []string{"Running"}},
-		Components: []karta.ComponentView{{
+	return &view.DescribeView{
+		View: view.View{Name: "train", Namespace: "ml-team", Kind: "JobSet", Phases: []string{"Running"}},
+		Components: []view.ComponentView{{
 			Name:     "train",
-			Replicas: karta.Replicas{Desired: int32(n), Current: int32(n), Ready: int32(n)},
+			Replicas: view.Replicas{Desired: int32(n), Current: int32(n), Ready: int32(n)},
 			Children: children,
 		}},
 	}
 }
 
-func renderWorkload(view *karta.DescribeView, opts DescribeOptions) string {
+func renderWorkload(dv *view.DescribeView, opts DescribeOptions) string {
 	GinkgoHelper()
 	var out bytes.Buffer
-	Expect(RenderWorkload(&out, view, opts)).To(Succeed())
+	Expect(RenderWorkload(&out, dv, opts)).To(Succeed())
 	return out.String()
 }
 
@@ -177,32 +177,32 @@ var _ = Describe("RenderWorkload", func() {
 		// A request written as 70M is not a binary multiple, so binary units
 		// alone would render it as a raw byte count.
 		It("renders a decimal memory request in decimal units", func() {
-			view := detailView()
-			view.Resources = karta.Resources{MemoryBytes: 70_000_000}
-			view.Components = []karta.ComponentView{{
+			dv := detailView()
+			dv.Resources = view.Resources{MemoryBytes: 70_000_000}
+			dv.Components = []view.ComponentView{{
 				Name:      "loop",
-				Replicas:  karta.Replicas{Desired: 1},
-				Resources: karta.Resources{MemoryBytes: 70_000_000},
+				Replicas:  view.Replicas{Desired: 1},
+				Resources: view.Resources{MemoryBytes: 70_000_000},
 			}}
 
-			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			_, resources, found := strings.Cut(renderWorkload(dv, DescribeOptions{}), "Resources:\n")
 			Expect(found).To(BeTrue())
 			Expect(cells(resources)[1]).To(Equal([]string{"loop", "1", "0", "0", "70M"}))
 		})
 
 		It("names every matched phase, since status mappings are not exclusive", func() {
-			view := detailView()
-			view.Phases = []string{"Running", "Degraded"}
+			dv := detailView()
+			dv.Phases = []string{"Running", "Degraded"}
 
-			Expect(renderWorkload(view, DescribeOptions{})).To(ContainSubstring("Phase: Running,Degraded"))
+			Expect(renderWorkload(dv, DescribeOptions{})).To(ContainSubstring("Phase: Running,Degraded"))
 		})
 
 		Context("file mode", func() {
 			It("says the status is absent rather than rendering an empty one", func() {
-				view := detailView()
-				view.FileMode = true
+				dv := detailView()
+				dv.FileMode = true
 
-				out := renderWorkload(view, DescribeOptions{})
+				out := renderWorkload(dv, DescribeOptions{})
 				Expect(out).To(ContainSubstring("(file mode: no live status)"))
 				Expect(out).NotTo(ContainSubstring("Phase:"))
 				Expect(out).NotTo(ContainSubstring("age:"), "a manifest has no age")
@@ -211,10 +211,10 @@ var _ = Describe("RenderWorkload", func() {
 			// "0/4 ready" would read as four pods that failed to start, where
 			// the truth is that there are no pods to be ready yet.
 			It("reports the desired scale rather than a readiness of zero", func() {
-				view := detailView()
-				view.FileMode = true
+				dv := detailView()
+				dv.FileMode = true
 
-				out := renderWorkload(view, DescribeOptions{})
+				out := renderWorkload(dv, DescribeOptions{})
 				Expect(out).To(ContainSubstring("replicas: 4"))
 				Expect(out).NotTo(ContainSubstring("ready"))
 			})
@@ -238,14 +238,14 @@ var _ = Describe("RenderWorkload", func() {
 		// A completed pod is not ready either, so ranking it unhealthy would let
 		// it take the row truncation reserves for the failing one.
 		It("ranks a failing pod above one that ran to completion", func() {
-			view := detailView()
-			view.Components[1].Pods = []karta.PodView{
+			dv := detailView()
+			dv.Components[1].Pods = []view.PodView{
 				{Name: "worker-0", Phase: "Succeeded", Reason: "PodCompleted"},
 				{Name: "worker-1", Phase: "Succeeded", Reason: "PodCompleted"},
 				{Name: "worker-2", Phase: "Pending", Reason: "Unschedulable"},
 			}
 
-			lines := treeLines(renderWorkload(view, DescribeOptions{PodLimit: 1}))
+			lines := treeLines(renderWorkload(dv, DescribeOptions{PodLimit: 1}))
 
 			Expect(lines[3]).To(ContainSubstring("worker-2"), "the failing pod keeps the only row")
 			Expect(lines[4]).To(ContainSubstring("and 2 more (1 unhealthy shown)"))
@@ -254,14 +254,14 @@ var _ = Describe("RenderWorkload", func() {
 		// Sorting the failing pods first only saves them while they fit, so the
 		// note names the total rather than implying it covered them all.
 		It("says how many unhealthy pods the rows could not reach", func() {
-			view := detailView()
-			view.Components[1].Pods = []karta.PodView{
+			dv := detailView()
+			dv.Components[1].Pods = []view.PodView{
 				{Name: "worker-0", Phase: "Pending", Reason: "Unschedulable"},
 				{Name: "worker-1", Phase: "Pending", Reason: "Unschedulable"},
 				{Name: "worker-2", Phase: "Pending", Reason: "Unschedulable"},
 			}
 
-			Expect(renderWorkload(view, DescribeOptions{PodLimit: 1})).
+			Expect(renderWorkload(dv, DescribeOptions{PodLimit: 1})).
 				To(ContainSubstring("and 2 more (1 of 3 unhealthy shown)"))
 		})
 
@@ -319,12 +319,12 @@ var _ = Describe("RenderWorkload", func() {
 		})
 
 		It("keeps an unhealthy component in view, in the order the workload declares", func() {
-			view := wideView(5)
-			view.Components[0].Children[4].Pods[0] = karta.PodView{
+			dv := wideView(5)
+			dv.Components[0].Children[4].Pods[0] = view.PodView{
 				Name: "job-4-0", Phase: "Pending", Reason: "Unschedulable",
 			}
 
-			out := strings.Join(treeLines(renderWorkload(view, DescribeOptions{ComponentLimit: 2})), "\n")
+			out := strings.Join(treeLines(renderWorkload(dv, DescribeOptions{ComponentLimit: 2})), "\n")
 
 			Expect(out).To(ContainSubstring("job-0"))
 			Expect(out).To(ContainSubstring("job-4"))
@@ -333,13 +333,13 @@ var _ = Describe("RenderWorkload", func() {
 		})
 
 		It("names the unhealthy components it could not fit", func() {
-			view := wideView(4)
-			for i := range view.Components[0].Children {
-				view.Components[0].Children[i].Pods[0].Ready = false
-				view.Components[0].Children[i].Pods[0].Phase = "Pending"
+			dv := wideView(4)
+			for i := range dv.Components[0].Children {
+				dv.Components[0].Children[i].Pods[0].Ready = false
+				dv.Components[0].Children[i].Pods[0].Phase = "Pending"
 			}
 
-			Expect(renderWorkload(view, DescribeOptions{ComponentLimit: 1})).
+			Expect(renderWorkload(dv, DescribeOptions{ComponentLimit: 1})).
 				To(ContainSubstring("and 3 more components (3 unhealthy)"))
 		})
 
@@ -356,11 +356,11 @@ var _ = Describe("RenderWorkload", func() {
 		// A component whose pods were never created has no pod to flag, yet it is
 		// the one a reader most needs to see.
 		It("keeps a component whose pods are missing", func() {
-			view := wideView(5)
-			view.Components[0].Children[4].Pods = nil
-			view.Components[0].Children[4].Replicas = karta.Replicas{Desired: 1}
+			dv := wideView(5)
+			dv.Components[0].Children[4].Pods = nil
+			dv.Components[0].Children[4].Replicas = view.Replicas{Desired: 1}
 
-			tree := strings.Join(treeLines(renderWorkload(view, DescribeOptions{ComponentLimit: 1})), "\n")
+			tree := strings.Join(treeLines(renderWorkload(dv, DescribeOptions{ComponentLimit: 1})), "\n")
 
 			Expect(tree).To(ContainSubstring("job-4"))
 			Expect(tree).NotTo(ContainSubstring("job-0"))
@@ -369,13 +369,13 @@ var _ = Describe("RenderWorkload", func() {
 		// A completed pod is not ready, so ranking on readiness would hand a
 		// finished component the row a failing one needs.
 		It("does not rank a component that ran to completion as unhealthy", func() {
-			view := wideView(5)
-			view.Components[0].Children[4].Replicas.Ready = 0
-			view.Components[0].Children[4].Pods[0] = karta.PodView{
+			dv := wideView(5)
+			dv.Components[0].Children[4].Replicas.Ready = 0
+			dv.Components[0].Children[4].Pods[0] = view.PodView{
 				Name: "job-4-0", Phase: "Succeeded", Reason: "PodCompleted",
 			}
 
-			tree := strings.Join(treeLines(renderWorkload(view, DescribeOptions{ComponentLimit: 1})), "\n")
+			tree := strings.Join(treeLines(renderWorkload(dv, DescribeOptions{ComponentLimit: 1})), "\n")
 
 			Expect(tree).To(ContainSubstring("job-0"))
 			Expect(tree).NotTo(ContainSubstring("job-4"))
@@ -384,43 +384,43 @@ var _ = Describe("RenderWorkload", func() {
 		// A finished component whose pods were cleaned up also has fewer pods than
 		// it desires, so missing pods must not outrank a pod that is failing.
 		It("keeps a failing component ahead of ones missing their pods", func() {
-			view := wideView(5)
+			dv := wideView(5)
 			for i := range 3 {
-				view.Components[0].Children[i].Pods = nil
-				view.Components[0].Children[i].Replicas = karta.Replicas{Desired: 1}
+				dv.Components[0].Children[i].Pods = nil
+				dv.Components[0].Children[i].Replicas = view.Replicas{Desired: 1}
 			}
-			view.Components[0].Children[3].Pods[0] = karta.PodView{
+			dv.Components[0].Children[3].Pods[0] = view.PodView{
 				Name: "job-3-0", Phase: "Running", Reason: "CrashLoopBackOff",
 			}
 
-			tree := treeLines(renderWorkload(view, DescribeOptions{ComponentLimit: 1}))
+			tree := treeLines(renderWorkload(dv, DescribeOptions{ComponentLimit: 1}))
 
 			Expect(strings.Join(tree, "\n")).To(ContainSubstring("job-3"))
 			Expect(tree[len(tree)-1]).To(ContainSubstring("and 4 more components (3 with missing pods)"))
 		})
 
 		It("names hidden unhealthy and missing-pod components apart", func() {
-			view := wideView(5)
-			view.Components[0].Children[1].Pods[0].Ready = false
-			view.Components[0].Children[2].Pods[0].Ready = false
-			view.Components[0].Children[4].Pods = nil
-			view.Components[0].Children[4].Replicas = karta.Replicas{Desired: 1}
+			dv := wideView(5)
+			dv.Components[0].Children[1].Pods[0].Ready = false
+			dv.Components[0].Children[2].Pods[0].Ready = false
+			dv.Components[0].Children[4].Pods = nil
+			dv.Components[0].Children[4].Replicas = view.Replicas{Desired: 1}
 
-			Expect(renderWorkload(view, DescribeOptions{ComponentLimit: 1})).
+			Expect(renderWorkload(dv, DescribeOptions{ComponentLimit: 1})).
 				To(ContainSubstring("and 4 more components (1 unhealthy, 1 with missing pods)"))
 		})
 
 		// A manifest has no pods at all, which must not read as every component
 		// missing its pods.
 		It("reports no unhealthy component in file mode", func() {
-			view := wideView(3)
-			view.FileMode = true
-			for i := range view.Components[0].Children {
-				view.Components[0].Children[i].Pods = nil
-				view.Components[0].Children[i].Replicas = karta.Replicas{Desired: 1}
+			dv := wideView(3)
+			dv.FileMode = true
+			for i := range dv.Components[0].Children {
+				dv.Components[0].Children[i].Pods = nil
+				dv.Components[0].Children[i].Replicas = view.Replicas{Desired: 1}
 			}
 
-			out := renderWorkload(view, DescribeOptions{ComponentLimit: 1})
+			out := renderWorkload(dv, DescribeOptions{ComponentLimit: 1})
 
 			Expect(out).To(ContainSubstring("and 2 more components"))
 			Expect(out).NotTo(ContainSubstring("unhealthy"))
@@ -444,16 +444,16 @@ var _ = Describe("RenderWorkload", func() {
 	// A component with no GPUs and no nodes has empty trailing cells, and a
 	// line cut short there would end the column block for every row below it.
 	Context("a component with empty trailing cells", func() {
-		view := func() *karta.DescribeView {
-			view := detailView()
-			view.Components[1].Resources = karta.Resources{}
-			view.Components[1].Nodes = nil
-			return view
+		dv := func() *view.DescribeView {
+			dv := detailView()
+			dv.Components[1].Resources = view.Resources{}
+			dv.Components[1].Nodes = nil
+			return dv
 		}
 
 		It("keeps one column block across the tree", func() {
 			column := -1
-			for _, line := range treeLines(renderWorkload(view(), DescribeOptions{})) {
+			for _, line := range treeLines(renderWorkload(dv(), DescribeOptions{})) {
 				index := strings.Index(line, "node-0")
 				if index < 0 {
 					continue
@@ -467,7 +467,7 @@ var _ = Describe("RenderWorkload", func() {
 		})
 
 		It("leaves no trailing whitespace on any row", func() {
-			for _, line := range treeLines(renderWorkload(view(), DescribeOptions{PodLimit: 1})) {
+			for _, line := range treeLines(renderWorkload(dv(), DescribeOptions{PodLimit: 1})) {
 				Expect(line).To(Equal(strings.TrimRight(line, " \t")), "trailing whitespace: "+line)
 			}
 		})
@@ -497,11 +497,11 @@ var _ = Describe("RenderWorkload", func() {
 		// Declaring no resources does not make a component grouping, and its
 		// replicas are its own however little it requests.
 		It("keeps a component that requests nothing but runs replicas", func() {
-			view := nestedView()
-			view.Components[0].Resources = karta.Resources{GPUs: 3}
-			view.Resources = karta.Resources{GPUs: 3}
+			dv := nestedView()
+			dv.Components[0].Resources = view.Resources{GPUs: 3}
+			dv.Resources = view.Resources{GPUs: 3}
 
-			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			_, resources, found := strings.Cut(renderWorkload(dv, DescribeOptions{}), "Resources:\n")
 			Expect(found).To(BeTrue())
 			Expect(resources).To(ContainSubstring("mid         2          0"))
 			Expect(resources).To(ContainSubstring("TOTAL       5          3"))
@@ -510,12 +510,12 @@ var _ = Describe("RenderWorkload", func() {
 		// Matching replica counts do not make a pod-bearing component grouping:
 		// its pods are work no child row accounts for.
 		It("keeps a pod-bearing component whose replicas match its children's", func() {
-			view := nestedView()
-			view.Components[0].Resources = karta.Resources{GPUs: 3}
-			view.Components[0].Children[0].Replicas = karta.Replicas{Desired: 2, Current: 2, Ready: 2}
-			view.Resources = karta.Resources{GPUs: 3}
+			dv := nestedView()
+			dv.Components[0].Resources = view.Resources{GPUs: 3}
+			dv.Components[0].Children[0].Replicas = view.Replicas{Desired: 2, Current: 2, Ready: 2}
+			dv.Resources = view.Resources{GPUs: 3}
 
-			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			_, resources, found := strings.Cut(renderWorkload(dv, DescribeOptions{}), "Resources:\n")
 			Expect(found).To(BeTrue())
 			Expect(resources).To(ContainSubstring("mid         2          0"))
 			Expect(resources).To(ContainSubstring("TOTAL       4          3"))
@@ -524,13 +524,13 @@ var _ = Describe("RenderWorkload", func() {
 		// A grouping component repeats the rows below it, so a row of its own
 		// would double the workload in the reader's head.
 		It("leaves a grouping component out of the breakdown", func() {
-			view := nestedView()
-			view.Components[0].Pods = nil
-			view.Components[0].Replicas = karta.Replicas{Desired: 3, Current: 3, Ready: 3}
-			view.Components[0].Resources = karta.Resources{GPUs: 3}
-			view.Resources = karta.Resources{GPUs: 3}
+			dv := nestedView()
+			dv.Components[0].Pods = nil
+			dv.Components[0].Replicas = view.Replicas{Desired: 3, Current: 3, Ready: 3}
+			dv.Components[0].Resources = view.Resources{GPUs: 3}
+			dv.Resources = view.Resources{GPUs: 3}
 
-			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			_, resources, found := strings.Cut(renderWorkload(dv, DescribeOptions{}), "Resources:\n")
 			Expect(found).To(BeTrue())
 			Expect(resources).NotTo(ContainSubstring("mid"))
 			Expect(resources).To(ContainSubstring("TOTAL       3          3"))
@@ -544,7 +544,7 @@ var _ = Describe("RenderWorkload", func() {
 			var out bytes.Buffer
 			Expect(RenderWorkload(&out, detailView(), DescribeOptions{Output: OutputJSON})).To(Succeed())
 
-			var decoded karta.DescribeView
+			var decoded view.DescribeView
 			Expect(json.Unmarshal(out.Bytes(), &decoded)).To(Succeed())
 			Expect(decoded.Name).To(Equal("llama-finetune"))
 			Expect(decoded.Components).To(HaveLen(2))
@@ -573,13 +573,13 @@ var _ = Describe("RenderWorkload", func() {
 		})
 
 		It("agrees with json on the same view", func() {
-			view := detailView()
+			dv := detailView()
 
 			var asJSON, asYAML bytes.Buffer
-			Expect(RenderWorkload(&asJSON, view, DescribeOptions{Output: OutputJSON})).To(Succeed())
-			Expect(RenderWorkload(&asYAML, view, DescribeOptions{Output: OutputYAML})).To(Succeed())
+			Expect(RenderWorkload(&asJSON, dv, DescribeOptions{Output: OutputJSON})).To(Succeed())
+			Expect(RenderWorkload(&asYAML, dv, DescribeOptions{Output: OutputYAML})).To(Succeed())
 
-			var fromJSON, fromYAML karta.DescribeView
+			var fromJSON, fromYAML view.DescribeView
 			Expect(json.Unmarshal(asJSON.Bytes(), &fromJSON)).To(Succeed())
 			Expect(decodeYAML(asYAML.Bytes(), &fromYAML)).To(Succeed())
 			Expect(fromYAML).To(Equal(fromJSON))

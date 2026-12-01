@@ -4,17 +4,14 @@
 package definitions
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
 
 	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
@@ -35,40 +32,24 @@ const (
 	ReasonInvalid     = "invalid"
 )
 
-// loader accumulates the warnings one cluster read produces.
-type loader struct {
-	warnings           []Warning
-	enableExperimental bool
-}
-
-func (l *loader) warn(reason, format string, args ...any) {
-	l.warnings = append(l.warnings, Warning{Reason: reason, Message: fmt.Sprintf(format, args...)})
-}
-
-// Load merges the cluster's definitions over the built-in catalog. A failed read
-// degrades to the catalog with a warning. An untyped nil client loads the catalog
-// alone; a typed nil pointer in the interface is not nil and panics.
-func Load(ctx context.Context, dyn dynamic.Interface, enableExperimental bool) (*Resolver, []Warning) {
-	l := &loader{enableExperimental: enableExperimental}
-	var cluster []*v1alpha1.Karta
-	if dyn != nil {
-		var err error
-		if cluster, err = l.listWithClient(ctx, dyn); err != nil {
-			l.warnings = append(l.warnings, ReadWarning(err))
-			cluster = nil
-		}
-	}
-
+// Load merges the cluster's Karta objects over the built-in catalog. The caller
+// lists GVR cluster-wide; no objects loads the catalog alone. The SDK takes the
+// listed objects, not a client, so it stays free of client-go.
+func Load(objects []unstructured.Unstructured, enableExperimental bool) (*Resolver, []Warning) {
+	cluster, warnings := convert(objects, enableExperimental)
 	resolver := New(builtins(enableExperimental), cluster)
 	for _, c := range resolver.Collisions() {
 		names := make([]string, 0, len(c.Names))
 		for _, name := range c.Names {
 			names = append(names, fmt.Sprintf("%q", name))
 		}
-		l.warn(ReasonCollision, "%d cluster Karta definitions claim %s: %s",
-			len(c.Names), FormatGVK(c.GVK), strings.Join(names, ", "))
+		warnings = append(warnings, Warning{
+			Reason: ReasonCollision,
+			Message: fmt.Sprintf("%d cluster Karta definitions claim %s: %s",
+				len(c.Names), FormatGVK(c.GVK), strings.Join(names, ", ")),
+		})
 	}
-	return resolver, l.warnings
+	return resolver, warnings
 }
 
 // LoadCatalog returns catalog definitions without reading kubeconfig or contacting Kubernetes.
@@ -110,29 +91,27 @@ func ReadWarning(err error) Warning {
 	}
 }
 
-// listWithClient reads every Karta in the cluster through a dynamic client.
-// Kartas are cluster-scoped, so the request carries no namespace and no selector.
-func (l *loader) listWithClient(ctx context.Context, dyn dynamic.Interface) ([]*v1alpha1.Karta, error) {
-	list, err := dyn.Resource(GVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list Karta definitions: %w", err)
-	}
-
-	kartas := make([]*v1alpha1.Karta, 0, len(list.Items))
-	for i := range list.Items {
+// convert reads the listed Karta objects into typed definitions.
+func convert(objects []unstructured.Unstructured, enableExperimental bool) ([]*v1alpha1.Karta, []Warning) {
+	var warnings []Warning
+	kartas := make([]*v1alpha1.Karta, 0, len(objects))
+	for i := range objects {
 		// Excluded definitions must not produce conversion warnings either.
-		experimental, _, _ := unstructured.NestedBool(list.Items[i].Object, "spec", "experimental")
-		if experimental && !l.enableExperimental {
+		experimental, _, _ := unstructured.NestedBool(objects[i].Object, "spec", "experimental")
+		if experimental && !enableExperimental {
 			continue
 		}
 		var karta v1alpha1.Karta
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &karta); err != nil {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(objects[i].Object, &karta); err != nil {
 			// One definition this build cannot read must not cost the user the
 			// ones it can. Reached through CRD schema skew, not bad input.
-			l.warn(ReasonInvalid, "skipping Karta definition %q: %v", list.Items[i].GetName(), err)
+			warnings = append(warnings, Warning{
+				Reason:  ReasonInvalid,
+				Message: fmt.Sprintf("skipping Karta definition %q: %v", objects[i].GetName(), err),
+			})
 			continue
 		}
 		kartas = append(kartas, &karta)
 	}
-	return kartas, nil
+	return kartas, warnings
 }

@@ -97,11 +97,11 @@ kubectl get pods -l app.kubernetes.io/managed-by=karta
 kubectl describe leaderworkerset karta-demo-lws | sed -n '/Events:/,$p'
 ```
 
-When the group is ready, the annotations are as follows. The library resolves the workload into a view. The `replicas` value counts the desired pods: one leader and one worker. The CPU and memory annotations are the requests the scheduler charges for those pods, so they grow when you add groups.
+When the group is ready, the annotations are as follows. The `replicas` value sums the group, the leader component, and the worker component. The CPU and memory annotations add the container requests from one leader template and one worker template. Their values stay the same if you add more groups with those templates.
 
 ```text
 karta/status: Running
-karta/replicas: 2
+karta/replicas: 4
 karta/cpu-request: 200m
 karta/memory-request: 128Mi
 karta/gpu-request: 0
@@ -128,7 +128,7 @@ kubectl describe leaderworkerset karta-demo-lws | sed -n '/Events:/,$p'
 The event looks like the following:
 
 ```text
-Normal  StatusChanged  Workload status changed: Running -> Initializing (replicas=2 cpu=200m memory=128Mi gpu=0)
+Normal  StatusChanged  Workload status changed: Running -> Initializing (replicas=4 cpu=200m memory=128Mi gpu=0)
 ```
 
 ## Change the Definition Live

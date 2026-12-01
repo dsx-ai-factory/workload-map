@@ -3,7 +3,7 @@
 
 // Package karta resolves workload objects of any covered type into one view,
 // reading each through its Karta definition, and lists them from a cluster.
-package karta
+package view
 
 import (
 	"context"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-package karta
+package workload
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 var (
@@ -31,6 +32,12 @@ var (
 	// ErrNameAcrossTypes reports a name given to ListAllTypes, which lists
 	// every type and so has no single type to read the name from.
 	ErrNameAcrossTypes = errors.New("listing every type takes no name")
+	// ErrNameWithSelector reports a name and a selector given together. A
+	// named read is a Get, which takes no selector.
+	ErrNameWithSelector = errors.New("a name cannot be combined with a selector")
+	// ErrNameWithoutNamespace reports a name for a namespaced type with no
+	// namespace. The API serves a named read only within one namespace.
+	ErrNameWithoutNamespace = errors.New("a name needs a namespace")
 )
 
 // ListOptions narrows a listing.
@@ -69,9 +76,12 @@ type OwnerChecker interface {
 // searched. An object that fails to resolve is a warning, not an error.
 func List(
 	ctx context.Context, dyn dynamic.Interface, mapper meta.RESTMapper, def definitions.Definition, opts ListOptions,
-) (views []View, searched string, warnings []string, err error) {
+) (views []view.View, searched string, warnings []string, err error) {
 	gvk := catalog.RootKey(def.Karta)
 	namespace := opts.Namespace
+	if opts.Name != "" && opts.Selector != "" {
+		return nil, namespace, nil, ErrNameWithSelector
+	}
 
 	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
 	switch {
@@ -85,8 +95,11 @@ func List(
 
 	// A cluster-scoped root is searched cluster-wide, so the namespace must drop
 	// out of the diagnostics too.
-	if mapping.Scope.Name() == meta.RESTScopeNameRoot {
+	switch {
+	case mapping.Scope.Name() == meta.RESTScopeNameRoot:
 		namespace = ""
+	case opts.Name != "" && namespace == "":
+		return nil, namespace, nil, fmt.Errorf("%s %q: %w", gvk.Kind, opts.Name, ErrNameWithoutNamespace)
 	}
 
 	objects, err := list(ctx, dyn, mapping, namespace, opts)
@@ -110,15 +123,15 @@ func List(
 
 	for i := range objects {
 		object := &objects[i]
-		view, err := Resolve(ctx, object, def)
+		resolved, err := view.Resolve(ctx, object, def)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("could not resolve %s/%s: %v", gvk.Kind, object.GetName(), err))
 			continue
 		}
-		if !matchesPhase(view, opts.Phases) {
+		if !matchesPhase(resolved, opts.Phases) {
 			continue
 		}
-		views = append(views, *view)
+		views = append(views, *resolved)
 	}
 	return views, namespace, warnings, nil
 }
@@ -127,14 +140,14 @@ func List(
 // caller cannot read degrades the result with a warning, not an error.
 func ListAllTypes(
 	ctx context.Context, cluster Cluster, resolver *definitions.Resolver, owners OwnerChecker, opts ListOptions,
-) ([]View, []string, error) {
+) ([]view.View, []string, error) {
 	if opts.Name != "" {
 		return nil, nil, ErrNameAcrossTypes
 	}
 	var failed map[string]error
 	if cluster.Discovery != nil {
 		var err error
-		if failed, err = failedGroups(cluster.Discovery); err != nil {
+		if failed, err = failedGroups(ctx, cluster.Discovery); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -156,17 +169,26 @@ func ListAllTypes(
 }
 
 // failedGroups returns the API groups discovery cannot read, whose kinds the
-// mapper would report as absent.
-func failedGroups(client discovery.DiscoveryInterface) (map[string]error, error) {
-	_, _, err := client.ServerGroupsAndResources()
+// mapper would report as absent. A group names every version that failed.
+func failedGroups(ctx context.Context, client discovery.DiscoveryInterface) (map[string]error, error) {
+	_, _, err := discovery.ToDiscoveryInterfaceWithContext(client).ServerGroupsAndResourcesWithContext(ctx)
 	var failed *discovery.ErrGroupDiscoveryFailed
 	switch {
 	case err == nil:
 		return nil, nil
 	case errors.As(err, &failed):
-		groups := make(map[string]error, len(failed.Groups))
-		for gv, gvErr := range failed.Groups {
-			groups[gv.Group] = fmt.Errorf("%s: %w", gv, gvErr)
+		versions := make(map[string][]schema.GroupVersion, len(failed.Groups))
+		for gv := range failed.Groups {
+			versions[gv.Group] = append(versions[gv.Group], gv)
+		}
+		groups := make(map[string]error, len(versions))
+		for group, gvs := range versions {
+			slices.SortFunc(gvs, func(a, b schema.GroupVersion) int { return strings.Compare(a.Version, b.Version) })
+			causes := make([]string, 0, len(gvs))
+			for _, gv := range gvs {
+				causes = append(causes, fmt.Sprintf("%s: %v", gv, failed.Groups[gv]))
+			}
+			groups[group] = errors.New(strings.Join(causes, "; "))
 		}
 		return groups, nil
 	default:
@@ -293,14 +315,14 @@ func listKind(
 func topLevelViews(
 	ctx context.Context, owners OwnerChecker, opts ListOptions, versions map[schema.GroupKind][]string,
 	listed []*listedKind,
-) ([]View, []string) {
+) ([]view.View, []string) {
 	covered := func(gk schema.GroupKind) bool {
 		_, ok := versions[gk]
 		return ok
 	}
 
 	var (
-		views    []View
+		views    []view.View
 		warnings []string
 		failures WalkFailures
 	)
@@ -312,15 +334,16 @@ func topLevelViews(
 			if owners != nil {
 				top, walkErr = owners.TopLevel(ctx, object, covered)
 			}
-			if !top {
+			// A failed walk keeps the object, so only a finished walk can drop it.
+			if walkErr == nil && !top {
 				continue
 			}
-			view, err := Resolve(ctx, object, kind.def)
+			resolved, err := view.Resolve(ctx, object, kind.def)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("could not resolve %s/%s: %v", kind.gk.Kind, object.GetName(), err))
 				continue
 			}
-			if !matchesPhase(view, opts.Phases) {
+			if !matchesPhase(resolved, opts.Phases) {
 				continue
 			}
 			// Hiding the object would drop a real workload over a permission
@@ -328,7 +351,7 @@ func topLevelViews(
 			if walkErr != nil {
 				failures.Add(walkErr, kind.gk.Kind+"/"+object.GetName())
 			}
-			views = append(views, *view)
+			views = append(views, *resolved)
 		}
 	}
 
@@ -373,13 +396,13 @@ func list(
 	}
 }
 
-func matchesPhase(view *View, requested []string) bool {
+func matchesPhase(resolved *view.View, requested []string) bool {
 	if len(requested) == 0 {
 		return true
 	}
 	// Both sides come from the ResourceStatus enum, so the match is exact.
 	for _, want := range requested {
-		if slices.Contains(view.Phases, want) {
+		if slices.Contains(resolved.Phases, want) {
 			return true
 		}
 	}

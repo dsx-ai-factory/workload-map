@@ -30,6 +30,9 @@ type resourceWatch struct {
 	err         error
 	objects     map[objectKey]struct{}
 	cancel      context.CancelFunc
+	// applied is when Replace last finished applying a snapshot. The reflector times
+	// a streaming list's live watch from there, not from its end bookmark.
+	applied time.Time
 }
 type reflectorStore struct {
 	controller *controllerState
@@ -375,13 +378,13 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 		defer close(events)
 		defer stream.Stop()
 		received := false
-		snapshotPending := options.SendInitialEvents != nil && *options.SendInitialEvents
-		// A streaming list ends its snapshot with the initial-events-end bookmark, and
-		// the reflector times its short-watch check from there. Snapshot events are not
-		// live activity, so the clock restarts at that bookmark.
+		streaming := options.SendInitialEvents != nil && *options.SendInitialEvents
+		snapshotPending := streaming
+		// A streaming list ends its snapshot with the initial-events-end bookmark.
+		// Snapshot events are not live activity, so they do not count as received.
 		observe := func(event watch.Event) {
 			if isInitialEventsEnd(event) {
-				started, received, snapshotPending = time.Now(), false, false
+				received, snapshotPending = false, false
 				return
 			}
 			received = true
@@ -411,8 +414,9 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 					}
 					// The server ends watches routinely after minutes, and the reflector resumes or
 					// relists. An end within shortWatch without events is a failed connection, as in
-					// client-go's VeryShortWatchError.
-					if !received && time.Since(started) < shortWatch {
+					// client-go's VeryShortWatchError. After a streaming list the reflector starts
+					// that clock once Replace returns, so an end while Replace still runs is short too.
+					if !received && r.isShortWatch(w, streaming, started) {
 						r.setWatchHealth(w, errShortWatch)
 					}
 					return
@@ -425,6 +429,17 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 		}
 	}()
 	return monitored, nil
+}
+
+// isShortWatch reports whether a watch that ended now, without live events, ended
+// within shortWatch of the point the reflector times it from.
+func (r *controllerState) isShortWatch(w *resourceWatch, streaming bool, started time.Time) bool {
+	if !streaming {
+		return time.Since(started) < shortWatch
+	}
+	r.stateMu.RLock()
+	defer r.stateMu.RUnlock()
+	return w.applied.Before(started) || time.Since(w.applied) < shortWatch
 }
 
 // peekWatchStart treats an already closed watch as a failed start: client-go returns
@@ -554,6 +569,7 @@ func (s *reflectorStore) Replace(values []any, _ string) error {
 		r.queueObjectChange(old, object)
 	}
 	w.ready = true
+	defer func() { w.applied = time.Now() }()
 	// A streaming list delivers its snapshot on the watch stream, and the reflector
 	// applies it after that stream may already have failed. The snapshot keeps that
 	// failure; the next watch start reports the recovery.

@@ -6,6 +6,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -243,4 +244,84 @@ func TestReflectorIncompleteStreamingListKeepsSourceUnhealthy(t *testing.T) {
 				"an incomplete snapshot must not report the old cached data as healthy")
 		})
 	}
+}
+
+// The reflector times a streaming list's live watch from the end of Replace, so a
+// slow Replace must not make a watch that closes right after it look routine.
+func TestReflectorStreamingListClosedSoonAfterSlowReplace(t *testing.T) {
+	r := newRootLifetimeRuntime(t, Config{})
+	r.state.reader.clients.Mapper.(*meta.DefaultRESTMapper).AddSpecific(lifetimeDeploymentGVK, reflectorDeployments, reflectorDeployments, meta.RESTScopeNamespace)
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(),
+		map[schema.GroupVersionResource]string{reflectorDeployments: "DeploymentList"})
+	existing := rootLifetimeObject(lifetimeDeploymentGVK, "ns", "existing", "existing")
+	existing.SetResourceVersion("10")
+	bookmark := rootLifetimeObject(lifetimeDeploymentGVK, "", "", "")
+	bookmark.SetResourceVersion("10")
+	bookmark.SetAnnotations(map[string]string{metav1.InitialEventsAnnotationKey: "true"})
+	updated := existing.DeepCopy()
+	updated.SetResourceVersion("20")
+	updatedBookmark := bookmark.DeepCopy()
+	updatedBookmark.SetResourceVersion("20")
+	cachedVersion := func() string {
+		r.state.stateMu.RLock()
+		defer r.state.stateMu.RUnlock()
+		if object := r.state.objects[keyOf(refOf(existing))].object; object != nil {
+			return object.GetResourceVersion()
+		}
+		return ""
+	}
+
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	retried, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRetry := func() { releaseOnce.Do(func() { close(release) }) }
+	// A failed assertion must not leave the retry held, or cleanup waits on it.
+	t.Cleanup(releaseRetry)
+	var calls atomic.Int32
+	client.PrependWatchReactor("*", func(clienttesting.Action) (bool, watch.Interface, error) {
+		fake := watch.NewFake()
+		switch calls.Add(1) {
+		case 1:
+			go func() {
+				fake.Add(existing.DeepCopy())
+				// Holding the state lock keeps Replace applying the snapshot past shortWatch.
+				r.state.stateMu.Lock()
+				fake.Action(watch.Bookmark, bookmark.DeepCopy())
+				time.Sleep(shortWatch + 500*time.Millisecond)
+				r.state.stateMu.Unlock()
+				for cachedVersion() != "10" {
+					time.Sleep(time.Millisecond)
+				}
+				fake.Stop()
+			}()
+		case 2:
+			// Hold the retry so health stays as the close left it, then deliver the update.
+			close(retried)
+			<-release
+			go func() {
+				fake.Add(updated.DeepCopy())
+				fake.Action(watch.Bookmark, updatedBookmark.DeepCopy())
+			}()
+		default:
+			<-done
+		}
+		return true, fake, nil
+	})
+	r.state.reader.clients.Dynamic = client
+
+	key, err := r.state.ensureWatch(t.Context(), lifetimeDeploymentGVK, "", false)
+	require.NoError(t, err)
+	select {
+	case <-retried:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reflector did not retry the watch")
+	}
+	require.ErrorIs(t, watchErr(r, key), errShortWatch,
+		"a watch that closes within shortWatch of Replace failed, however long Replace took")
+	require.Equal(t, "10", cachedVersion(), "the cache keeps the snapshot until the retry")
+
+	releaseRetry()
+	require.Eventually(t, func() bool { return cachedVersion() == "20" && watchErr(r, key) == nil },
+		5*time.Second, 10*time.Millisecond, "the retry must deliver the update and recover the source")
 }

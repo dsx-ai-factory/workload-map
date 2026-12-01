@@ -476,6 +476,14 @@ export function useServedKinds(
             runCache.missing.delete(groupVersion);
             runCache.asked.add(groupVersion);
             runCache.askedAt.set(groupVersion, Date.now());
+            // A read replaces what this group/version served before, so a kind
+            // whose CRD is gone stops reading as served. Other group/versions
+            // keep their entries, and a failed read never gets here.
+            for (const key of [...runCache.served.keys()]) {
+              if (key.slice(0, key.lastIndexOf('/')) === groupVersion) {
+                runCache.served.delete(key);
+              }
+            }
             for (const [key, value] of resolved.served) {
               runCache.served.set(key, value);
             }

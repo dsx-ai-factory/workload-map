@@ -124,7 +124,7 @@ describe('useServedKinds', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(request).toHaveBeenCalledWith(
       '/apis',
-      { cluster: 'cluster-a', timeout: 15000 },
+      { cluster: 'cluster-a', timeout: 15000, signal: expect.any(AbortSignal) },
       false,
       true
     );
@@ -134,7 +134,7 @@ describe('useServedKinds', () => {
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
         '/apis',
-        { cluster: 'cluster-b', timeout: 15000 },
+        { cluster: 'cluster-b', timeout: 15000, signal: expect.any(AbortSignal) },
         false,
         true
       )
@@ -1262,7 +1262,109 @@ describe('useServedKinds progress and timeout', () => {
 
     expect(request.mock.calls.length).toBeGreaterThan(1);
     for (const call of request.mock.calls) {
-      expect(call[1]).toEqual({ cluster: 'cluster-a', timeout: 15000 });
+      expect(call[1]).toEqual({
+        cluster: 'cluster-a',
+        timeout: 15000,
+        signal: expect.any(AbortSignal),
+      });
     }
+  });
+
+  describe('a response that stalls after its headers', () => {
+    // What the client's own timeout misses: the request promise never settles.
+    const stalled = (signals: AbortSignal[]) =>
+      request.mockImplementation((path: string, params: { signal: AbortSignal }) => {
+        signals.push(params.signal);
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({
+              groups: [
+                { versions: [{ groupVersion: 'apps/v1' }] },
+                { versions: [{ groupVersion: 'ray.io/v1' }] },
+              ],
+            });
+          case '/apis/apps/v1':
+            return Promise.resolve({
+              resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+            });
+          default:
+            return new Promise(() => {});
+        }
+      });
+
+    it('ends as a timeout for that group only, and aborts the request', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const signals: AbortSignal[] = [];
+        stalled(signals);
+        const { result } = renderHook(() => useServedKinds('cluster-a', [apps, rayJob]));
+        await waitFor(() => expect(kindDiscovery(result.current, apps).phase).toBe('served'));
+        expect(result.current.loading).toBe(true);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+        });
+        await waitFor(() => expect(result.current.failedGroupVersions.has('ray.io/v1')).toBe(true));
+
+        const timeout = result.current.groupVersionErrors.get('ray.io/v1') as Error & {
+          status: number;
+        };
+        expect(timeout.status).toBe(408);
+        expect(kindDiscovery(result.current, rayJob)).toEqual({
+          phase: 'failed',
+          forbidden: false,
+        });
+        expect(kindDiscovery(result.current, apps).phase).toBe('served');
+        expect(result.current.loading).toBe(false);
+        expect(signals.filter(signal => signal.aborted)).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ends a stalled /apis as an error', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        request.mockImplementation(() => new Promise(() => {}));
+        const { result } = renderHook(() => useServedKinds('cluster-a', [apps]));
+        expect(result.current.loading).toBe(true);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+        });
+        await waitFor(() => expect(result.current.error).not.toBeNull());
+        expect((result.current.error as Error & { status: number }).status).toBe(408);
+        expect(kindDiscovery(result.current, apps)).toEqual({ phase: 'failed', forbidden: false });
+        expect(result.current.loading).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves nothing to abort when the responses are quick', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const signals: AbortSignal[] = [];
+        request.mockImplementation((path: string, params: { signal: AbortSignal }) => {
+          signals.push(params.signal);
+          return path === '/apis'
+            ? Promise.resolve({ groups: [{ versions: [{ groupVersion: 'apps/v1' }] }] })
+            : Promise.resolve({
+                resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+              });
+        });
+        const { result } = renderHook(() => useServedKinds('cluster-a', [apps]));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60_000);
+        });
+        expect(signals.length).toBeGreaterThan(1);
+        expect(signals.some(signal => signal.aborted)).toBe(false);
+        expect(result.current.error).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

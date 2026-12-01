@@ -85,6 +85,35 @@ interface ApiResourceList {
 // default, so a request that hangs ends as an error instead of endless dots.
 const DISCOVERY_TIMEOUT_MS = 15000;
 
+// The client's own timeout stops counting once the response headers arrive on
+// older Headlamp versions, so a server that sends part of the body and then
+// stalls was never cut off. The deadline is kept here instead: the abort
+// signal replaces the client's own and ends a body read too, and the race
+// settles the promise even on a version that ignores the signal.
+async function discoveryRequest(path: string, cluster: string): Promise<unknown> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(Object.assign(new Error('Request timed out'), { status: 408 }));
+    }, DISCOVERY_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      ApiProxy.request(
+        path,
+        { cluster, timeout: DISCOVERY_TIMEOUT_MS, signal: controller.signal },
+        false,
+        true
+      ),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function discoveryPath(groupVersion: string): string {
   // The core group is served at /api/v1; every other group lives under /apis.
   return groupVersion.includes('/') ? `/apis/${groupVersion}` : `/api/${groupVersion}`;
@@ -94,12 +123,7 @@ function discoveryPath(groupVersion: string): string {
 // because requesting the resource list of a group it does not serve is itself
 // a 404.
 async function fetchGroupVersions(cluster: string): Promise<Set<string>> {
-  const groupList = (await ApiProxy.request(
-    '/apis',
-    { cluster, timeout: DISCOVERY_TIMEOUT_MS },
-    false,
-    true
-  )) as ApiGroupList;
+  const groupList = (await discoveryRequest('/apis', cluster)) as ApiGroupList;
   const servedGroupVersions = new Set<string>(['v1']);
   for (const group of groupList.groups ?? []) {
     for (const version of group.versions ?? []) {
@@ -126,12 +150,7 @@ async function fetchResources(
   const served = new Map<string, ServedKind>();
   let list: ApiResourceList;
   try {
-    list = (await ApiProxy.request(
-      discoveryPath(groupVersion),
-      { cluster, timeout: DISCOVERY_TIMEOUT_MS },
-      false,
-      true
-    )) as ApiResourceList;
+    list = (await discoveryRequest(discoveryPath(groupVersion), cluster)) as ApiResourceList;
   } catch (err) {
     // One group failing must not discard what the others answered.
     return { groupVersion, served, failed: true, error: err };

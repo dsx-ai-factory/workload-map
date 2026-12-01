@@ -81,11 +81,16 @@ def by_phase():
 
 
 pods = f"count(kube_pod_info{{{NS}}})"
-rows = f"count(dsx_workload_pod_info{{{NS}}})"
+# Distinct Pods, so the series of an exporter Pod replaced moments ago do not count
+# twice; 0 when the exporter has no rows at all, so coverage shows the loss.
+rows = f"(count(count by (namespace, pod_uid) (dsx_workload_pod_info{{{NS}}})) or on() vector(0))"
+# 0 only while the exporter is scraped: no data must not read as no problem.
+EXPORTER_UP_ZERO = 'on() (0 * (max(up{job="$job"}) == 1))'
+
 
 # KPI tiles
 stat(0, 3, "Load Pods", "Pods in the load namespaces, from kube-state-metrics. The reference count.", pods)
-stat(3, 3, "Exporter Pod rows", "dsx_workload_pod_info series in the load namespaces: Pods the exporter attributes to a workload.", rows)
+stat(3, 3, "Exporter Pod rows", "Distinct Pods with a dsx_workload_pod_info row in the load namespaces: Pods the exporter attributes to a workload.", rows)
 stat(6, 3, "Coverage", "Exporter Pod rows / load Pods. 100% means every Pod has a row. Short dips during create and churn are normal.",
      f"{rows} / {pods} * 100", unit="percent", decimals=1,
      steps=[{"color": CRIT, "value": None}, {"color": WARN, "value": 95}, {"color": GOOD, "value": 99.5}])
@@ -136,8 +141,8 @@ ts(12, 6, "Owner resolution",
    [("{{owner_resolution}}", f"count by (owner_resolution) (dsx_workload_pod_info{{{NS}}})")])
 ts(18, 6, "Invalid observations",
    "Rows the exporter keeps from cache after a failed or expired verification (observation_valid=false). Should be 0.",
-   [("Pod rows", f'count(dsx_workload_pod_info{{{NS},observation_valid="false"}}) or vector(0)'),
-    ("Workload rows", f'count(dsx_workload_status{{{NS},observation_valid="false"}}) or vector(0)')],
+   [("Pod rows", f'count(dsx_workload_pod_info{{{NS},observation_valid="false"}}) or {EXPORTER_UP_ZERO}'),
+    ("Workload rows", f'count(dsx_workload_status{{{NS},observation_valid="false"}}) or {EXPORTER_UP_ZERO}')],
    overrides=[color_override("Pod rows", ORANGE), color_override("Workload rows", VIOLET)])
 y += 8
 

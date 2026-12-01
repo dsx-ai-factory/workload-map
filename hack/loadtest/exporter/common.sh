@@ -22,11 +22,22 @@ case "${CLUSTER_MODE}" in
     KUBECONFIG="${KUBECONFIG_LOADTEST:-${HOME}/.kube/kind-${CLUSTER_NAME}.kubeconfig}" ;;
   existing)
     LOADTEST_CONTEXT="${LOADTEST_CONTEXT:-$(kubectl config current-context)}"
-    _snapshot="${HOME}/.kube/loadtest-${LOADTEST_CONTEXT}.kubeconfig"
-    # Via a temporary file: a nested script already reads KUBECONFIG from the
-    # snapshot, and a direct redirect would truncate it first.
-    (umask 077 && kubectl config view --minify --flatten --context "${LOADTEST_CONTEXT}" >"${_snapshot}.tmp" &&
-      mv "${_snapshot}.tmp" "${_snapshot}")
+    # A context name can hold "/" or ":" (an EKS context is the cluster ARN): keep
+    # the safe characters, and add a hash of the full name so two contexts never
+    # share a file.
+    _snapshot="${HOME}/.kube/loadtest-$(printf '%s' "${LOADTEST_CONTEXT}" | tr -c 'A-Za-z0-9._-' '_')-$(
+      printf '%s' "${LOADTEST_CONTEXT}" | shasum | cut -c1-8).kubeconfig"
+    # Via a private temporary file of its own, renamed into place: another script
+    # can be reading the snapshot, and two scripts can write it at the same time.
+    _tmp="$(umask 077 && mktemp "${_snapshot}.XXXXXX")"
+    if kubectl config view --minify --flatten --context "${LOADTEST_CONTEXT}" >"${_tmp}"; then
+      mv "${_tmp}" "${_snapshot}"
+    else
+      rm -f "${_tmp}"
+      echo "cannot read kubectl context ${LOADTEST_CONTEXT}" >&2
+      exit 1
+    fi
+    unset _tmp
     KUBECONFIG="${_snapshot}"
     unset _snapshot ;;
   *) echo "unknown CLUSTER_MODE ${CLUSTER_MODE}: use kind or existing" >&2; exit 1 ;;
@@ -70,12 +81,45 @@ helm_values() {
   [ -z "${LOADTEST_SET}" ] || HELM_VALUES+=(--set "${LOADTEST_SET}")
 }
 
+# Helm releases the scale test installs carry this release label. up.sh refuses
+# to upgrade a release of the same name without it, and down.sh removes only
+# releases with it, so an existing cluster's own releases are never touched.
+OWNED_LABEL="loadtest.karta/owned"
+
+# releases <release> <namespace> [helm list args...]: the release name when it
+# exists, in any state Helm 3 and 4 both list. A failed lookup dies: it must not
+# read as "absent".
+releases() {
+  local name="$1" ns="$2"
+  shift 2
+  helm list --deployed --failed --pending -n "${ns}" -q --filter "^${name}\$" "$@" ||
+    die "cannot list the Helm releases in ${ns}"
+}
+
+# is_owned_release <release> <namespace>: true when the release exists and the
+# scale test installed it.
+is_owned_release() {
+  local owned
+  owned="$(releases "$1" "$2" -l "${OWNED_LABEL}=true")"
+  [ -n "${owned}" ]
+}
+
+# claim_release <release> <namespace>: dies when a release of that name exists
+# that the scale test did not install.
+claim_release() {
+  local any
+  any="$(releases "$1" "$2")"
+  [ -z "${any}" ] || is_owned_release "$1" "$2" ||
+    die "Helm release $2/$1 exists and the scale test did not install it; run the scale test on a disposable cluster, or uninstall that release first"
+}
+
 # install_runner_chart [helm args...]: the runner chart: KWOK nodes, the fail stage,
 # RBAC, the config, the results volume, and the runner Job when run.id is set.
 install_runner_chart() {
   helm_values
+  claim_release "${RUNNER_RELEASE}" "${RUNNER_NAMESPACE}"
   helm upgrade -i "${RUNNER_RELEASE}" "${LOADTEST_DIR}/chart" -n "${RUNNER_NAMESPACE}" --create-namespace \
-    "${HELM_VALUES[@]}" --set "image.repository=${RUNNER_IMAGE%:*}" --set "image.tag=${RUNNER_IMAGE##*:}" \
+    --labels "${OWNED_LABEL}=true" "${HELM_VALUES[@]}" --set "image.repository=${RUNNER_IMAGE%:*}" --set "image.tag=${RUNNER_IMAGE##*:}" \
     "$@" >/dev/null
 }
 

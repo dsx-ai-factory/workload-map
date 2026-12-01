@@ -31,6 +31,10 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [list, create, delete]
+  # The row check follows each load Pod's owner chain to its workload root.
+  - apiGroups: [apps]
+    resources: [replicasets, statefulsets]
+    verbs: [list]
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [list, create, delete]

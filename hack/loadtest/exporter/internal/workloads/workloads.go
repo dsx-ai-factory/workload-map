@@ -35,6 +35,9 @@ const (
 	// RootLabel marks a root. JobSet and LWS copy it to their children, so a root
 	// is also the object without an owner.
 	RootLabel = "loadtest.karta/root"
+	// NodeLabel marks the KWOK nodes the scale test owns. The load selects them by
+	// it, so it never lands on fake nodes of the cluster's own.
+	NodeLabel = "loadtest.karta/node"
 	// FailAnnotation moves a Running Pod to Failed through the KWOK stage.
 	FailAnnotation = "loadtest.karta/fail"
 )

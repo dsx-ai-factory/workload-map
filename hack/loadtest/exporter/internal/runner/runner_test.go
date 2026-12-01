@@ -47,7 +47,7 @@ func TestLiveHeap(t *testing.T) {
 	}
 }
 
-func TestRolledOut(t *testing.T) {
+func TestIsRolledOut(t *testing.T) {
 	tests := map[string]struct {
 		d    appsv1.Deployment
 		want bool
@@ -72,8 +72,8 @@ func TestRolledOut(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := rolledOut(&tc.d); got != tc.want {
-				t.Fatalf("rolledOut = %v, want %v", got, tc.want)
+			if got := isRolledOut(&tc.d); got != tc.want {
+				t.Fatalf("isRolledOut = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -86,7 +86,7 @@ func TestNewestPod(t *testing.T) {
 			Name: name, Namespace: "karta-system",
 			Labels:            map[string]string{"app.kubernetes.io/name": "dsx-workload-exporter"},
 			CreationTimestamp: metav1.NewTime(now.Add(-age)),
-		}}
+		}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 		if deleting {
 			p.DeletionTimestamp = ptr.To(metav1.NewTime(now))
 			p.Finalizers = []string{"test"}
@@ -95,7 +95,10 @@ func TestNewestPod(t *testing.T) {
 	}
 	exporter := config.Exporter{Namespace: "karta-system", Name: "dsx-workload-exporter"}
 
-	kube := fake.NewClientset(pod("old", time.Hour, false), pod("new", time.Minute, false), pod("newest-deleting", time.Second, true))
+	pending := pod("newest-pending", 0, false)
+	pending.Status.Phase = corev1.PodPending
+	kube := fake.NewClientset(pod("old", time.Hour, false), pod("new", time.Minute, false),
+		pod("newest-deleting", time.Second, true), pending)
 	got, err := newestPod(context.Background(), kube, exporter)
 	if err != nil || got != "new" {
 		t.Fatalf("newestPod = %q, %v, want new", got, err)

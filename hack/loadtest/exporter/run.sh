@@ -6,7 +6,7 @@
 # chart with a new run.id starts the Go runner (main.go), which runs every phase
 # and writes its results to a volume. This script follows its log, copies the
 # results to hack/loadtest/exporter/results/<run> and exits with the Job's status: 1 when
-# a budget failed.
+# a budget failed, 2 when the results could not be copied.
 # Usage: make loadtest-run TIER=10k [LOADTEST_SET=test.phases.steady=30m]
 set -euo pipefail
 # shellcheck source=hack/loadtest/exporter/common.sh
@@ -28,15 +28,21 @@ job_status() {
   esac
 }
 
-# follow: streams the runner log until the Job ends. kubectl logs -f ends on a dropped
-# connection, so it reconnects from the last line it printed.
+# follow: prints the runner log until the Job ends. It polls instead of kubectl
+# logs -f, which can hang for minutes on a stalled connection to a busy API
+# server; each poll prints the lines after the last timestamp it printed.
 follow() {
-  local since="" deadline=$(($(date +%s) + RUN_WAIT))
-  while [ -z "$(job_status)" ]; do
+  local last="" lines status deadline=$(($(date +%s) + RUN_WAIT))
+  while :; do
+    status="$(job_status)"
+    lines="$(k logs "job/${JOB}" --timestamps ${last:+--since-time="${last}"} 2>/dev/null || true)"
+    if [ -n "${lines}" ]; then
+      printf '%s\n' "${lines}" | awk -v last="${last}" '$1 > last { sub(/^[^ ]+ /, ""); print }'
+      last="$(printf '%s\n' "${lines}" | tail -n 1 | cut -d' ' -f1)"
+    fi
+    [ -z "${status}" ] || return 0
     [ "$(date +%s)" -lt "${deadline}" ] || die "the runner Job did not finish in ${RUN_WAIT}s"
-    k logs -f "job/${JOB}" ${since:+--since-time="${since}"} 2>/dev/null || true
-    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    [ -n "$(job_status)" ] || sleep 5
+    sleep 10
   done
 }
 
@@ -64,11 +70,20 @@ spec:
       volumeMounts: [{name: results, mountPath: /results, readOnly: true}]
   volumes: [{name: results, persistentVolumeClaim: {claimName: loadtest-results}}]
 YAML
-  k wait "pod/${COPY_POD}" --for=condition=Ready --timeout=5m >/dev/null
   mkdir -p "$(dirname "${dest}")"
-  k cp "${COPY_POD}:/results/${RUN_ID}" "${dest}" >/dev/null
-  k delete pod "${COPY_POD}" --wait=false >/dev/null
-  log "results: ${dest}"
+  rm -rf "${dest}.partial"
+  # Into a .partial directory first, so a copy that breaks off never looks like a run.
+  if k wait "pod/${COPY_POD}" --for=condition=Ready --timeout=5m >/dev/null &&
+    k cp "${COPY_POD}:/results/${RUN_ID}" "${dest}.partial" >/dev/null &&
+    [ -f "${dest}.partial/phases.json" ]; then
+    mv "${dest}.partial" "${dest}"
+    k delete pod "${COPY_POD}" --wait=false >/dev/null
+    log "results: ${dest}"
+    return 0
+  fi
+  k delete pod "${COPY_POD}" --wait=false >/dev/null 2>&1 || true
+  log "ERROR: copying the results failed; they stay in ${RUNNER_NAMESPACE}/loadtest-results until make loadtest-down"
+  return 1
 }
 
 main() {
@@ -81,7 +96,8 @@ main() {
   local status
   status="$(job_status)"
   log "runner Job ${status}"
-  copy_results
+  # Exit 1 for a failed budget, 2 when the results did not reach this machine.
+  copy_results || exit 2
   [ "${status}" = "Succeeded" ]
 }
 

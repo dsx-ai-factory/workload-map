@@ -151,6 +151,8 @@ func Load(path string) (Config, error) {
 func (c Config) Validate() error {
 	sum := c.Mix.Deployment + c.Mix.Job + c.Mix.JobSet + c.Mix.LeaderWorkerSet + c.Mix.Pod
 	switch {
+	case min(c.Mix.Deployment, c.Mix.Job, c.Mix.JobSet, c.Mix.LeaderWorkerSet, c.Mix.Pod) < 0:
+		return fmt.Errorf("%w: mix shares must not be negative", ErrInvalid)
 	case sum != 100:
 		return fmt.Errorf("%w: the mix sums to %d, not 100", ErrInvalid, sum)
 	case c.Scale.Pods <= 0 || c.Scale.Nodes <= 0 || c.Scale.Namespaces <= 0 || c.Scale.PodsPerNode <= 0:
@@ -175,6 +177,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: exporter.namespace and exporter.name are required", ErrInvalid)
 	case c.Prometheus.URL == "":
 		return fmt.Errorf("%w: prometheus.url is required", ErrInvalid)
+	case c.Plan().ExpectedPods == 0:
+		return fmt.Errorf("%w: %d Pods over %d namespaces plan no workload; raise scale.pods or lower scale.namespaces",
+			ErrInvalid, c.Scale.Pods, c.Scale.Namespaces)
 	case c.Grafana.URL != "" && (c.Grafana.SecretNamespace == "" || c.Grafana.SecretName == ""):
 		return fmt.Errorf("%w: grafana.url needs grafana.secretNamespace and grafana.secretName", ErrInvalid)
 	}

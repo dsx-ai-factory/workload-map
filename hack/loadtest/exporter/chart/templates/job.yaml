@@ -4,17 +4,21 @@
 # One Job per run: the id is in the name, so helm upgrade replaces the Job of the
 # previous run instead of patching its immutable Pod template.
 {{- with .Values.run.id }}
-{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .) }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .)) }}
 {{- fail (printf "run.id %q must be a lower-case DNS label" .) }}
+{{- end }}
+{{- /* The Job name adds "loadtest-" (9 characters) and must stay a 63-character label. */}}
+{{- if gt (len (toString .)) 54 }}
+{{- fail (printf "run.id %q is longer than 54 characters" .) }}
 {{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: loadtest-{{ . }}
+  name: loadtest-{{ toString . }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "loadtest.labels" $ | nindent 4 }}
-    loadtest.karta/run: {{ . }}
+    loadtest.karta/run: {{ . | toString | quote }}
 spec:
   # A failed budget fails the Job; a rerun must be a new run, not a retry.
   backoffLimit: 0
@@ -22,7 +26,7 @@ spec:
     metadata:
       labels:
         {{- include "loadtest.labels" $ | nindent 8 }}
-        loadtest.karta/run: {{ . }}
+        loadtest.karta/run: {{ . | toString | quote }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/config.yaml") $ | sha256sum }}
     spec:
@@ -45,7 +49,7 @@ spec:
         - name: runner
           image: {{ printf "%s:%s" $.Values.image.repository $.Values.image.tag | quote }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
-          args: [run, --config=/etc/loadtest/config.yaml, --results=/results, {{ printf "--run-name=%s" . | quote }}]
+          args: [run, --config=/etc/loadtest/config.yaml, --results=/results, {{ printf "--run-name=%s" (toString .) | quote }}]
           resources:
             {{- toYaml $.Values.run.resources | nindent 12 }}
           securityContext:

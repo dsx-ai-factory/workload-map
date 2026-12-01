@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -50,27 +51,35 @@ func NewProfiler(restCfg *rest.Config, exporter config.Exporter, dir string, log
 }
 
 // Snapshot saves heap, allocs and goroutine profiles and returns the live heap
-// in bytes. The heap profile runs a GC first (gc=1), so it is the live heap, not
-// the heap at whatever collection ran last; with a high GOMEMLIMIT that can be
-// minutes old.
+// in bytes, with any allocs or goroutine capture error. The heap profile runs a
+// GC first (gc=1), so it is the live heap, not the heap at whatever collection
+// ran last; with a high GOMEMLIMIT that can be minutes old.
 func (p *Profiler) Snapshot(ctx context.Context, label string) (int64, error) {
 	base, stop, err := p.forward(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer stop()
-	var errs []error
-	for _, kind := range []struct{ name, path string }{{"heap", "heap?gc=1"}, {"allocs", "allocs"}, {"goroutine", "goroutine"}} {
-		if err := p.fetch(ctx, base+"/"+kind.path, label+"-"+kind.name, 2*time.Minute); err != nil {
-			errs = append(errs, err)
-		}
+	if err := p.fetch(ctx, base+"/heap?gc=1", label+"-heap", 2*time.Minute); err != nil {
+		return 0, err
 	}
 	data, err := os.ReadFile(filepath.Join(p.dir, label+"-heap.pb.gz"))
 	if err != nil {
-		return 0, errors.Join(append(errs, err)...)
+		return 0, err
 	}
 	live, err := liveHeap(data)
-	return live, errors.Join(append(errs, err)...)
+	if err != nil {
+		return 0, err
+	}
+	// The live heap stands on its own; a failed allocs or goroutine capture is
+	// returned next to it, not instead of it.
+	var errs []error
+	for _, kind := range []string{"allocs", "goroutine"} {
+		if err := p.fetch(ctx, base+"/"+kind, label+"-"+kind, 2*time.Minute); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return live, errors.Join(errs...)
 }
 
 // CPU saves a CPU profile over d as <label>-cpu.pb.gz.
@@ -103,18 +112,25 @@ func (p *Profiler) fetch(ctx context.Context, url, name string, timeout time.Dur
 	if err := os.MkdirAll(p.dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(filepath.Join(p.dir, name+".pb.gz"))
+	// Into a temporary file first: a download that drops halfway must not replace
+	// a complete profile of an earlier capture.
+	f, err := os.CreateTemp(p.dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(f, resp.Body)
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(fmt.Errorf("pprof %s: %w", name, err), os.Remove(f.Name()))
+	}
+	return os.Rename(f.Name(), filepath.Join(p.dir, name+".pb.gz"))
 }
 
 // forward opens a port-forward to the pprof port of the newest exporter Pod and
 // returns the base URL of the profiles and a function that closes the forward.
 func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
-	pod, err := newestPod(ctx, p.kube, p.exporter)
+	lookup, cancelLookup := context.WithTimeout(ctx, 30*time.Second)
+	pod, err := newestPod(lookup, p.kube, p.exporter)
+	cancelLookup()
 	if err != nil {
 		return "", nil, err
 	}
@@ -135,6 +151,9 @@ func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
 	})
 
 	fctx, cancel := context.WithCancel(ctx)
+	// Bounds the dial and the upgrade, not only the wait below: a server that
+	// accepts the connection and never upgrades it would block ForwardPorts.
+	setup := time.AfterFunc(time.Minute, cancel)
 	ready := make(chan struct{})
 	fw, err := portforward.NewOnAddressesForStreamingWithContext(fctx, dialer, []string{"127.0.0.1"},
 		[]string{"0:" + strconv.Itoa(p.exporter.Pprof.Port)}, ready, io.Discard, io.Discard)
@@ -146,12 +165,15 @@ func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
 	go func() { done <- fw.ForwardPorts() }()
 	select {
 	case <-ready:
+		if !setup.Stop() {
+			return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
+		}
 	case err := <-done:
 		cancel()
+		if fctx.Err() != nil && ctx.Err() == nil {
+			return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
+		}
 		return "", nil, fmt.Errorf("port-forward to %s: %w", pod, err)
-	case <-time.After(time.Minute):
-		cancel()
-		return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
 	}
 	ports, err := fw.GetPorts()
 	if err != nil || len(ports) == 0 {
@@ -183,7 +205,8 @@ func liveHeap(data []byte) (int64, error) {
 	return total, nil
 }
 
-// newestPod is the newest exporter Pod that is not being deleted.
+// newestPod is the newest Running exporter Pod that is not being deleted. A
+// Pending Pod of a rollout cannot serve profiles or metrics yet.
 func newestPod(ctx context.Context, kube kubernetes.Interface, exporter config.Exporter) (string, error) {
 	pods, err := kube.CoreV1().Pods(exporter.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "app.kubernetes.io/name=" + exporter.Name,
@@ -194,7 +217,7 @@ func newestPod(ctx context.Context, kube kubernetes.Interface, exporter config.E
 	var newest string
 	var created time.Time
 	for _, pod := range pods.Items {
-		if pod.DeletionTimestamp == nil && pod.CreationTimestamp.After(created) {
+		if pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning && pod.CreationTimestamp.After(created) {
 			newest, created = pod.Name, pod.CreationTimestamp.Time
 		}
 	}

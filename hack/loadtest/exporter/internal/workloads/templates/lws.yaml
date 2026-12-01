@@ -15,7 +15,7 @@ spec:
     workerTemplate:
       spec:
         nodeSelector:
-          type: kwok
+          loadtest.karta/node: "true"
         tolerations:
           - key: kwok.x-k8s.io/node
             operator: Exists

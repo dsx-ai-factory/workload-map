@@ -6,8 +6,10 @@ package report
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +25,12 @@ import (
 type fakeQuerier struct {
 	answers map[string]float64
 	queries []string
+	times   []time.Time
 }
 
-func (f *fakeQuerier) Query(_ context.Context, query string, _ time.Time) (model.Vector, error) {
+func (f *fakeQuerier) Query(_ context.Context, query string, at time.Time) (model.Vector, error) {
 	f.queries = append(f.queries, query)
+	f.times = append(f.times, at)
 	for match, v := range f.answers {
 		if strings.Contains(query, match) {
 			return model.Vector{{Value: model.SampleValue(v)}}, nil
@@ -79,18 +83,27 @@ func TestBuildPass(t *testing.T) {
 	if !rep.Pass {
 		t.Fatalf("report failed:\n%s", rep.Text())
 	}
-	want := map[string]float64{"rows after Pods": 90, "queues empty": 20, "rows after restart": 90, "scrape max": 1.5}
+	// Every budget exactly once, with its value.
+	want := map[string]float64{
+		"rows after Pods": 90, "memory max": 400 * 1024 * 1024, "scrape max": 1.5,
+		"API requests": 3, "queues empty": 20, "rows after restart": 90,
+	}
+	got := map[string]float64{}
 	for _, row := range rep.Budgets {
-		if w, ok := want[row.Budget]; ok && (row.Value == nil || *row.Value != w) {
-			t.Errorf("%s = %v, want %v", row.Budget, row.Value, w)
+		if _, dup := got[row.Budget]; dup || row.Value == nil {
+			t.Fatalf("budget %q repeated or without a value", row.Budget)
 		}
+		got[row.Budget] = *row.Value
 	}
-	if len(rep.Budgets) != 6 {
-		t.Errorf("got %d budgets, want 6", len(rep.Budgets))
+	if !maps.Equal(got, want) {
+		t.Errorf("budgets = %v, want %v", got, want)
 	}
-	// The steady window ends where churn starts: 600s.
-	if !anyContains(q.queries, "[600s:15s]") {
-		t.Errorf("no query over the 600s steady window in %v", q.queries)
+	// The steady window is 600s and ends where churn starts.
+	steadyEnd := t0.Add(900 * time.Second)
+	for i, query := range q.queries {
+		if strings.Contains(query, "scrape_duration_seconds") && (!strings.Contains(query, "[600s:15s]") || !q.times[i].Equal(steadyEnd)) {
+			t.Errorf("scrape query %q at %v, want the 600s window at %v", query, q.times[i], steadyEnd)
+		}
 	}
 	if !strings.Contains(rep.Text(), "exporter live heap, steady") {
 		t.Error("live heap missing from the context lines")
@@ -140,10 +153,47 @@ func TestBuildChurnOnlyRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var phases []string
 	for _, row := range rep.Budgets {
-		if row.Phase == PhaseSync || row.Phase == PhaseSteady {
-			t.Errorf("churn-only run reported %s %s", row.Phase, row.Budget)
+		if !row.Pass {
+			t.Errorf("%s %s failed", row.Phase, row.Budget)
 		}
+		phases = append(phases, row.Phase)
+	}
+	if !slices.Equal(phases, []string{PhaseDrain, PhaseRecover}) {
+		t.Errorf("churn-only run reported %v, want drain and recover", phases)
+	}
+}
+
+func TestBuildSteadyWindowEndsBeforeProfiles(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	rec := testRecord(t0)
+	rec.Marks[MarkSteadyEnd] = t0.Add(890 * time.Second) // profiles ran from 890s to churn at 900s
+	q := &fakeQuerier{}
+	if _, err := Build(context.Background(), rec, q, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for i, query := range q.queries {
+		if strings.Contains(query, "scrape_duration_seconds") && (!strings.Contains(query, "[590s:15s]") || !q.times[i].Equal(rec.Marks[MarkSteadyEnd])) {
+			t.Errorf("scrape query %q at %v, want the 590s window ending at the steady end mark", query, q.times[i])
+		}
+	}
+}
+
+// A measurement Prometheus has no data for fails its budget: missing data is not 0.
+func TestBuildFailsWithoutMeasurements(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	rep, err := Build(context.Background(), testRecord(t0), &fakeQuerier{}, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rep.Budgets {
+		if row.Phase == PhaseSteady && (row.Pass || row.Value != nil) {
+			t.Errorf("%s without data: pass=%v value=%v", row.Budget, row.Pass, row.Value)
+		}
+	}
+	if rep.Pass {
+		t.Error("report passed without steady measurements")
 	}
 }
 
@@ -168,13 +218,4 @@ func TestRecordRoundTrip(t *testing.T) {
 	if !got.Phases[PhaseChurn].Equal(rec.Phases[PhaseChurn]) || got.Config.Budgets.Memory.Cmp(rec.Config.Budgets.Memory) != 0 {
 		t.Fatalf("record changed in a round trip: %+v", got)
 	}
-}
-
-func anyContains(list []string, sub string) bool {
-	for _, s := range list {
-		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
 }

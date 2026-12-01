@@ -9,16 +9,25 @@ set -euo pipefail
 # shellcheck source=hack/loadtest/exporter/common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
-results="${1:-$(newest_results)}"
+results="${1:-$(newest_results || true)}"
 [ -n "${results}" ] && [ -f "${results}/phases.json" ] || die "no run results found; pass a results directory"
 results="$(cd "${results}" && pwd)"
 
-url="http://localhost:${PROMETHEUS_PORT}"
-if ! curl -fsS -o /dev/null "${url}/-/ready" 2>/dev/null; then
-  kubectl -n "${MONITORING_NAMESPACE}" port-forward svc/prometheus-operated "${PROMETHEUS_PORT}:9090" >/dev/null 2>&1 &
-  pf=$!
-  trap 'kill "${pf}" 2>/dev/null || true' EXIT
-  wait_until "the Prometheus port-forward" 120 curl -fsS -o /dev/null "${url}/-/ready"
-fi
+# A port-forward of its own, on a free local port: a forward left open to another
+# cluster must never answer for this one.
+pf_log="$(mktemp)"
+kubectl -n "${MONITORING_NAMESPACE}" port-forward svc/prometheus-operated :9090 >"${pf_log}" 2>&1 &
+pf=$!
+trap 'kill "${pf}" 2>/dev/null || true; rm -f "${pf_log}"' EXIT
+port=""
+for _ in $(seq 1 60); do
+  port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "${pf_log}" | head -n 1)"
+  [ -z "${port}" ] || break
+  kill -0 "${pf}" 2>/dev/null || die "the Prometheus port-forward ended: $(cat "${pf_log}")"
+  sleep 1
+done
+[ -n "${port}" ] || die "the Prometheus port-forward did not start in 60s"
+url="http://localhost:${port}"
+wait_until "Prometheus" 120 curl -fsS -m 5 -o /dev/null "${url}/-/ready"
 cd "${LOADTEST_DIR}"
 go run . report --run-dir "${results}" --prometheus-url "${url}"

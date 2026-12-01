@@ -11,7 +11,7 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
 label="${1:?usage: profile.sh <label> [results dir]}"
-results="${2:-$(newest_results)}"
+results="${2:-$(newest_results || true)}"
 [ -n "${results}" ] || die "no results directory; pass one"
 results="$(cd "${results}" && pwd)"
 cd "${LOADTEST_DIR}"

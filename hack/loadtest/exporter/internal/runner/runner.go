@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 
@@ -52,13 +54,17 @@ type Runner struct {
 	kube kubernetes.Interface
 	// load creates and replaces the workloads at create.qps, so the load rate is
 	// the configured one and not the rate of the runner's own reads.
-	load     dynamic.Interface
-	prom     report.Querier
-	profiler *Profiler
-	dir      string
-	rec      *report.Record
-	out      io.Writer
-	log      *slog.Logger
+	load dynamic.Interface
+	// meta lists metadata only, for the owner chains of every load Pod.
+	meta metadata.Interface
+	prom report.Querier
+	// annotations tracks Grafana markers posted in the background.
+	annotations sync.WaitGroup
+	profiler    *Profiler
+	dir         string
+	rec         *report.Record
+	out         io.Writer
+	log         *slog.Logger
 }
 
 // apiBackoff spaces the attempts of retryAPI; a variable so tests can shorten it.
@@ -83,11 +89,16 @@ func New(cfg config.Config, restCfg *rest.Config, prom report.Querier, dir strin
 	if err != nil {
 		return nil, fmt.Errorf("load client: %w", err)
 	}
+	meta, err := metadata.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("metadata client: %w", err)
+	}
 	return &Runner{
 		cfg:      cfg,
 		plan:     cfg.Plan(),
 		kube:     kube,
 		load:     load,
+		meta:     meta,
 		prom:     prom,
 		profiler: &Profiler{rest: restCfg, kube: kube, exporter: cfg.Exporter, dir: filepath.Join(dir, "pprof"), log: log},
 		dir:      dir,
@@ -100,6 +111,7 @@ func New(cfg config.Config, restCfg *rest.Config, prom report.Querier, dir strin
 // Run runs every configured phase, then writes the report. It returns
 // report.ErrBudget when a budget failed.
 func (r *Runner) Run(ctx context.Context) error {
+	defer r.annotations.Wait()
 	if err := os.MkdirAll(r.dir, 0o755); err != nil {
 		return fmt.Errorf("results directory: %w", err)
 	}
@@ -122,7 +134,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 	default:
 		// A reused load still needs a settled exporter: steady must not include its startup sync.
-		if err := r.waitUntil(ctx, "the exporter to settle on every load Pod", r.exporterSettled); err != nil {
+		if err := r.waitUntil(ctx, "the exporter to settle on every load Pod", r.isExporterSettled); err != nil {
 			return err
 		}
 	}
@@ -162,10 +174,16 @@ func (r *Runner) phase(ctx context.Context, name string) {
 	if r.cfg.Grafana.URL == "" {
 		return
 	}
-	// A marker is best effort: a failed annotation must not end the run.
-	if err := annotate(ctx, r.kube, r.cfg.Grafana, []string{"karta-load", name}, name+" - tier "+r.cfg.Tier); err != nil {
-		r.log.Warn("  grafana annotation failed (ignored)", "err", err)
-	}
+	// A marker is best effort, and in the background: a slow Grafana must not add
+	// to the phase that starts here, such as the measured drain.
+	at := time.Now()
+	r.annotations.Go(func() {
+		err := annotate(context.WithoutCancel(ctx), r.kube, r.cfg.Grafana, at,
+			[]string{"karta-load", name}, name+" - tier "+r.cfg.Tier)
+		if err != nil {
+			r.log.Warn("  grafana annotation failed (ignored)", "err", err)
+		}
+	})
 }
 
 // mark records a point inside a phase.
@@ -183,7 +201,7 @@ func (r *Runner) save() {
 func (r *Runner) checkNodes(ctx context.Context) error {
 	var nodes *corev1.NodeList
 	err := retryAPI(ctx, func(ctx context.Context) (err error) {
-		nodes, err = r.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: "type=kwok", ResourceVersion: "0"})
+		nodes, err = r.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: workloads.NodeLabel + "=true", ResourceVersion: "0"})
 		return err
 	})
 	if err != nil {
@@ -322,15 +340,12 @@ func (r *Runner) deleteLoadNamespaces(ctx context.Context) error {
 
 func (r *Runner) sync(ctx context.Context) error {
 	r.phase(ctx, report.PhaseSync)
-	err := r.waitUntil(ctx, fmt.Sprintf("all %d load Pods", r.plan.ExpectedPods), func(ctx context.Context) bool {
-		pods, err := r.value(ctx, "count(kube_pod_info{"+loadNamespaces+"})")
-		return err == nil && int(pods) >= r.plan.ExpectedPods
-	})
+	err := r.waitUntil(ctx, fmt.Sprintf("all %d load Pods Running", r.plan.ExpectedPods), r.isLoadRunning)
 	if err != nil {
 		return err
 	}
 	r.mark(report.MarkPodsCreated)
-	if err := r.waitUntil(ctx, "an exporter row for every load Pod", r.rowsMatch("")); err != nil {
+	if err := r.waitUntil(ctx, "a correct exporter row for every load Pod", r.hasCorrectRows); err != nil {
 		return err
 	}
 	r.mark(report.MarkRowsSynced)
@@ -351,6 +366,9 @@ func (r *Runner) steady(ctx context.Context) error {
 	if err := sleepUntil(ctx, end); err != nil {
 		return err
 	}
+	// The measurement ends here: the heap profile below forces a GC, which must
+	// not count as steady memory or scrape time.
+	r.mark(report.MarkSteadyEnd)
 	r.snapshot(ctx, "steady")
 	return nil
 }
@@ -366,27 +384,33 @@ func (r *Runner) churn(ctx context.Context) error {
 	cpuDone := make(chan struct{})
 	go func() {
 		defer close(cpuDone)
-		if r.cfg.Exporter.Pprof.Enabled && churn.CPUProfile.Duration > 0 {
-			r.cpuProfile(ctx, "churn", churn.CPUProfile.Duration)
+		// At most the churn duration, so waiting for it never delays the drain start.
+		if d := min(churn.CPUProfile.Duration, churn.Duration.Duration); r.cfg.Exporter.Pprof.Enabled && d > 0 {
+			r.cpuProfile(ctx, "churn", d)
 		}
 	}()
 	cycle := 1
-	for ; time.Now().Before(end); cycle++ {
+	for ; ; cycle++ {
 		started := time.Now()
 		if err := r.churnCycle(ctx, cycle); err != nil {
 			return err
 		}
-		if err := sleepUntil(ctx, started.Add(churn.Interval.Duration)); err != nil {
+		// Drain starts right after the last cycle's changes, not an interval later,
+		// or the exporter has already caught up when the measurement begins.
+		next := started.Add(churn.Interval.Duration)
+		if !next.Before(end) {
+			break
+		}
+		if err := sleepUntil(ctx, next); err != nil {
 			return err
 		}
 	}
 	<-cpuDone
-	r.rec.ChurnCycles = cycle - 1
+	r.rec.ChurnCycles = cycle
 	r.phase(ctx, report.PhaseDrain)
-	// Recreated Jobs restart from scratch, so wait for the rows, not only the queues.
-	err := r.waitUntil(ctx, "empty exporter queues and matching rows", func(ctx context.Context) bool {
-		return r.queuesEmpty(ctx, "") && r.rowsMatch("")(ctx)
-	})
+	// Drained means the replacements exist too: every planned Pod Running, empty
+	// queues, and a correct row for every live Pod.
+	err := r.waitUntil(ctx, "all load Pods Running, empty exporter queues and correct rows", r.isExporterSettled)
 	if err != nil {
 		return err
 	}
@@ -464,19 +488,21 @@ func (r *Runner) failPods(ctx context.Context, cycle int) error {
 	if r.cfg.Phases.Churn.FailPercent == 0 {
 		return nil
 	}
-	var pods *corev1.PodList
-	err := retryAPI(ctx, func(ctx context.Context) (err error) {
-		pods, err = r.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{
-			LabelSelector: "!" + workloads.RootLabel, FieldSelector: "status.phase=Running", ResourceVersion: "0",
-		})
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("list Running Pods: %w", err)
-	}
+	// Per load namespace, so a cycle never lists the other Pods of the cluster.
 	var running []types.NamespacedName
-	for _, pod := range pods.Items {
-		if workloads.IsLoadNamespace(pod.Namespace) {
+	for n := range r.cfg.Scale.Namespaces {
+		ns := workloads.NamespaceName(n)
+		var pods *corev1.PodList
+		err := retryAPI(ctx, func(ctx context.Context) (err error) {
+			pods, err = r.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+				LabelSelector: "!" + workloads.RootLabel, FieldSelector: "status.phase=Running", ResourceVersion: "0",
+			})
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("list Running Pods in %s: %w", ns, err)
+		}
+		for _, pod := range pods.Items {
 			running = append(running, types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name})
 		}
 	}
@@ -515,7 +541,7 @@ func (r *Runner) recover(ctx context.Context) error {
 	}
 	err = r.waitUntil(ctx, "the exporter rollout", func(ctx context.Context) bool {
 		d, err := deployments.Get(ctx, r.cfg.Exporter.Name, metav1.GetOptions{})
-		return err == nil && rolledOut(d)
+		return err == nil && isRolledOut(d)
 	})
 	if err != nil {
 		return err
@@ -525,14 +551,17 @@ func (r *Runner) recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := r.waitUntil(ctx, "rows from the new exporter Pod", r.rowsMatch(pod)); err != nil {
+	err = r.waitUntil(ctx, "correct rows from the new exporter Pod", func(ctx context.Context) bool {
+		return r.hasCorrectRowsFrom(ctx, pod)
+	})
+	if err != nil {
 		return err
 	}
 	r.mark(report.MarkRecovered)
 	return nil
 }
 
-func rolledOut(d *appsv1.Deployment) bool {
+func isRolledOut(d *appsv1.Deployment) bool {
 	want := int32(1)
 	if d.Spec.Replicas != nil {
 		want = *d.Spec.Replicas
@@ -541,44 +570,71 @@ func rolledOut(d *appsv1.Deployment) bool {
 	return s.ObservedGeneration >= d.Generation && s.UpdatedReplicas == want && s.Replicas == want && s.AvailableReplicas == want
 }
 
-// rowsMatch reports whether the exporter has a row for every load Pod that
-// kube-state-metrics sees; with a Pod name, only the rows of that exporter Pod
-// count. Fewer Pods than planned can exist after churn or on a resumed run, so
-// the planned count is a separate check of the sync phase.
-func (r *Runner) rowsMatch(exporterPod string) func(context.Context) bool {
-	return func(ctx context.Context) bool {
-		selector := loadNamespaces
-		if exporterPod != "" {
-			selector += fmt.Sprintf(`,pod=%q`, exporterPod)
-		}
-		pods, err1 := r.value(ctx, "count(kube_pod_info{"+loadNamespaces+"})")
-		rows, err2 := r.value(ctx, "count(dsx_workload_pod_info{"+selector+"})")
-		if err := errors.Join(err1, err2); err != nil {
-			r.log.Warn("  query Prometheus", "err", err)
+// isLoadRunning reports whether every planned load Pod is Running. Failed Pods
+// that churn left behind do not count, so it also waits for their replacements.
+func (r *Runner) isLoadRunning(ctx context.Context) bool {
+	running := 0
+	for n := range r.cfg.Scale.Namespaces {
+		var pods *metav1.PartialObjectMetadataList
+		err := retryAPI(ctx, func(ctx context.Context) (err error) {
+			pods, err = r.meta.Resource(workloads.Pod.Resource).Namespace(workloads.NamespaceName(n)).List(ctx,
+				metav1.ListOptions{FieldSelector: "status.phase=Running", ResourceVersion: "0"})
+			return err
+		})
+		if err != nil {
+			r.log.Warn("  list Running Pods", "err", err)
 			return false
 		}
-		r.log.Info("  load Pods and exporter rows", "pods", pods, "rows", rows)
-		return pods > 0 && rows >= pods
+		for _, pod := range pods.Items {
+			if pod.DeletionTimestamp == nil {
+				running++
+			}
+		}
 	}
+	r.log.Info("  load Pods Running", "running", running, "planned", r.plan.ExpectedPods)
+	return running >= r.plan.ExpectedPods
 }
 
-// queuesEmpty reports whether the exporter workqueues are scraped and empty.
-func (r *Runner) queuesEmpty(ctx context.Context, exporterPod string) bool {
-	selector := fmt.Sprintf(`job=%q`, r.cfg.Exporter.Name)
-	if exporterPod != "" {
-		selector += fmt.Sprintf(`,pod=%q`, exporterPod)
+// hasCorrectRows reports whether the newest exporter Pod has a correct row for
+// every live load Pod; see checkRows.
+func (r *Runner) hasCorrectRows(ctx context.Context) bool {
+	pod, err := newestPod(ctx, r.kube, r.cfg.Exporter)
+	if err != nil {
+		r.log.Warn("  find the exporter Pod", "err", err)
+		return false
 	}
+	return r.hasCorrectRowsFrom(ctx, pod)
+}
+
+func (r *Runner) hasCorrectRowsFrom(ctx context.Context, exporterPod string) bool {
+	c, err := r.checkRows(ctx, exporterPod)
+	if err != nil {
+		r.log.Warn("  check the exporter rows", "err", err)
+		return false
+	}
+	r.log.Info("  exporter rows", "pods", c.Pods, "rows", c.Rows, "missing", c.Missing, "stale", c.Stale,
+		"wrongWorkload", c.WrongWorkload, "invalid", c.Invalid, "duplicate", c.Duplicate)
+	return c.isClean()
+}
+
+// isQueueEmpty reports whether the workqueues of one exporter Pod are scraped and empty.
+func (r *Runner) isQueueEmpty(ctx context.Context, exporterPod string) bool {
+	selector := fmt.Sprintf(`job=%q,pod=%q`, r.cfg.Exporter.Name, exporterPod)
 	series, err1 := r.value(ctx, "count(workqueue_depth{"+selector+"})")
 	depth, err2 := r.value(ctx, "sum(workqueue_depth{"+selector+"})")
 	return errors.Join(err1, err2) == nil && series > 0 && depth == 0
 }
 
-// exporterSettled reports whether the newest exporter Pod is scraped, has empty
-// queues and has a row for every load Pod. Series of a Pod replaced moments ago
-// can still match, so every check names the current Pod.
-func (r *Runner) exporterSettled(ctx context.Context) bool {
+// isExporterSettled reports whether every planned load Pod is Running and the
+// newest exporter Pod is scraped, has empty queues and has a correct row for
+// every live load Pod. Series of a Pod replaced moments ago can still be in
+// Prometheus, so every check names the current Pod.
+func (r *Runner) isExporterSettled(ctx context.Context) bool {
+	if !r.isLoadRunning(ctx) {
+		return false
+	}
 	pod, err := newestPod(ctx, r.kube, r.cfg.Exporter)
-	return err == nil && r.queuesEmpty(ctx, pod) && r.rowsMatch(pod)(ctx)
+	return err == nil && r.isQueueEmpty(ctx, pod) && r.hasCorrectRowsFrom(ctx, pod)
 }
 
 // value is the first value of an instant query now, or 0 when it has no result.
@@ -608,12 +664,14 @@ func (r *Runner) snapshot(ctx context.Context, label string) {
 	}
 	live, err := r.profiler.Snapshot(ctx, label)
 	if err != nil {
-		r.log.Warn("  pprof snapshot failed (ignored)", "label", label, "err", err)
-		return
+		r.log.Warn("  pprof snapshot incomplete (ignored)", "label", label, "err", err)
 	}
-	r.rec.LiveHeap[label] = live
-	r.save()
-	r.log.Info("  pprof: saved profiles", "label", label, "liveHeap", live)
+	// The heap reading is valid even when an allocs or goroutine capture failed.
+	if live > 0 {
+		r.rec.LiveHeap[label] = live
+		r.save()
+		r.log.Info("  pprof: saved profiles", "label", label, "liveHeap", live)
+	}
 }
 
 func (r *Runner) cpuProfile(ctx context.Context, label string, d time.Duration) {

@@ -45,14 +45,31 @@ Each `make loadtest-run` installs the runner chart with a new `run.id`. That
 creates the Job `loadtest-<tier>-<time>`, and Helm removes the Job of the previous
 run. `run.sh` follows the Job log, copies the run from the results volume to
 `results/<tier>-<time>/` with a short-lived Pod, and exits 1 when the Job failed,
-for example on a failed budget.
+for example on a failed budget, and 2 when the results could not be copied. Those
+stay on the volume until `make loadtest-down`.
 
 ## Existing cluster
 
 `CLUSTER_MODE=existing` uses the current kubectl context, for example a kind
 cluster on a VM. The scripts copy that context to
-`~/.kube/loadtest-<context>.kubeconfig`, so a context switch in another terminal
-does not move a run.
+`~/.kube/loadtest-<context>-<hash>.kubeconfig`, so a context switch in another
+terminal does not move a run.
+
+The scale test touches only what it owns:
+
+- Each Helm release it installs (`karta`, the monitoring release and the runner
+  chart) carries the label `loadtest.karta/owned=true`. up.sh stops when a
+  release of the same name exists without it, and down.sh removes only labeled
+  releases.
+- The fake nodes are named `loadtest-kwok-<n>` and labeled
+  `loadtest.karta/node=true`, and the load selects that label, so it never lands
+  on fake nodes of the cluster's own. Helm refuses to take over a node or a
+  stage of the same name.
+- A KWOK the cluster already runs is reused as is. up.sh stops when it has the
+  stage `pod-complete`, which would complete the load's Job Pods, instead of
+  removing that stage.
+- down.sh waits for the load namespaces to empty before it removes KWOK, so KWOK
+  finishes the fake Pods. It keeps the JobSet and LWS operators.
 
 ```sh
 make loadtest-image CLUSTER_MODE=existing        # build both images for linux/amd64, import them into each real node via kubectl
@@ -112,11 +129,11 @@ up.sh removes the upstream `pod-complete` stage.
 | Phase | What happens | Measured |
 | --- | --- | --- |
 | create | delete the load of an earlier run, then create the roots at `test.create.qps` | time to create |
-| sync | wait for every load Pod, then for a row for every Pod | rows after Pods |
+| sync | wait until every planned load Pod is Running, then for a correct row for every Pod | rows after Pods |
 | steady | no change for `test.phases.steady` | memory, scrape time, API requests |
 | churn | each cycle replaces `test.phases.churn.percent` of the roots and fails `test.phases.churn.failPercent` of Running Pods | API requests during churn |
-| drain | wait until the queues are empty and the rows match | time to drain |
-| recover | restart the exporter, wait for rows from the new Pod | time to recover |
+| drain | wait until every planned Pod is Running again, the queues are empty and every row is correct | time to drain |
+| recover | restart the exporter, wait for correct rows from the new Pod | time to recover |
 
 Churn deletes roots with background cascade and creates them again from their
 template under new names (`-c<cycle>`), so a copy never waits for the old children
@@ -124,10 +141,19 @@ to be collected. A failed Pod gets the annotation `loadtest.karta/fail=true`, an
 the KWOK stage in `chart/files/pod-fail-stage.yaml` moves it to Failed. Its
 controller replaces it.
 
+A correct row is checked by UID, not by count. For every live load Pod, the
+runner follows the controller owner references to the workload root, and
+requires exactly one `dsx_workload_pod_info` row from the current exporter Pod
+with that `pod_uid`, that `workload_uid` and `observation_valid="true"`. A row for
+a Pod that no longer exists fails the check too. Rows of an exporter Pod replaced
+moments ago do not count. Pods whose owner the garbage collector is removing are
+left out until they are gone.
+
 `test.phases.start=steady` or `churn` reuses the workloads of an earlier run. The
-run first waits until the newest exporter Pod is scraped, has empty queues and has
-a row for every load Pod, so the steady phase never includes a startup sync after
-`make loadtest-up` restarts the exporter.
+run first waits until every planned Pod is Running and the newest exporter Pod is
+scraped, has empty queues and has a correct row for every load Pod, so the steady
+phase never includes a startup sync after `make loadtest-up` restarts the
+exporter.
 
 The sync and recover times have the resolution of the scrape interval (30s) plus
 the 15s poll.

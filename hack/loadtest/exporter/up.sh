@@ -37,11 +37,14 @@ install_kwok() {
     -o jsonpath='{.metadata.name}|{.metadata.labels.loadtest\.karta/installed}')" ||
     die "cannot read kube-system/kwok-controller; retry when the API server answers"
   if [ -n "${existing}" ] && [ "${existing#*|}" != "true" ]; then
-    # A KWOK the cluster already runs is reused as is; only the stages change: Job
-    # Pods must stay Running. The runner chart adds the fail stage.
+    # A KWOK the cluster already runs is reused as is. Its stages are the cluster's:
+    # with pod-complete, Job Pods complete and the load shrinks, and removing that
+    # stage would change the cluster's other fake Pods too.
+    if [ -n "$(kubectl get stage pod-complete --ignore-not-found -o name)" ]; then
+      die "the cluster's own KWOK has the stage pod-complete, which completes the load's Job Pods; run the scale test on a disposable cluster"
+    fi
     log "reusing the KWOK controller already in the cluster ($(kubectl -n kube-system get deploy/kwok-controller \
       -o jsonpath='{.spec.template.spec.containers[0].image}'))"
-    kubectl delete stage pod-complete --ignore-not-found >/dev/null
     return
   fi
   log "KWOK ${KWOK_VERSION}"
@@ -68,8 +71,9 @@ install_monitoring() {
     log "reusing the Prometheus operator of ${existing}"
   fi
   log "kube-prometheus-stack ${version}: release ${MONITORING_RELEASE} in ${MONITORING_NAMESPACE}"
+  claim_release "${MONITORING_RELEASE}" "${MONITORING_NAMESPACE}"
   helm upgrade -i "${MONITORING_RELEASE}" oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
-    --version "${version}" -n "${MONITORING_NAMESPACE}" --create-namespace \
+    --version "${version}" -n "${MONITORING_NAMESPACE}" --create-namespace --labels "${OWNED_LABEL}=true" \
     -f "${LOADTEST_DIR}/monitoring/values.yaml" --set "grafana.enabled=${GRAFANA_ENABLED}" \
     --set "prometheusOperator.enabled=${operator}" --set "crds.enabled=${operator}" \
     --wait --timeout 15m >/dev/null
@@ -110,8 +114,10 @@ load_images() {
 install_exporter() {
   helm_values
   log "exporter: karta release in ${EXPORTER_NAMESPACE}, tier ${TIER}"
+  # An existing karta release is the cluster's own: never upgrade or remove it.
+  claim_release karta "${EXPORTER_NAMESPACE}"
   helm upgrade -i karta "${REPO_ROOT}/charts/karta" -n "${EXPORTER_NAMESPACE}" --create-namespace \
-    -f "${LOADTEST_DIR}/exporter-values.yaml" "${HELM_VALUES[@]}" \
+    --labels "${OWNED_LABEL}=true" -f "${LOADTEST_DIR}/exporter-values.yaml" "${HELM_VALUES[@]}" \
     --set "exporter.image.repository=${EXPORTER_IMAGE%:*}" --set "exporter.image.tag=${EXPORTER_IMAGE##*:}" \
     --set "exporter.serviceMonitor.additionalLabels.release=${MONITORING_RELEASE}" >/dev/null
   # A config-only change keeps the Pod; a new image with the same tag needs a restart.
@@ -122,6 +128,18 @@ install_exporter() {
       grep -q ErrImageNeverPull && die "${EXPORTER_IMAGE} is not on the nodes; run make loadtest-image and follow it"
     die "the exporter did not become ready; see kubectl -n ${EXPORTER_NAMESPACE} describe deploy/${EXPORTER_NAME}"
   fi
+}
+
+# sync_node_capacity: helm upgrade keeps the stored status of an existing node,
+# so a changed test.scale.podsPerNode is patched into the KWOK nodes here.
+sync_node_capacity() {
+  local want node
+  want="$(helm get values "${RUNNER_RELEASE}" -n "${RUNNER_NAMESPACE}" --all -o json | jq -r '.test.scale.podsPerNode')"
+  for node in $(kubectl get nodes -l loadtest.karta/node=true \
+    -o jsonpath="{range .items[?(@.status.allocatable.pods!='${want}')]}{.metadata.name}{' '}{end}"); do
+    kubectl patch node "${node}" --subresource=status --type=merge \
+      -p "{\"status\":{\"allocatable\":{\"pods\":\"${want}\"},\"capacity\":{\"pods\":\"${want}\"}}}" >/dev/null
+  done
 }
 
 main() {
@@ -138,6 +156,7 @@ main() {
   install_exporter
   log "runner chart: KWOK nodes, fail stage, RBAC and config (release ${RUNNER_RELEASE} in ${RUNNER_NAMESPACE})"
   install_runner_chart --set "run.id="   # no Job: make loadtest-run starts one
+  sync_node_capacity
   log "ready. KUBECONFIG=${KUBECONFIG}"
   [ "${GRAFANA_ENABLED}" != "true" ] || log "dashboard: make loadtest-grafana"
   log "next: make loadtest-run TIER=${TIER}"

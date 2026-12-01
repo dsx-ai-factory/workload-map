@@ -110,7 +110,7 @@
   {
    "type": "stat",
    "title": "Exporter Pod rows",
-   "description": "dsx_workload_pod_info series in the load namespaces: Pods the exporter attributes to a workload.",
+   "description": "Distinct Pods with a dsx_workload_pod_info row in the load namespaces: Pods the exporter attributes to a workload.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -124,7 +124,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "count(dsx_workload_pod_info{namespace=~\"$ns\"})"
+     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0))"
     }
    ],
    "fieldConfig": {
@@ -179,7 +179,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "count(dsx_workload_pod_info{namespace=~\"$ns\"}) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
+     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
     }
    ],
    "fieldConfig": {
@@ -554,7 +554,7 @@
     },
     {
      "refId": "B",
-     "expr": "count(dsx_workload_pod_info{namespace=~\"$ns\"})",
+     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0))",
      "legendFormat": "Exporter Pod rows"
     }
    ],
@@ -656,12 +656,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "clamp_min(count(kube_pod_info{namespace=~\"$ns\"}) - count(dsx_workload_pod_info{namespace=~\"$ns\"}), 0)",
+     "expr": "clamp_min(count(kube_pod_info{namespace=~\"$ns\"}) - (count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)), 0)",
      "legendFormat": "Missing rows"
     },
     {
      "refId": "B",
-     "expr": "clamp_min(count(dsx_workload_pod_info{namespace=~\"$ns\"}) - count(kube_pod_info{namespace=~\"$ns\"}), 0)",
+     "expr": "clamp_min((count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)) - count(kube_pod_info{namespace=~\"$ns\"}), 0)",
      "legendFormat": "Stale rows"
     }
    ],
@@ -1335,12 +1335,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "count(dsx_workload_pod_info{namespace=~\"$ns\",observation_valid=\"false\"}) or vector(0)",
+     "expr": "count(dsx_workload_pod_info{namespace=~\"$ns\",observation_valid=\"false\"}) or on() (0 * (max(up{job=\"$job\"}) == 1))",
      "legendFormat": "Pod rows"
     },
     {
      "refId": "B",
-     "expr": "count(dsx_workload_status{namespace=~\"$ns\",observation_valid=\"false\"}) or vector(0)",
+     "expr": "count(dsx_workload_status{namespace=~\"$ns\",observation_valid=\"false\"}) or on() (0 * (max(up{job=\"$job\"}) == 1))",
      "legendFormat": "Workload rows"
     }
    ],

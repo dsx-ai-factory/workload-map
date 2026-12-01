@@ -22,13 +22,13 @@ kubelet:
     # KWOK nodes have no kubelet. Keep the scrape on the real kind nodes only.
     relabelings:
       - sourceLabels: [__meta_kubernetes_endpoint_address_target_name]
-        regex: kwok-node-.*
+        regex: loadtest-kwok-.*
         action: drop
       - sourceLabels: [__metrics_path__]
         targetLabel: metrics_path
     cAdvisorRelabelings:
       - sourceLabels: [__meta_kubernetes_endpoint_address_target_name]
-        regex: kwok-node-.*
+        regex: loadtest-kwok-.*
         action: drop
       - sourceLabels: [__metrics_path__]
         targetLabel: metrics_path

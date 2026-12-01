@@ -33,11 +33,19 @@ while load_left; do
 done
 # The runner release owns the KWOK nodes, the fail stage, the RBAC and the Job; the
 # results volume outlives it and goes with the namespace.
-helm uninstall "${RUNNER_RELEASE}" -n "${RUNNER_NAMESPACE}" --ignore-not-found
-kubectl delete ns "${RUNNER_NAMESPACE}" --wait=false --ignore-not-found
-helm uninstall karta -n "${EXPORTER_NAMESPACE}" --ignore-not-found
-helm uninstall "${MONITORING_RELEASE}" -n "${MONITORING_NAMESPACE}" --ignore-not-found
-kubectl delete ns "${MONITORING_NAMESPACE}" --wait=false --ignore-not-found
+# Only releases the scale test installed (OWNED_LABEL); a release of the same name
+# that the cluster already had stays, and so does its namespace.
+uninstall_owned() {
+  if is_owned_release "$1" "$2"; then
+    helm uninstall "$1" -n "$2"
+    [ -z "${3:-}" ] || kubectl delete ns "$2" --wait=false --ignore-not-found
+  elif [ -n "$(releases "$1" "$2")" ]; then
+    log "kept Helm release $2/$1: the scale test did not install it"
+  fi
+}
+uninstall_owned "${RUNNER_RELEASE}" "${RUNNER_NAMESPACE}" namespace
+uninstall_owned karta "${EXPORTER_NAMESPACE}"
+uninstall_owned "${MONITORING_RELEASE}" "${MONITORING_NAMESPACE}" namespace
 # Only a KWOK install that up.sh created; a KWOK the cluster already ran stays.
 if [ -n "$(kubectl -n kube-system get deploy/kwok-controller --ignore-not-found -o jsonpath='{.metadata.labels.loadtest\.karta/installed}')" ]; then
   kubectl delete -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK_VERSION}/kwok.yaml" --ignore-not-found

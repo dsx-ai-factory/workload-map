@@ -79,6 +79,7 @@ const (
 	PhaseReport  = "report"
 
 	MarkPodsCreated   = "podsCreated"
+	MarkSteadyEnd     = "steadyEnd"
 	MarkRowsSynced    = "rowsSynced"
 	MarkDrained       = "drained"
 	MarkExporterReady = "exporterReady"
@@ -150,6 +151,10 @@ func Build(ctx context.Context, rec *Record, q Querier, now time.Time) (*Report,
 	windowEnd := first(PhaseDrain, PhaseRecover, PhaseReport)
 	if hasSteady {
 		windowEnd = first(PhaseChurn, PhaseRecover, PhaseReport)
+		// The profiles after steady force a GC; the window ends before them.
+		if t, ok := rec.Marks[MarkSteadyEnd]; ok {
+			windowEnd = t
+		}
 	}
 	window := seconds(windowEnd.Sub(windowStart))
 	runEnd := first(PhaseReport)

@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -20,10 +21,12 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -123,10 +126,17 @@ data:
 	})
 })
 
-// portForward forwards a free local port to the exporter Service in namespace.
+// portForwardStartup bounds how long kubectl may take to report its first
+// forwarded address.
+const portForwardStartup = 30 * time.Second
+
+// portForward forwards a free local port to the exporter Service in namespace
+// and returns the address kubectl opened, IPv4 or IPv6.
 func portForward(namespace string) string {
 	GinkgoHelper()
 	cmd := exec.Command("kubectl", "port-forward", "-n", namespace, "service/dsx-workload-exporter", ":8080")
+	var stderr lockedBuffer
+	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(cmd.Start()).To(Succeed())
@@ -135,14 +145,59 @@ func portForward(namespace string) string {
 		_ = cmd.Wait()
 	})
 	output := bufio.NewReader(stdout)
-	line, err := output.ReadString('\n')
-	Expect(err).NotTo(HaveOccurred())
-	var port int
-	_, err = fmt.Sscanf(line, "Forwarding from 127.0.0.1:%d ->", &port)
-	Expect(err).NotTo(HaveOccurred(), "unexpected port-forward output %q", line)
+	type firstLine struct {
+		text string
+		err  error
+	}
+	read := make(chan firstLine, 1)
+	go func() {
+		text, err := output.ReadString('\n')
+		read <- firstLine{text, err}
+	}()
+	var line firstLine
+	select {
+	case line = <-read:
+	case <-time.After(portForwardStartup):
+		Fail(fmt.Sprintf("kubectl port-forward reported no address within %s; stderr: %s", portForwardStartup, stderr.String()))
+	}
+	Expect(line.err).NotTo(HaveOccurred(), "kubectl port-forward stopped before forwarding; stderr: %s", stderr.String())
+	address, err := forwardedAddress(line.text)
+	Expect(err).NotTo(HaveOccurred(), "stderr: %s", stderr.String())
 	// kubectl logs every forwarded connection; keep reading so it never blocks.
 	go func() { _, _ = io.Copy(io.Discard, output) }()
-	return fmt.Sprintf("127.0.0.1:%d", port)
+	return address
+}
+
+// forwardedAddress returns the local address in a kubectl port-forward line
+// such as "Forwarding from [::1]:41231 -> 8080".
+func forwardedAddress(line string) (string, error) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Forwarding from ")
+	address, _, found := strings.Cut(rest, " -> ")
+	if !ok || !found {
+		return "", fmt.Errorf("unexpected port-forward output %q", line)
+	}
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return "", fmt.Errorf("unexpected port-forward address in %q: %w", line, err)
+	}
+	return address, nil
+}
+
+// lockedBuffer collects a command's stderr while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func httpsGet(address, path string, roots *x509.CertPool) (string, error) {

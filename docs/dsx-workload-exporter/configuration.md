@@ -331,10 +331,11 @@ kubectl -n karta-system create secret generic otlp-auth \
 
 To verify a receiver signed by a private CA, set `tls.ca` to a `configMapKeyRef`
 or `secretKeyRef`. For mutual TLS, set `tls.clientSecret` to a
-`kubernetes.io/tls` Secret; the client certificate is read again for each new
-connection, so a renewed Secret is used without a restart. As with the serving
-certificate, new connections keep the last pair that loaded until both files
-hold a matching one.
+`kubernetes.io/tls` Secret; the client certificate is read again on each full
+TLS handshake, so a renewed Secret is used without a restart. As with the
+serving certificate, handshakes keep the last pair that loaded until both files
+hold a matching one, and a renewed certificate is used once its validity
+starts.
 
 An export that has not finished within `timeout`, retries included, is
 abandoned and logged as `OTLP metric delivery failed`. The next interval sends

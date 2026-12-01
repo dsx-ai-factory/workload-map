@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Key Features of Workload Map
 sidebar-title: Key Features
 description: Learn about the key features of NVIDIA Workload Map, including declarative workload definitions, a common status vocabulary, a catalog of pre-built definitions, and the kli CLI.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 Workload Map offers the following key features, grouped by what they help you do.
 
@@ -75,5 +74,5 @@ The `kli` command-line tool inspects workloads through their definitions. It sup
 
 ## Next Steps
 
-- To check what you need before you install, refer to [Prerequisites](../getting-started/prerequisites.mdx).
-- To see Workload Map work, follow the [Quickstart - CLI](../getting-started/quickstarts/quickstart-cli.mdx) or the [offline Go tutorial](../tutorials/quickstart/README.md).
+- To check what you need before you install, refer to [Prerequisites](../getting-started/prerequisites.md).
+- To see Workload Map work, follow the [Quickstart - CLI](../getting-started/quickstarts/quickstart-cli.md) or the [offline Go tutorial](../tutorials/quickstart/README.md).

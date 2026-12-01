@@ -1,21 +1,20 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Define a Workload Type
 sidebar-title: Define a Workload Type
 description: Learn how to write a Workload Map definition for a Kubernetes workload type, validate it, and apply it to a cluster.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
 A `Karta` definition describes the structure of a workload type: its root resource, the child resources and pods that it owns, where each pod template is stored, how to read the replica count, and how its status maps to a normalized phase. The CLI, the Karta Operator, and schedulers read this description to handle any workload type through the same API.
 
-Write a definition when the catalog has none for your workload type, or when you need to change how the catalog reads one. In this guide, you copy a catalog definition, adapt it to your workload type, validate it, and apply it to a cluster. If you have never written a definition, start with the [tutorial](../getting-started/tutorial-write-your-first-workload-definition.mdx), which builds one from scratch for a Kubernetes Job. For every field that a definition supports, refer to the [Workload Definition Spec](../reference/workload-definition-spec.mdx).
+Write a definition when the catalog has none for your workload type, or when you need to change how the catalog reads one. In this guide, you copy a catalog definition, adapt it to your workload type, validate it, and apply it to a cluster. If you have never written a definition, start with the [tutorial](../getting-started/tutorial-write-your-first-workload-definition.md), which builds one from scratch for a Kubernetes Job. For every field that a definition supports, refer to the [Workload Definition Spec](../reference/workload-definition-spec.md).
 
 ## Prerequisites
 
-- `kli` installed. For more information, refer to [Installation](../getting-started/installation.mdx#install-the-kli-cli).
+- `kli` installed. For more information, refer to [Installation](../getting-started/installation.md#install-the-kli-cli).
 - A cluster with the CRD of your workload type installed, and a running workload of that type to use as a reference.
-- The Karta Operator installed in that cluster, to apply the definition and verify it. For more information, refer to [Installation](../getting-started/installation.mdx#install-the-karta-operator). Writing and validating a definition need no operator.
+- The Karta Operator installed in that cluster, to apply the definition and verify it. For more information, refer to [Installation](../getting-started/installation.md#install-the-karta-operator). Writing and validating a definition need no operator.
 
 ## Gather the Workload Details
 
@@ -73,7 +72,7 @@ Select the rule that matches the field in which the workload reports its state:
 | A single phase or state field | `phaseDefinition` and `byPhase` | [NIMCache](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/catalog/apps-nvidia-com-nimcache-v1alpha1.yaml) |
 | Counts or other status fields | `byExpression` | [JobSet](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/catalog/jobset-x-k8s-io-jobset-v1alpha2.yaml) |
 
-Map a status only if the workload reports it, and use the condition types and fields that appear in the API of the workload. A condition type that the controller never sets passes validation but never matches. For the matching rules, refer to [Step 2 of the tutorial](../getting-started/tutorial-write-your-first-workload-definition.mdx#step-2-map-the-status).
+Map a status only if the workload reports it, and use the condition types and fields that appear in the API of the workload. A condition type that the controller never sets passes validation but never matches. For the matching rules, refer to [Step 2 of the tutorial](../getting-started/tutorial-write-your-first-workload-definition.md#step-2-map-the-status).
 
 ## Set the Pod Template and the Scale
 
@@ -152,7 +151,7 @@ childComponents:
         idPath: .metadata.labels["jobset.sigs.k8s.io/replicatedjob-name"]
 ```
 
-When the spec holds a map, use its keys as the instance names, for example `.spec.jobs | to_entries[] | .key`. To separate identical groups of the same structure, such as the groups of a LeaderWorkerSet, add a `replicaSelector`. For more information, refer to [Core Concepts](../about/core-concepts.mdx).
+When the spec holds a map, use its keys as the instance names, for example `.spec.jobs | to_entries[] | .key`. To separate identical groups of the same structure, such as the groups of a LeaderWorkerSet, add a `replicaSelector`. For more information, refer to [Core Concepts](../about/core-concepts.md).
 
 ## Set Optional Fields
 
@@ -191,7 +190,7 @@ The exit code reports the result:
 
 ## Check the Definition Against a Real Workload
 
-Validation does not show whether a jq path resolves against a real object, so a definition can pass validation and still extract nothing. The `karta-verify` tool runs the definition against a real custom resource, and it reports what it extracted. It needs no cluster. It is part of the `karta/sdk` module, so it needs a clone of the repository and Go. For more information, refer to [Prerequisites](../getting-started/prerequisites.mdx#go-library).
+Validation does not show whether a jq path resolves against a real object, so a definition can pass validation and still extract nothing. The `karta-verify` tool runs the definition against a real custom resource, and it reports what it extracted. It needs no cluster. It is part of the `karta/sdk` module, so it needs a clone of the repository and Go. For more information, refer to [Prerequisites](../getting-started/prerequisites.md#go-library).
 
 From the `karta/sdk` directory of the clone, run the tool with the definition and the manifest of a workload:
 
@@ -269,7 +268,7 @@ The Karta Operator rejects a second definition for the same group, version, and 
 
 ## Next Steps
 
-- To fix a validation error, refer to [Troubleshoot Definitions](../troubleshooting/troubleshoot-definitions.mdx).
-- To look up every field of a definition, refer to the [Workload Definition Spec](../reference/workload-definition-spec.mdx).
-- To find a definition to start from, refer to the [Catalog of Definitions](../reference/catalog-of-definitions.mdx).
-- To read a definition from your own code, refer to [How a Controller Uses Workload Map](build-a-controller/how-a-controller-uses-workload-map.mdx).
+- To fix a validation error, refer to [Troubleshoot Definitions](../troubleshooting/troubleshoot-definitions.md).
+- To look up every field of a definition, refer to the [Workload Definition Spec](../reference/workload-definition-spec.md).
+- To find a definition to start from, refer to the [Catalog of Definitions](../reference/catalog-of-definitions.md).
+- To read a definition from your own code, refer to [How a Controller Uses Workload Map](build-a-controller/how-a-controller-uses-workload-map.md).

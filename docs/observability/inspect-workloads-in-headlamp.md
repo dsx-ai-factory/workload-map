@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Inspect Workloads in Headlamp
 sidebar-title: Inspect Workloads in Headlamp
 description: Learn how to use the Workload Map plugin for Headlamp to list the workloads of any type in a cluster with a normalized status.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 [Headlamp](https://headlamp.dev) is an extensible Kubernetes UI. The Workload Map plugin adds a Workloads page to Headlamp. The page lists the workloads of every type that has a definition, in one table, with a normalized status.
 
@@ -106,6 +105,6 @@ If you edit `karta-wasm/main.go`, run `make karta-wasm` from the root of the rep
 
 ## Next Steps
 
-- To learn how the engine evaluates a definition, refer to [Core Concepts](../about/core-concepts.mdx).
-- To list the definitions that the plugin can use, refer to the [Catalog of Definitions](../reference/catalog-of-definitions.mdx).
-- To see the same information in a terminal, refer to [Inspect Workloads with the CLI](inspect-workloads-with-the-cli.mdx).
+- To learn how the engine evaluates a definition, refer to [Core Concepts](../about/core-concepts.md).
+- To list the definitions that the plugin can use, refer to the [Catalog of Definitions](../reference/catalog-of-definitions.md).
+- To see the same information in a terminal, refer to [Inspect Workloads with the CLI](inspect-workloads-with-the-cli.md).

@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: CLI Command Reference
 sidebar-title: CLI Command Reference
 description: Look up every command, option, environment variable, and exit code of the Workload Map kli CLI.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page lists every command and option of the `kli` CLI. For tasks that use these commands, refer to [Inspect Workloads with the CLI](../observability/inspect-workloads-with-the-cli.mdx).
+This page lists every command and option of the `kli` CLI. For tasks that use these commands, refer to [Inspect Workloads with the CLI](../observability/inspect-workloads-with-the-cli.md).
 
 ```text
 kli [command] [options]
@@ -177,7 +176,7 @@ Generates the autocompletion script for a shell. The shells are `bash`, `fish`, 
 kli completion [bash|fish|powershell|zsh]
 ```
 
-For how to load the script, refer to [Set Up Shell Completion](../observability/inspect-workloads-with-the-cli.mdx#set-up-shell-completion).
+For how to load the script, refer to [Set Up Shell Completion](../observability/inspect-workloads-with-the-cli.md#set-up-shell-completion).
 
 ## Global Options
 

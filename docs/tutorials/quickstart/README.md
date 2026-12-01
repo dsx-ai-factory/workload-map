@@ -94,7 +94,7 @@ Look for `schedulerName: volcano` in both replicated jobs and in the leader and 
 
 ## How the program finds the templates
 
-The program embeds [jobset.yaml](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/quickstart/jobset.yaml) and [lws.yaml](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/quickstart/lws.yaml). For each object it loads the corresponding definition from the [catalog](../../reference/catalog-of-definitions.mdx). The workload contains the values. The definition supplies the jq expressions that locate them.
+The program embeds [jobset.yaml](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/quickstart/jobset.yaml) and [lws.yaml](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/quickstart/lws.yaml). For each object it loads the corresponding definition from the [catalog](../../reference/catalog-of-definitions.md). The workload contains the values. The definition supplies the jq expressions that locate them.
 
 | Workload object | What its definition reads | Result for the sample |
 | --- | --- | --- |
@@ -113,5 +113,5 @@ The program reads the templates of each pod-bearing component with `GetPodTempla
 ## Next steps
 
 - Run the [Kind controller tutorial](../controller-runtime/README.md) to see updates reach a cluster.
-- [Write your first workload definition](../../getting-started/tutorial-write-your-first-workload-definition.mdx) to describe another workload type.
-- See [Use the Go Library](../../building-on-workload-map/build-a-controller/use-the-go-library.mdx) for the component API and the [Workload Definition Spec](../../reference/workload-definition-spec.mdx) for the supported mappings.
+- [Write your first workload definition](../../getting-started/tutorial-write-your-first-workload-definition.md) to describe another workload type.
+- See [Use the Go Library](../../building-on-workload-map/build-a-controller/use-the-go-library.md) for the component API and the [Workload Definition Spec](../../reference/workload-definition-spec.md) for the supported mappings.

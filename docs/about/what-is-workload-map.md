@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: What is Workload Map?
 sidebar-title: What is Workload Map?
 description: Learn what NVIDIA Workload Map is, the problem it solves, and how one definition of a workload's structure lets controllers, schedulers, and platforms work with any Kubernetes workload type.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 NVIDIA Workload Map is an open source project that describes the structure of a Kubernetes workload once, in a portable, declarative definition. Controllers, schedulers, and platforms use that definition to inspect, modify, and manage workloads of any type. You do not need to hard-code knowledge of each type, from a simple Deployment to a distributed PyTorchJob or a custom resource.
 
@@ -40,7 +39,7 @@ Workload Map provides the following:
 
 - The `Karta` CRD, which defines the structure of a workload type.
 - A Go library that evaluates the path expressions to interpret custom resource schemas. The library traverses the workload hierarchy to identify and group pods. It also applies optimization instructions such as gang scheduling, which places the pods of a distributed workload together.
-- A [catalog of pre-built and tested definitions](../reference/catalog-of-definitions.mdx) for common workload types, including JobSet, PyTorchJob, RayCluster, MPIJob, LeaderWorkerSet, KServe InferenceService, NVIDIA NIM, NVIDIA Dynamo, and Grove PodCliqueSet.
+- A [catalog of pre-built and tested definitions](../reference/catalog-of-definitions.md) for common workload types, including JobSet, PyTorchJob, RayCluster, MPIJob, LeaderWorkerSet, KServe InferenceService, NVIDIA NIM, NVIDIA Dynamo, and Grove PodCliqueSet.
 - The `kli` command-line tool, which inspects workloads through their definitions.
 
 ## Where Workload Map Fits

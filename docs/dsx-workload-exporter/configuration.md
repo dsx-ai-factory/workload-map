@@ -336,7 +336,7 @@ or `secretKeyRef`. For mutual TLS, set `tls.clientSecret` to a
 TLS handshake, so a renewed Secret is used without a restart. As with the
 serving certificate, handshakes keep the last pair that loaded until both files
 hold a matching one, and a renewed certificate is used once its validity
-starts.
+starts, never once it has expired.
 
 An export that has not finished within `timeout`, retries included, is
 abandoned and logged as `OTLP metric delivery failed`. The next interval sends

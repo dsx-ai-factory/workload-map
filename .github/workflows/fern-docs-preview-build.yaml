@@ -15,6 +15,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'v*'
     types: [opened, synchronize, reopened]
     paths:
       - 'docs/**'

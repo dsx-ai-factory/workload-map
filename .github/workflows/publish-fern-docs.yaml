@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 NVIDIA Corporation
 
-# Publishes the Fern documentation site when a release tag (vX.Y.Z) is pushed.
+# Publishes the Fern documentation site when a GitHub release is released.
 #
 # Only the highest vX.Y.Z tag in the repository is published. A patch tag on an
 # older release line, such as v0.4.2 after v0.5.1, is skipped with a notice.
@@ -15,9 +15,8 @@
 name: Publish Fern Docs
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+  release:
+    types: [released]
 
 permissions:
   contents: read
@@ -46,15 +45,15 @@ jobs:
       - name: Check that the tag is the latest release
         id: latest
         env:
-          TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
           latest=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
-          if [[ "$TAG" == "$latest" ]]; then
-            echo "Publishing $TAG, the latest release tag."
+          if [[ "$RELEASE_TAG" == "$latest" ]]; then
+            echo "Publishing $RELEASE_TAG, the latest release tag."
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::$TAG is not the latest release tag ($latest). The docs are not published."
+            echo "::notice::$RELEASE_TAG is not the latest release tag ($latest). The docs are not published."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -87,7 +86,7 @@ jobs:
         if: steps.latest.outputs.publish == 'true'
         env:
           FERN_TOKEN: ${{ secrets.FERN_TOKEN }}
-          PUBLISHED_REF: ${{ github.ref_name }}
+          PUBLISHED_REF: ${{ github.event.release.tag_name }}
         working-directory: ./fern
         run: |
           set -euo pipefail

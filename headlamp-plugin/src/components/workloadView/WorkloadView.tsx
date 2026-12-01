@@ -4,6 +4,7 @@
 import { Link, Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
+import MuiLink from '@mui/material/Link';
 import { useMemo } from 'react';
 import { useKartaDefinitions } from '../../hooks/useKartaDefinitions/useKartaDefinitions';
 import {
@@ -24,7 +25,17 @@ import type { WorkloadRef } from './workloadRoute';
 // some kinds are named with characters outside it.
 const PATH_UNSAFE = /[/\\?#%]|^\.\.?$/;
 
-function BackToWorkloads() {
+// In the drawer the table is already behind it, so going back closes the drawer
+// and leaves the table as it was. Navigating there would clear its filters and
+// leave the drawer open over it. The page has no table behind it, so it links.
+function BackToWorkloads({ onBack }: { onBack?: () => void }) {
+  if (onBack) {
+    return (
+      <MuiLink component="button" type="button" onClick={onBack}>
+        Back to workloads
+      </MuiLink>
+    );
+  }
   return <Link routeName="karta-workloads">Back to workloads</Link>;
 }
 
@@ -32,7 +43,14 @@ function BackToWorkloads() {
 // serves) before mounting the part that reads the workload, because a hook
 // cannot be called against a class that is not known yet. The page and the
 // drawer render this same view: only where the reference comes from differs.
-export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
+export function WorkloadView({
+  workload: ref,
+  onBack,
+}: {
+  workload: WorkloadRef;
+  // Set where the view is a drawer: closes it. Without it the view is a page.
+  onBack?: () => void;
+}) {
   const {
     definitions,
     loading: definitionsLoading,
@@ -79,7 +97,7 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
                 ref.version
               }).`}
           <br />
-          <BackToWorkloads />
+          <BackToWorkloads onBack={onBack} />
         </Alert>
       </SectionBox>
     );
@@ -100,7 +118,7 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
             ? `Discovery failed on cluster ${ref.cluster}: ${discoveryFailure}`
             : `Cluster ${ref.cluster} does not serve ${ref.kind}.`}
           <br />
-          <BackToWorkloads />
+          <BackToWorkloads onBack={onBack} />
         </Alert>
       </SectionBox>
     );
@@ -113,7 +131,7 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
           <AlertTitle>Invalid workload reference</AlertTitle>
           The workload name or namespace in the address contains characters that are not allowed.
           <br />
-          <BackToWorkloads />
+          <BackToWorkloads onBack={onBack} />
         </Alert>
       </SectionBox>
     );
@@ -132,6 +150,7 @@ export function WorkloadView({ workload: ref }: { workload: WorkloadRef }) {
       definition={definition}
       plural={servedKind.plural}
       namespaced={servedKind.namespaced}
+      onBack={onBack}
     />
   );
 }
@@ -143,6 +162,7 @@ interface WorkloadDetailProps {
   definition: Definition;
   plural: string;
   namespaced: boolean;
+  onBack?: () => void;
 }
 
 function WorkloadDetail({
@@ -152,6 +172,7 @@ function WorkloadDetail({
   definition,
   plural,
   namespaced,
+  onBack,
 }: WorkloadDetailProps) {
   const { group, version, kind } = definition.rootKind;
   const ResourceClass = useMemo(
@@ -159,19 +180,34 @@ function WorkloadDetail({
     [group, version, kind, plural, namespaced]
   );
 
-  // Watches the object, so the header follows it without a refresh.
-  const [item, error] = ResourceClass.useGet(name, namespaced ? namespace : undefined, {
+  // A list watch, not a get: the single-object watch ignores a re-created
+  // workload and keeps a deleted one, so the header would show the old UID and
+  // status. The list is matched by UID, so it drops the deleted object and
+  // picks the new one up. A namespace the cluster disallows is dropped from the
+  // request, which would list every namespace, so the match is checked here too.
+  const listResult = ResourceClass.useList({
     cluster,
+    namespace: namespaced ? namespace : undefined,
+    fieldSelector: `metadata.name=${name}`,
   });
+  const [items, error] = listResult;
+  const item = items?.find(
+    candidate =>
+      candidate.metadata?.name === name && (!namespaced || candidate.metadata?.namespace === namespace)
+  );
 
   const workload = item?.jsonData as Workload | undefined;
   const status = useWorkloadPhases(definition, workload);
 
+  if (!item && listResult.isLoading && !error) {
+    return <Loader title="Loading workload" />;
+  }
   // Both are a failed read, but they ask the user for different things: a
-  // missing workload is gone or mistyped, a denied one needs a permission.
-  if (error && !item) {
-    const forbidden = error.status === 401 || error.status === 403;
-    const notFound = error.status === 404;
+  // missing workload is gone or mistyped, a denied one needs a permission. A
+  // list that came back empty is a missing workload, not an error.
+  if (!item) {
+    const forbidden = error?.status === 401 || error?.status === 403;
+    const notFound = !error || error.status === 404;
     return (
       <SectionBox>
         <Alert severity={forbidden ? 'error' : 'warning'}>
@@ -190,20 +226,18 @@ function WorkloadDetail({
             ? `${kind} ${
                 namespace ? `${namespace}/` : ''
               }${name} does not exist on cluster ${cluster}. It may have been deleted.`
-            : error.message}
+            : error?.message}
           <br />
-          <BackToWorkloads />
+          <BackToWorkloads onBack={onBack} />
         </Alert>
       </SectionBox>
     );
-  }
-  if (!item) {
-    return <Loader title="Loading workload" />;
   }
 
   return (
     <WorkloadHeader
       workload={item}
+      cluster={cluster}
       definition={definition}
       plural={plural}
       phases={status.phases}

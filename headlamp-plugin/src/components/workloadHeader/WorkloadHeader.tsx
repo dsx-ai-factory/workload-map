@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Icon } from '@iconify/react';
-import { K8s } from '@kinvolk/headlamp-plugin/lib';
+import { K8s, Router } from '@kinvolk/headlamp-plugin/lib';
 import {
   DateLabel,
   Link,
@@ -10,20 +10,51 @@ import {
   ViewButton,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Chip from '@mui/material/Chip';
+import MuiLink from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { type Definition, KartaCR } from '../../lib/karta/definitions';
+import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
 
 export interface WorkloadHeaderProps {
-  // The live object, which carries the cluster and what the YAML view shows.
+  // The live object, which supplies what the YAML view shows.
   workload: any;
+  // From the workload reference: the object does not keep its cluster once a
+  // watch event rebuilds it, and the view is about one cluster only.
+  cluster: string;
   definition: Definition;
   // The plural that discovery reported, which names the workload's CRD.
   plural: string;
   phases: string[];
   statusError?: string;
+}
+
+// Headlamp's Link builds the cluster segment of the address from every selected
+// cluster ("east+west"), and the page it opens then reads the CRD from a cluster
+// of that name. The address is built for the workload's own cluster alone.
+function ClusterLink({
+  routeName,
+  params,
+  cluster,
+  children,
+}: {
+  routeName: string;
+  params: Record<string, string>;
+  cluster: string;
+  children: ReactNode;
+}) {
+  return (
+    <MuiLink
+      component={RouterLink}
+      to={Router.createRouteURL(routeName, { ...params, cluster })}
+    >
+      {children}
+    </MuiLink>
+  );
 }
 
 interface NativeResourceLinkProps {
@@ -44,31 +75,35 @@ function NativeResourceLink({ cluster, crd, namespace, name }: NativeResourceLin
     return null;
   }
   return (
-    <Link
+    <ClusterLink
       routeName="customresource"
       params={{ crd, namespace: namespace || '-', crName: name }}
-      activeCluster={cluster}
+      cluster={cluster}
     >
       Native resource
-    </Link>
+    </ClusterLink>
   );
 }
 
-// Linked only once the Karta CR has been read: a user who may read the
-// workload but not kartas.run.ai would otherwise land on Headlamp's error page.
+// Linked only once both the Karta CR and its CRD have been read: Headlamp's
+// custom resource page reads the CRD first, which is a separate permission, so
+// a user who may read the CR alone would land on its error page.
 function ClusterDefinitionName({ cluster, name }: { cluster: string; name: string }) {
   const [karta] = KartaCR.useGet(name, undefined, { cluster });
-  if (!karta) {
+  const [kartaCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet('kartas.run.ai', undefined, {
+    cluster,
+  });
+  if (!karta || !kartaCRD) {
     return <>{name}</>;
   }
   return (
-    <Link
+    <ClusterLink
       routeName="customresource"
       params={{ crd: 'kartas.run.ai', namespace: '-', crName: name }}
-      activeCluster={cluster}
+      cluster={cluster}
     >
       {name}
-    </Link>
+    </ClusterLink>
   );
 }
 
@@ -76,13 +111,15 @@ function ClusterDefinitionName({ cluster, name }: { cluster: string; name: strin
 // the title does not, so nothing is shown twice.
 export function WorkloadHeader({
   workload,
+  cluster,
   definition,
   plural,
   phases,
   statusError,
 }: WorkloadHeaderProps) {
   const { group, kind } = definition.rootKind;
-  const cluster: string = workload.cluster;
+  // The map opens with only some sources on and a link cannot change that, so
+  // a kind it would not show has no link.
   const name: string = workload.metadata.name;
   const namespace: string = workload.metadata.namespace ?? '';
   const uid: string | undefined = workload.metadata.uid;
@@ -129,8 +166,10 @@ export function WorkloadHeader({
               name={name}
             />
           )}
-          <ViewButton item={workload} />
-          {uid && (
+          <ViewButton
+            item={{ metadata: workload.metadata, jsonData: workload.jsonData, cluster } as any}
+          />
+          {uid && isShownOnMapByDefault(group, kind) && (
             <Link routeName="map" search={{ node: uid }} activeCluster={cluster}>
               Show in Map
             </Link>

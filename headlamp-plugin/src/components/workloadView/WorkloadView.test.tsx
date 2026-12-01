@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   useKartaDefinitions,
   useServedKinds,
-  useGet,
+  useList,
   makeWorkloadClass,
   evaluatePhases,
   headerProps,
@@ -15,7 +15,7 @@ const {
 } = vi.hoisted(() => ({
   useKartaDefinitions: vi.fn(),
   useServedKinds: vi.fn(),
-  useGet: vi.fn(),
+  useList: vi.fn(),
   makeWorkloadClass: vi.fn(),
   evaluatePhases: vi.fn(),
   headerProps: [] as any[],
@@ -51,8 +51,15 @@ const definition = {
   karta: { apiVersion: 'run.ai/v1alpha1', kind: 'Karta', metadata: { name: 'pytorchjob' } },
 };
 
-function item(resourceVersion = '1') {
-  return { jsonData: { metadata: { name: 'bert', resourceVersion } } };
+function item(resourceVersion = '1', uid = 'uid-1', name = 'bert', namespace: string | undefined = 'ml') {
+  const metadata = { name, namespace, uid, resourceVersion };
+  return { metadata, jsonData: { metadata } };
+}
+
+// What useList returns: the items and the error as a pair, and the loading
+// flag beside them.
+function list(items: any[] | null, error: any = null, isLoading = false) {
+  return Object.assign([items, error], { isLoading });
 }
 
 beforeEach(() => {
@@ -66,7 +73,7 @@ beforeEach(() => {
     name: 'bert',
   };
   makeWorkloadClass.mockReset();
-  makeWorkloadClass.mockReturnValue({ useGet });
+  makeWorkloadClass.mockReturnValue({ useList });
   useKartaDefinitions.mockReturnValue({
     definitions: [definition],
     loading: false,
@@ -79,7 +86,10 @@ beforeEach(() => {
     loading: false,
     error: null,
   });
-  useGet.mockReturnValue([item(), null]);
+  // The workload the view asks for, as the list would return it.
+  useList.mockImplementation(({ namespace, fieldSelector }: any) =>
+    list([item('1', 'uid-1', fieldSelector.replace('metadata.name=', ''), namespace)])
+  );
   evaluatePhases.mockResolvedValue(['Running']);
 });
 
@@ -93,7 +103,11 @@ describe('WorkloadView', () => {
     render(<WorkloadView workload={routeRef()} />);
 
     expect((await screen.findByTestId('header')).textContent).toBe('Running');
-    expect(useGet).toHaveBeenCalledWith('bert', 'ml', { cluster: 'prod' });
+    expect(useList).toHaveBeenCalledWith({
+      cluster: 'prod',
+      namespace: 'ml',
+      fieldSelector: 'metadata.name=bert',
+    });
     expect(makeWorkloadClass).toHaveBeenCalledWith(
       { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
       'pytorchjobs',
@@ -134,11 +148,15 @@ describe('WorkloadView', () => {
       'nodes',
       false
     );
-    expect(useGet).toHaveBeenCalledWith('node-1', undefined, { cluster: 'prod' });
+    expect(useList).toHaveBeenCalledWith({
+      cluster: 'prod',
+      namespace: undefined,
+      fieldSelector: 'metadata.name=node-1',
+    });
   });
 
   it('shows a loader while the workload is being read', () => {
-    useGet.mockReturnValue([null, null]);
+    useList.mockReturnValue(list(null, null, true));
 
     render(<WorkloadView workload={routeRef()} />);
 
@@ -146,7 +164,7 @@ describe('WorkloadView', () => {
   });
 
   it('reports a missing workload as not found', () => {
-    useGet.mockReturnValue([null, { status: 404, message: 'gone' }]);
+    useList.mockReturnValue(list([]));
 
     render(<WorkloadView workload={routeRef()} />);
 
@@ -155,7 +173,7 @@ describe('WorkloadView', () => {
   });
 
   it.each([401, 403])('reports a %i as access denied, apart from not found', status => {
-    useGet.mockReturnValue([null, { status, message: 'forbidden' }]);
+    useList.mockReturnValue(list(null, { status, message: 'forbidden' }));
 
     render(<WorkloadView workload={routeRef()} />);
 
@@ -164,7 +182,7 @@ describe('WorkloadView', () => {
   });
 
   it('reports any other failure with its message', () => {
-    useGet.mockReturnValue([null, { status: 500, message: 'boom' }]);
+    useList.mockReturnValue(list(null, { status: 500, message: 'boom' }));
 
     render(<WorkloadView workload={routeRef()} />);
 
@@ -173,7 +191,7 @@ describe('WorkloadView', () => {
   });
 
   it('keeps the header when a refresh fails after the workload was read', () => {
-    useGet.mockReturnValue([item(), { status: 500, message: 'boom' }]);
+    useList.mockReturnValue(list([item()], { status: 500, message: 'boom' }));
 
     render(<WorkloadView workload={routeRef()} />);
 
@@ -310,7 +328,7 @@ describe('WorkloadView', () => {
     rerender(<WorkloadView workload={routeRef()} />);
     expect(evaluatePhases).toHaveBeenCalledTimes(1);
 
-    useGet.mockReturnValue([item('2'), null]);
+    useList.mockReturnValue(list([item('2')]));
     rerender(<WorkloadView workload={routeRef()} />);
     await waitFor(() => expect(evaluatePhases).toHaveBeenCalledTimes(2));
   });
@@ -336,16 +354,35 @@ describe('WorkloadView', () => {
     );
 
     expect(screen.getByText('Invalid workload reference')).toBeTruthy();
-    expect(useGet).not.toHaveBeenCalled();
+    expect(useList).not.toHaveBeenCalled();
   });
 
-  // API objects always carry metadata, so this only guards partial data.
-  it('does not throw for an object without metadata', () => {
-    useGet.mockReturnValue([{ jsonData: {} }, null]);
+  // The list is read for one name, but a namespace the cluster disallows is
+  // dropped from the request, which then lists every namespace.
+  it('ignores a workload of the same name in another namespace', () => {
+    const other = item('1', 'uid-2');
+    other.metadata.namespace = 'other';
+    useList.mockReturnValue(list([other]));
 
     render(<WorkloadView workload={routeRef()} />);
 
+    expect(screen.getByText('Workload not found')).toBeTruthy();
+    expect(screen.queryByTestId('header')).toBeNull();
+  });
+
+  // The list drops a deleted object and adds a re-created one, which the
+  // single-object watch did not: it kept the deleted one.
+  it('shows not found while a deleted workload is gone, then the re-created one', () => {
+    const { rerender } = render(<WorkloadView workload={routeRef()} />);
     expect(screen.getByTestId('header')).toBeTruthy();
+
+    useList.mockReturnValue(list([]));
+    rerender(<WorkloadView workload={routeRef()} />);
+    expect(screen.getByText('Workload not found')).toBeTruthy();
+
+    useList.mockReturnValue(list([item('5', 'uid-2')]));
+    rerender(<WorkloadView workload={routeRef()} />);
+    expect(headerProps.slice(-1)[0].workload.metadata.uid).toBe('uid-2');
   });
 
   // A namespace and a name can repeat across kinds, so the kind is part of the
@@ -450,6 +487,28 @@ describe('WorkloadView', () => {
   });
 
   describe('the way back', () => {
+    // Navigating from the drawer would clear the table's filters and leave the
+    // drawer open over it, so there it closes the drawer instead.
+    it('closes the drawer instead of navigating when it is shown in one', () => {
+      useList.mockReturnValue(list([]));
+      const onBack = vi.fn();
+
+      render(<WorkloadView workload={routeRef()} onBack={onBack} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to workloads' }));
+
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('link', { name: 'Back to workloads' })).toBeNull();
+    });
+
+    it('is a link to the workloads page when it is shown as a page', () => {
+      useList.mockReturnValue(list([]));
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Back to workloads' })).toBeNull();
+    });
+
     it('is offered when no definition describes the kind', () => {
       useKartaDefinitions.mockReturnValue({
         definitions: [],
@@ -477,7 +536,7 @@ describe('WorkloadView', () => {
     });
 
     it('is offered when the workload cannot be read', () => {
-      useGet.mockReturnValue([null, { status: 404, message: 'gone' }]);
+      useList.mockReturnValue(list([]));
 
       render(<WorkloadView workload={routeRef()} />);
 

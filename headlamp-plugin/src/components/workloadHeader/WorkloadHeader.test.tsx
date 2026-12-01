@@ -8,11 +8,18 @@ const { useGet, kartaGet } = vi.hoisted(() => ({ useGet: vi.fn(), kartaGet: vi.f
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { ResourceClasses: { CustomResourceDefinition: { useGet } } },
+  Router: {
+    createRouteURL: (routeName: string, params: any) =>
+      `/c/${params.cluster}/${routeName}/${params.crd}/${params.namespace}/${params.crName}`,
+  },
+}));
+vi.mock('react-router-dom', () => ({
+  Link: ({ to, children }: any) => <a href={to}>{children}</a>,
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   SectionBox: ({ children }: any) => <div>{children}</div>,
   DateLabel: ({ date }: any) => <time>{date}</time>,
-  ViewButton: () => <button>YAML</button>,
+  ViewButton: ({ item }: any) => <button data-cluster={item.cluster}>YAML</button>,
   Link: ({ routeName, params, search, children }: any) => (
     <a href="/link" data-route={routeName} data-params={JSON.stringify(params ?? search)}>
       {children}
@@ -42,10 +49,9 @@ const metadata = {
   creationTimestamp: '2026-08-01T00:00:00Z',
 };
 
-// Shaped like a KubeObject: cluster and metadata are getters, but apiVersion
-// exists only in the raw object.
+// Shaped like a KubeObject rebuilt by a watch event: apiVersion exists only in
+// the raw object, and the cluster is gone.
 const workload = {
-  cluster: 'prod',
   metadata,
   jsonData: { apiVersion: 'kubeflow.org/v1', kind: 'PyTorchJob', metadata },
 };
@@ -54,9 +60,26 @@ function renderHeader(origin: 'cluster' | 'catalog' = 'cluster', phases = ['Runn
   return render(
     <WorkloadHeader
       workload={workload}
+      cluster="prod"
       definition={definition(origin)}
       plural="pytorchjobs"
       phases={phases}
+    />
+  );
+}
+
+function renderMapKind(group: string, kind: string) {
+  return render(
+    <WorkloadHeader
+      workload={workload}
+      cluster="prod"
+      definition={{
+        origin: 'catalog',
+        rootKind: { group, version: 'v1', kind },
+        karta: { apiVersion: 'run.ai/v1alpha1', kind: 'Karta', metadata: { name: 'x' } },
+      }}
+      plural="deployments"
+      phases={['Running']}
     />
   );
 }
@@ -65,7 +88,8 @@ beforeEach(() => {
   useGet.mockReset();
   kartaGet.mockReset();
   kartaGet.mockReturnValue([{ metadata: { name: 'pytorchjob' } }, null]);
-  useGet.mockReturnValue([{ metadata: { name: 'pytorchjobs.kubeflow.org' } }, null]);
+  // Every CRD is readable unless a test says otherwise.
+  useGet.mockImplementation((name: string) => [{ metadata: { name } }, null]);
 });
 
 describe('WorkloadHeader', () => {
@@ -96,17 +120,14 @@ describe('WorkloadHeader', () => {
     expect(meta.textContent).toContain('pytorchjob');
   });
 
-  it('links a cluster definition to its Karta CR page', () => {
+  // The address names the workload's cluster alone: with several clusters
+  // selected, Headlamp's own link would name them all ("east+west").
+  it('links a cluster definition to its Karta CR page on the workload cluster', () => {
     renderHeader('cluster');
 
     const link = screen.getByRole('link', { name: 'pytorchjob' });
 
-    expect(link.getAttribute('data-route')).toBe('customresource');
-    expect(JSON.parse(link.getAttribute('data-params')!)).toEqual({
-      crd: 'kartas.run.ai',
-      namespace: '-',
-      crName: 'pytorchjob',
-    });
+    expect(link.getAttribute('href')).toBe('/c/prod/customresource/kartas.run.ai/-/pytorchjob');
   });
 
   // A user who may read the workload but not kartas.run.ai would land on
@@ -123,6 +144,35 @@ describe('WorkloadHeader', () => {
     expect(screen.getByLabelText('Workload details').textContent).toContain('pytorchjob');
   });
 
+  // Headlamp's custom resource page reads the CRD before the CR, and that is
+  // its own permission: a user who may read the CR alone would get Forbidden.
+  it.each([
+    ['is denied', [null, { status: 403 }]],
+    ['has not loaded', [null, null]],
+  ])('leaves a cluster definition unlinked while its CRD %s', (_case, result) => {
+    useGet.mockImplementation((name: string) =>
+      name === 'kartas.run.ai' ? result : [{ metadata: { name } }, null]
+    );
+
+    renderHeader('cluster');
+
+    expect(screen.queryByRole('link', { name: 'pytorchjob' })).toBeNull();
+    expect(screen.getByLabelText('Workload details').textContent).toContain('pytorchjob');
+  });
+
+  // The two CRDs are separate permissions: the workload's own CRD missing says
+  // nothing about the Karta one.
+  it('still links the definition when only the workload CRD is missing', () => {
+    useGet.mockImplementation((name: string) =>
+      name === 'kartas.run.ai' ? [{ metadata: { name } }, null] : [null, { status: 404 }]
+    );
+
+    renderHeader('cluster');
+
+    expect(screen.getByRole('link', { name: 'pytorchjob' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
   // A catalog definition is not a CR on the cluster, so there is nothing to
   // open.
   it('leaves a catalog definition unlinked', () => {
@@ -132,19 +182,39 @@ describe('WorkloadHeader', () => {
     expect(screen.getByLabelText('Workload details').textContent).toContain('embedded catalog');
   });
 
-  it('links the native resource, the YAML and the Map', () => {
+  it('links the native resource and the YAML', () => {
     renderHeader();
 
     const native = screen.getByRole('link', { name: 'Native resource' });
+
+    expect(native.getAttribute('href')).toBe(
+      '/c/prod/customresource/pytorchjobs.kubeflow.org/ml/bert-training'
+    );
+    expect(screen.getByRole('button', { name: 'YAML' })).toBeTruthy();
+  });
+
+  // The map starts with its Workloads sources on and a link cannot switch
+  // another on, so a kind outside them would open a map without the workload.
+  it('links a kind the map shows by default to the map, selecting the workload', () => {
+    renderMapKind('apps', 'Deployment');
+
     const map = screen.getByRole('link', { name: 'Show in Map' });
 
-    expect(JSON.parse(native.getAttribute('data-params')!)).toEqual({
-      crd: 'pytorchjobs.kubeflow.org',
-      namespace: 'ml',
-      crName: 'bert-training',
-    });
     expect(JSON.parse(map.getAttribute('data-params')!)).toEqual({ node: 'uid-1' });
-    expect(screen.getByRole('button', { name: 'YAML' })).toBeTruthy();
+  });
+
+  it('has no map link for a kind the map does not show by default', () => {
+    renderHeader();
+
+    expect(screen.queryByRole('link', { name: 'Show in Map' })).toBeNull();
+  });
+
+  // After a watch event the object no longer carries its cluster, and Headlamp
+  // would fall back to the first selected one.
+  it('keeps the workload cluster for the Map link and the YAML view', () => {
+    renderHeader();
+
+    expect(screen.getByRole('button', { name: 'YAML' }).getAttribute('data-cluster')).toBe('prod');
   });
 
   it('omits the native link when the kind has no CRD on the cluster', () => {
@@ -161,6 +231,7 @@ describe('WorkloadHeader', () => {
     render(
       <WorkloadHeader
         workload={workload}
+        cluster="prod"
         definition={{
           origin: 'catalog',
           rootKind: { group: '', version: 'v1', kind: 'Pod' },

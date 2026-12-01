@@ -258,8 +258,9 @@ session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
 before `tls.key` does not interrupt scrapes. A renewed certificate whose
-validity starts later is served from that time. The exporter logs why it keeps
-the old pair. A standalone exporter sets both file paths instead:
+validity starts later is served from that time. One that has expired by then is
+never served. The exporter logs why it keeps the old pair. A standalone
+exporter sets both file paths instead:
 
 ```yaml
 metrics:

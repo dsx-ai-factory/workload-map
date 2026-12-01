@@ -19,8 +19,9 @@ import (
 
 // Reloader rereads its certificate and key files on every Certificate call.
 // It switches to a new pair only once both files hold it and its certificate
-// is valid, so a writer that replaces one file before the other, or installs a
-// certificate ahead of its start time, never breaks a handshake.
+// is valid, so a writer that replaces one file before the other, installs a
+// certificate ahead of its start time, or installs one that has expired, never
+// breaks a handshake.
 type Reloader struct {
 	certFile string
 	keyFile  string
@@ -33,11 +34,13 @@ type Reloader struct {
 	// cert is the pair served, parsed from file contents with digests sums.
 	cert *tls.Certificate
 	sums digests
-	// pending is a pair the files hold whose certificate is not valid yet. It
-	// replaces cert once it is, if the files still hold it then.
-	pending     *tls.Certificate
-	pendingFrom time.Time
-	pendingSums digests
+	// pending is a pair the files hold whose certificate is not valid: not yet,
+	// or no longer. It replaces cert while it is valid, if the files still hold
+	// it then, so an expired one never does.
+	pending      *tls.Certificate
+	pendingFrom  time.Time
+	pendingUntil time.Time
+	pendingSums  digests
 	// failed is the error for file contents with digests failedSums, so contents
 	// that do not parse are parsed again only once a file changes.
 	failed     error
@@ -51,8 +54,8 @@ type Reloader struct {
 type digests [2][sha256.Size]byte
 
 // New loads the pair once and fails when the files do not hold a usable pair.
-// The first pair is served even before its certificate is valid: there is no
-// earlier one to keep.
+// The first pair is served even when its certificate is not valid yet or has
+// expired: there is no earlier one to keep.
 func New(certFile, keyFile string) (*Reloader, error) {
 	r := &Reloader{certFile: certFile, keyFile: keyFile, log: slog.Default(), now: time.Now, parse: tls.X509KeyPair}
 	if err := r.reload(); err != nil {
@@ -87,8 +90,7 @@ func (r *Reloader) reload() error {
 		r.pending, r.noted = nil, ""
 		return nil
 	case r.pending != nil && sums == r.pendingSums:
-		r.promoteWhenValid()
-		return nil
+		return r.promoteWhenValid()
 	case r.failed != nil && sums == r.failedSums:
 		return r.failed
 	}
@@ -103,26 +105,31 @@ func (r *Reloader) reload() error {
 		r.cert, r.sums = &cert, sums
 		return nil
 	}
-	notBefore, err := certificateNotBefore(&cert)
+	leaf, err := certificateLeaf(&cert)
 	if err != nil {
 		r.failed = fmt.Errorf("parse certificate %s: %w", r.certFile, err)
 		r.failedSums = sums
 		return r.failed
 	}
-	r.pending, r.pendingFrom, r.pendingSums = &cert, notBefore, sums
-	r.promoteWhenValid()
-	return nil
+	r.pending, r.pendingFrom, r.pendingUntil, r.pendingSums = &cert, leaf.NotBefore, leaf.NotAfter, sums
+	return r.promoteWhenValid()
 }
 
-// promoteWhenValid serves the pending pair once its certificate is valid.
-func (r *Reloader) promoteWhenValid() {
-	if r.now().Before(r.pendingFrom) {
+// promoteWhenValid serves the pending pair while its certificate is valid, the
+// same NotBefore to NotAfter range, both inclusive, that x509 verification
+// accepts. Before that range it waits; after it, the pair is never served.
+func (r *Reloader) promoteWhenValid() error {
+	switch now := r.now(); {
+	case now.After(r.pendingUntil):
+		return fmt.Errorf("renewed certificate %s expired at %s", r.certFile, r.pendingUntil.UTC().Format(time.RFC3339))
+	case now.Before(r.pendingFrom):
 		r.note(slog.LevelInfo, "keeping the last loaded TLS certificate until the renewed one is valid",
 			"notBefore", r.pendingFrom.UTC().Format(time.RFC3339))
-		return
+		return nil
 	}
 	r.cert, r.sums, r.pending, r.noted = r.pending, r.pendingSums, nil, ""
 	r.log.Info("loaded a renewed TLS certificate", "certFile", r.certFile, "keyFile", r.keyFile)
+	return nil
 }
 
 // note logs why the files are not served, once for each reason in a row.
@@ -135,13 +142,9 @@ func (r *Reloader) note(level slog.Level, msg string, args ...any) {
 	r.log.Log(context.Background(), level, msg, append([]any{"certFile", r.certFile, "keyFile", r.keyFile}, args...)...)
 }
 
-func certificateNotBefore(cert *tls.Certificate) (time.Time, error) {
-	leaf := cert.Leaf
-	if leaf == nil {
-		var err error
-		if leaf, err = x509.ParseCertificate(cert.Certificate[0]); err != nil {
-			return time.Time{}, err
-		}
+func certificateLeaf(cert *tls.Certificate) (*x509.Certificate, error) {
+	if cert.Leaf != nil {
+		return cert.Leaf, nil
 	}
-	return leaf.NotBefore, nil
+	return x509.ParseCertificate(cert.Certificate[0])
 }

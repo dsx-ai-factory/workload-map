@@ -10,9 +10,9 @@ import (
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/tlskeypair"
 )
 
-// ServerTLSConfig serves the key pair in certFile and keyFile. Each new
-// connection checks the files again, so a renewed certificate is served without
-// a restart.
+// ServerTLSConfig serves the key pair in certFile and keyFile. Each full TLS
+// handshake checks the files again, so a renewed certificate is served without
+// a restart. A client that resumes a session keeps the certificate it verified.
 func ServerTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	pair, err := tlskeypair.New(certFile, keyFile)
 	if err != nil {

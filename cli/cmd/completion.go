@@ -218,7 +218,7 @@ func completeTypes(cmd *cobra.Command, prefix string) []string {
 }
 
 // completeNames offers the names of the workloads of typeToken in the namespace
-// get would search, matching prefix.
+// get would search, matching prefix and the -l/--selector already given.
 func completeNames(cmd *cobra.Command, typeToken, prefix string) []string {
 	look, _, err := resolveLookup(cmd, &getOptions{typeToken: typeToken})
 	if err != nil {
@@ -237,7 +237,9 @@ func completeNames(cmd *cobra.Command, typeToken, prefix string) []string {
 		namespace = ""
 	}
 
-	objects, err := list(cmd.Context(), look.dyn, mapping, namespace, &getOptions{chunkSize: defaultChunkSize})
+	// Only get has the flag; for describe the lookup fails and the selector stays empty.
+	selector, _ := cmd.Flags().GetString(flagSelector)
+	objects, err := list(cmd.Context(), look.dyn, mapping, namespace, &getOptions{chunkSize: defaultChunkSize, selector: selector})
 	if err != nil {
 		cobra.CompDebugln(err.Error(), true)
 		return nil

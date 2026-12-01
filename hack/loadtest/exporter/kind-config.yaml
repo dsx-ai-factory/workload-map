@@ -2,7 +2,7 @@
 # Copyright (c) 2026 NVIDIA Corporation
 #
 # Control plane sized for 10k and 50k fake Pods. KWOK nodes are API objects only, so
-# the one worker runs Prometheus, the operators, the runner and the exporter.
+# the one worker runs Prometheus, Grafana, the operators, the runner and the exporter.
 # The 150k tier needs a dedicated control plane; this file is not enough for it.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4

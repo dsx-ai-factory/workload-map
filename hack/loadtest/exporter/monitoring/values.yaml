@@ -52,4 +52,9 @@ prometheus:
         cpu: 250m
         memory: 1Gi
 grafana:
-  enabled: false
+  enabled: true   # the chart generates the admin password into Secret <release>-grafana
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL

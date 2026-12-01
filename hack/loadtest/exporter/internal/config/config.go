@@ -27,6 +27,7 @@ type Config struct {
 	Phases          Phases     `json:"phases"`
 	Exporter        Exporter   `json:"exporter"`
 	Prometheus      Prometheus `json:"prometheus"`
+	Grafana         Grafana    `json:"grafana"`
 	Budgets         Budgets    `json:"budgets"`
 }
 
@@ -88,6 +89,15 @@ type Pprof struct {
 // Prometheus is the Prometheus that scrapes the exporter and the control plane.
 type Prometheus struct {
 	URL string `json:"url"`
+}
+
+// Grafana receives a phase annotation at the start of every phase. An empty URL
+// turns the annotations off. The admin credentials come from a Secret, as
+// kube-prometheus-stack generates them.
+type Grafana struct {
+	URL             string `json:"url"`
+	SecretNamespace string `json:"secretNamespace"`
+	SecretName      string `json:"secretName"`
 }
 
 // Budgets are the pass/fail limits of the report.
@@ -170,6 +180,8 @@ func (c Config) Validate() error {
 	case c.Plan().ExpectedPods == 0:
 		return fmt.Errorf("%w: %d Pods over %d namespaces plan no workload; raise scale.pods or lower scale.namespaces",
 			ErrInvalid, c.Scale.Pods, c.Scale.Namespaces)
+	case c.Grafana.URL != "" && (c.Grafana.SecretNamespace == "" || c.Grafana.SecretName == ""):
+		return fmt.Errorf("%w: grafana.url needs grafana.secretNamespace and grafana.secretName", ErrInvalid)
 	}
 	return nil
 }

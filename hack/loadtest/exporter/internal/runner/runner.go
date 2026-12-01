@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,13 +56,15 @@ type Runner struct {
 	// the configured one and not the rate of the runner's own reads.
 	load dynamic.Interface
 	// meta lists metadata only, for the owner chains of every load Pod.
-	meta     metadata.Interface
-	prom     report.Querier
-	profiler *Profiler
-	dir      string
-	rec      *report.Record
-	out      io.Writer
-	log      *slog.Logger
+	meta metadata.Interface
+	prom report.Querier
+	// annotations tracks Grafana markers posted in the background.
+	annotations sync.WaitGroup
+	profiler    *Profiler
+	dir         string
+	rec         *report.Record
+	out         io.Writer
+	log         *slog.Logger
 }
 
 // apiBackoff spaces the attempts of retryAPI; a variable so tests can shorten it.
@@ -108,6 +111,7 @@ func New(cfg config.Config, restCfg *rest.Config, prom report.Querier, dir strin
 // Run runs every configured phase, then writes the report. It returns
 // report.ErrBudget when a budget failed.
 func (r *Runner) Run(ctx context.Context) error {
+	defer r.annotations.Wait()
 	if err := os.MkdirAll(r.dir, 0o755); err != nil {
 		return fmt.Errorf("results directory: %w", err)
 	}
@@ -158,7 +162,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.snapshot(ctx, "recovered")
 	}
 
-	r.phase(report.PhaseReport)
+	r.phase(ctx, report.PhaseReport)
 	rep, err := report.Build(ctx, r.rec, r.prom, time.Now())
 	if err != nil {
 		return err
@@ -168,11 +172,24 @@ func (r *Runner) Run(ctx context.Context) error {
 	return err
 }
 
-// phase records the start of a phase.
-func (r *Runner) phase(name string) {
+// phase records the start of a phase and marks it on the Grafana dashboard.
+func (r *Runner) phase(ctx context.Context, name string) {
 	r.log.Info("phase " + name)
 	r.rec.Phases[name] = time.Now()
 	r.save()
+	if r.cfg.Grafana.URL == "" {
+		return
+	}
+	// A marker is best effort, and in the background: a slow Grafana must not add
+	// to the phase that starts here, such as the measured drain.
+	at := r.rec.Phases[name]
+	r.annotations.Go(func() {
+		err := annotate(context.WithoutCancel(ctx), r.kube, r.cfg.Grafana, at,
+			[]string{"karta-load", name}, name+" - tier "+r.cfg.Tier)
+		if err != nil {
+			r.log.Warn("  grafana annotation failed (ignored)", "err", err)
+		}
+	})
 }
 
 // mark records a point inside a phase.
@@ -205,7 +222,7 @@ func (r *Runner) checkNodes(ctx context.Context) error {
 
 // create removes the load of an earlier run, then creates the namespaces and every root.
 func (r *Runner) create(ctx context.Context) error {
-	r.phase(report.PhaseCreate)
+	r.phase(ctx, report.PhaseCreate)
 	if err := r.deleteLoadNamespaces(ctx); err != nil {
 		return err
 	}
@@ -328,7 +345,7 @@ func (r *Runner) deleteLoadNamespaces(ctx context.Context) error {
 }
 
 func (r *Runner) sync(ctx context.Context) error {
-	r.phase(report.PhaseSync)
+	r.phase(ctx, report.PhaseSync)
 	err := r.waitUntil(ctx, fmt.Sprintf("all %d load Pods Running", r.plan.ExpectedPods), r.isLoadRunning)
 	if err != nil {
 		return err
@@ -342,7 +359,7 @@ func (r *Runner) sync(ctx context.Context) error {
 }
 
 func (r *Runner) steady(ctx context.Context) error {
-	r.phase(report.PhaseSteady)
+	r.phase(ctx, report.PhaseSteady)
 	end := time.Now().Add(r.cfg.Phases.Steady.Duration)
 	// The CPU profile covers the last minute of steady, inside the phase.
 	const cpuWindow = time.Minute
@@ -367,7 +384,7 @@ func (r *Runner) churn(ctx context.Context) error {
 	if churn.Percent == 0 {
 		return nil
 	}
-	r.phase(report.PhaseChurn)
+	r.phase(ctx, report.PhaseChurn)
 	end := time.Now().Add(churn.Duration.Duration)
 	// The CPU profile covers the first cycle: its deletes, creates and failed Pods.
 	cpuDone := make(chan struct{})
@@ -394,7 +411,7 @@ func (r *Runner) churn(ctx context.Context) error {
 		}
 	}
 	r.rec.ChurnCycles = cycle
-	r.phase(report.PhaseDrain)
+	r.phase(ctx, report.PhaseDrain)
 	// Drained means the replacements exist too: every planned Pod Running, empty
 	// queues, and a correct row for every live Pod.
 	err := r.waitUntil(ctx, "all load Pods Running, empty exporter queues and correct rows", r.isExporterSettled)
@@ -517,7 +534,7 @@ func (r *Runner) failPods(ctx context.Context, cycle int) error {
 
 // recover restarts the exporter and waits until the new Pod has a row for every load Pod.
 func (r *Runner) recover(ctx context.Context) error {
-	r.phase(report.PhaseRecover)
+	r.phase(ctx, report.PhaseRecover)
 	deployments := r.kube.AppsV1().Deployments(r.cfg.Exporter.Namespace)
 	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{%q:%q}}}}}`,
 		restartedAt, time.Now().Format(time.RFC3339)))

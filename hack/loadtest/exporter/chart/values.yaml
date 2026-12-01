@@ -69,6 +69,12 @@ test:
       port: 6060
   prometheus:
     url: http://prometheus-operated.loadtest-monitoring.svc:9090
+  # Phase markers on the karta-load dashboard. An empty url turns them off
+  # (GRAFANA_ENABLED=false). The runner reads the admin password from the Secret.
+  grafana:
+    url: http://loadtest-grafana.loadtest-monitoring.svc
+    secretNamespace: loadtest-monitoring
+    secretName: loadtest-grafana
   # Pass/fail budgets. A failed budget fails the runner Job.
   budgets:
     sync: 2m                 # all load Pods exist -> every Pod has a row

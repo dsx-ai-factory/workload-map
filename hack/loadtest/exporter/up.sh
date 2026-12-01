@@ -3,7 +3,8 @@
 # Copyright (c) 2026 NVIDIA Corporation
 #
 # Provision the scale test cluster: kind with raised control-plane limits, the KWOK
-# controller, kube-prometheus-stack, the JobSet and LWS operators, the exporter
+# controller, kube-prometheus-stack with Grafana and the karta-load dashboard, the
+# JobSet and LWS operators, the exporter
 # built from this checkout (release karta), and the runner chart with the KWOK
 # nodes of the tier (release loadtest).
 # Usage: make loadtest-up TIER=10k|50k|150k|custom. See hack/loadtest/exporter/README.md.
@@ -76,9 +77,17 @@ install_monitoring() {
   claim_namespace "${MONITORING_NAMESPACE}"
   helm upgrade -i "${MONITORING_RELEASE}" oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
     --version "${version}" -n "${MONITORING_NAMESPACE}" --labels "${OWNED_LABEL}=true" \
-    -f "${LOADTEST_DIR}/monitoring/values.yaml" \
+    -f "${LOADTEST_DIR}/monitoring/values.yaml" --set "grafana.enabled=${GRAFANA_ENABLED}" \
     --set "prometheusOperator.enabled=${operator}" --set "crds.enabled=${operator}" \
     --wait --timeout 15m >/dev/null
+}
+
+# install_dashboard: the Grafana sidecar loads every ConfigMap labeled grafana_dashboard.
+install_dashboard() {
+  [ "${GRAFANA_ENABLED}" = "true" ] || return 0
+  kubectl -n "${MONITORING_NAMESPACE}" create configmap karta-load-dashboard \
+    --from-file=karta-load.json="${LOADTEST_DIR}/grafana/dashboard.json" --dry-run=client -o yaml |
+    kubectl label --local -f - grafana_dashboard=1 -o yaml | kubectl apply --server-side -f - >/dev/null
 }
 
 install_operators() {
@@ -133,6 +142,7 @@ main() {
   create_cluster
   install_kwok
   install_monitoring
+  install_dashboard
   install_operators
   load_images
   install_exporter
@@ -140,6 +150,7 @@ main() {
   install_runner_chart --set "run.id="   # no Job: make loadtest-run starts one
   sync_node_capacity
   log "ready. KUBECONFIG=${KUBECONFIG}"
+  [ "${GRAFANA_ENABLED}" != "true" ] || log "dashboard: make loadtest-grafana"
   log "next: make loadtest-run TIER=${TIER}"
 }
 

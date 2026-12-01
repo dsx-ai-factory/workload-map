@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: How a Controller Uses Workload Map
 sidebar-title: How a Controller Uses Workload Map
 description: Learn how a controller uses the Workload Map Go library to read and change any workload type with the same code.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 A controller is a program that watches objects in a Kubernetes cluster and reacts when they change. When a controller manages more than one workload type, it must know where each type stores its pods, its replica count, and its status. Workload Map moves that knowledge out of the controller code and into definitions, so the same code works for every workload type that has a definition.
 
@@ -57,7 +56,7 @@ The `karta/sdk` Go library reads a definition and a workload object, and exposes
 | Suspend and resume | The suspend and resume actions of a component, when the definition declares them. |
 | Build a workload tree | The full hierarchy of components, instances, and the normalized status. |
 
-The definition tells the library where each value is. The controller never contains a path such as `.spec.leaderWorkerTemplate.workerTemplate`. For the calls and their code, refer to [Use the Go Library](use-the-go-library.mdx).
+The definition tells the library where each value is. The controller never contains a path such as `.spec.leaderWorkerTemplate.workerTemplate`. For the calls and their code, refer to [Use the Go Library](use-the-go-library.md).
 
 ## Where Definitions Come From
 
@@ -84,5 +83,5 @@ There is no `switch` on the workload kind anywhere in the loop. The example cont
 ## Choose What to Read Next
 
 - To run the example controller on a local cluster, follow the [tutorial](../../tutorials/controller-runtime/README.md).
-- To write your own code against the library, refer to [Use the Go Library](use-the-go-library.mdx).
+- To write your own code against the library, refer to [Use the Go Library](use-the-go-library.md).
 - To make a running controller manage another workload type, refer to [Watch Another Workload Type](../../tutorials/controller-runtime/README.md#watch-another-workload-type).

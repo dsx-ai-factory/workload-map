@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Prerequisites for Workload Map
 sidebar-title: Prerequisites
 description: Learn what you need in place before you install the Workload Map Go library, the kli CLI, or the Karta Operator.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page lists the requirements for each Workload Map component: the Go library, the `kli` CLI, and the Karta Operator. The components are independent, so you can install any one of them without the others. Each component has its own section. To learn what each component does, refer to the [Components](../about/architecture-overview.mdx#components) table in the Architecture Overview.
+This page lists the requirements for each Workload Map component: the Go library, the `kli` CLI, and the Karta Operator. The components are independent, so you can install any one of them without the others. Each component has its own section. To learn what each component does, refer to the [Components](../about/architecture-overview.md#components) table in the Architecture Overview.
 
 ## Go Library
 
@@ -33,4 +32,4 @@ To run `kli` against a cluster, you also need a kubeconfig with read access to t
 - Permission to create a CustomResourceDefinition, a ClusterRole and its binding, and webhook configurations.
 - Pull access to two images: the Karta Operator image, `ghcr.io/dsx-ai-factory/workload-map/karta-operator`, and the CRD upgrader image, `registry.k8s.io/kubectl`. For a private registry, set `imagePullSecrets` in the chart values.
 - A network path from the Kubernetes API server to the Karta Operator webhook service.
-- cert-manager, only if you supply the webhook certificate yourself with cert-manager. The default certificate mode does not need it. For more information, refer to [Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.mdx).
+- cert-manager, only if you supply the webhook certificate yourself with cert-manager. The default certificate mode does not need it. For more information, refer to [Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.md).

@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Troubleshoot jq Paths
 sidebar-title: Troubleshoot jq Paths
 description: Find the cause and the fix for the errors that a jq path in a Workload Map definition can produce, and learn which jq constructs a definition does not allow.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-Every path in a definition is a [jq](https://jqlang.org/) expression. The errors on this page name the exact expression that failed, so search your definition for that string. For the other kinds of errors, refer to [Troubleshoot Definitions](troubleshoot-definitions.mdx).
+Every path in a definition is a [jq](https://jqlang.org/) expression. The errors on this page name the exact expression that failed, so search your definition for that string. For the other kinds of errors, refer to [Troubleshoot Definitions](troubleshoot-definitions.md).
 
 ## Find the Field That Failed
 
@@ -55,9 +54,9 @@ kubectl get <resource> -o json | jq '<expr>'
 
 The [jq playground](https://play.jqlang.org/) works as well, without leaving the browser.
 
-To check all the paths of a definition against a real workload, use `karta-verify`. It reports an expression that is valid but extracts nothing. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.mdx#check-the-definition-against-a-real-workload).
+To check all the paths of a definition against a real workload, use `karta-verify`. It reports an expression that is valid but extracts nothing. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md#check-the-definition-against-a-real-workload).
 
 ## Next Steps
 
-- To learn which object each path is evaluated against, refer to [Paths](../reference/workload-definition-spec.mdx#paths) in the Workload Definition Spec.
-- To fix a structure error, refer to [Troubleshoot Definitions](troubleshoot-definitions.mdx).
+- To learn which object each path is evaluated against, refer to [Paths](../reference/workload-definition-spec.md#paths) in the Workload Definition Spec.
+- To fix a structure error, refer to [Troubleshoot Definitions](troubleshoot-definitions.md).

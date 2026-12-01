@@ -1,20 +1,19 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Troubleshoot Definitions
 sidebar-title: Troubleshoot Definitions
 description: Find the cause and the fix for the validation errors that you can get when you write a Workload Map definition, and for the mistakes that pass validation but behave wrongly.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
 This page lists the errors that can occur when you write a definition, with the cause and the fix for each. The errors fall into the following groups:
 
 - Structure validation errors, which the validator reports. They are on this page.
-- jq path errors, which occur when a path fails to parse, compile, or run. For more information, refer to [Troubleshoot jq Paths](troubleshoot-jq-paths.mdx).
-- Accessor errors, which occur at runtime when code reads a definition that is missing a part, or when a pod cannot be matched to an instance. For more information, refer to [Troubleshoot the Go Library](troubleshoot-the-go-library.mdx).
+- jq path errors, which occur when a path fails to parse, compile, or run. For more information, refer to [Troubleshoot jq Paths](troubleshoot-jq-paths.md).
+- Accessor errors, which occur at runtime when code reads a definition that is missing a part, or when a pod cannot be matched to an instance. For more information, refer to [Troubleshoot the Go Library](troubleshoot-the-go-library.md).
 - Silent mistakes, which pass validation but produce wrong behavior. They are at the end of this page.
 
-If you are new to writing definitions, start with the [tutorial](../getting-started/tutorial-write-your-first-workload-definition.mdx). For the full field reference, refer to the [Workload Definition Spec](../reference/workload-definition-spec.mdx).
+If you are new to writing definitions, start with the [tutorial](../getting-started/tutorial-write-your-first-workload-definition.md). For the full field reference, refer to the [Workload Definition Spec](../reference/workload-definition-spec.md).
 
 ## Structure Validation Errors
 
@@ -62,7 +61,7 @@ The following mistakes pass validation but lead to a wrong status, missing pods,
 
 ## Still Stuck
 
-- Run through the validation checklist in [Step 4 of the tutorial](../getting-started/tutorial-write-your-first-workload-definition.mdx#step-4-validate-the-definition-and-see-it-work).
-- Compare your definition against the closest one in the [Catalog of Definitions](../reference/catalog-of-definitions.mdx).
-- Check the definition against a real workload with `karta-verify`. Validation does not show whether a jq path resolves against a real object. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.mdx#check-the-definition-against-a-real-workload).
+- Run through the validation checklist in [Step 4 of the tutorial](../getting-started/tutorial-write-your-first-workload-definition.md#step-4-validate-the-definition-and-see-it-work).
+- Compare your definition against the closest one in the [Catalog of Definitions](../reference/catalog-of-definitions.md).
+- Check the definition against a real workload with `karta-verify`. Validation does not show whether a jq path resolves against a real object. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md#check-the-definition-against-a-real-workload).
 - Run the offline example in the [Go library quickstart](../tutorials/quickstart/README.md) to see what the uniform API reads back.

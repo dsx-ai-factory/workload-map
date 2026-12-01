@@ -1,26 +1,25 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Helm Chart Values
 sidebar-title: Helm Chart Values
 description: Look up the values of the Workload Map Helm chart, with the default and the purpose of each value.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page lists the values of the `karta` Helm chart, which installs the Karta Operator and the `Karta` CRD. To install the chart, refer to [Installation](../getting-started/installation.mdx). To override a value, use `--set key=value` or `-f my-values.yaml` with `helm upgrade --install`.
+This page lists the values of the `karta` Helm chart, which installs the Karta Operator and the `Karta` CRD. To install the chart, refer to [Installation](../getting-started/installation.md). To override a value, use `--set key=value` or `-f my-values.yaml` with `helm upgrade --install`.
 
 ## Global and Karta Operator
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode: `off`, `on`, or `only`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.mdx). |
+| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode: `off`, `on`, or `only`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
 | `operator.enabled` | `true` | Set it to `false` to skip the Karta Operator workload. The webhook resources also depend on it. |
 | `fullnameOverride` | `""` | Overrides the names of the resources. You rarely need it. |
 | `replicaCount` | `1` | The number of Karta Operator replicas. Keep it at `1` unless `leaderElection.enabled` is `true`. Without leader election, multiple replicas would reconcile concurrently, and the chart fails to render if you set a value above `1` without leader election. |
 | `leaderElection.enabled` | `false` | When enabled, only the replica that holds the lease reconciles. This is an active and passive setup. The chart also creates a namespaced Role and RoleBinding for the lease object. |
 | `leaderElection.id` | `karta-operator.run.ai` | The name of the lease object. |
 | `logLevel` | `info` | The log level of the Karta Operator. |
-| `extraArgs` | `[]` | Extra flags that the chart appends after its default arguments. Use it to add flags without replacing the defaults. For the flags, refer to [Karta Operator Flags](karta-operator-flags.mdx). |
+| `extraArgs` | `[]` | Extra flags that the chart appends after its default arguments. Use it to add flags without replacing the defaults. For the flags, refer to [Karta Operator Flags](karta-operator-flags.md). |
 
 ## Image
 
@@ -49,7 +48,7 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 
 ## Webhook
 
-The webhook is the admission webhook that validates `Karta` definitions. For how the certificate modes work, refer to [Configure Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.mdx).
+The webhook is the admission webhook that validates `Karta` definitions. For how the certificate modes work, refer to [Configure Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.md).
 
 | Value | Default | Description |
 | --- | --- | --- |
@@ -61,7 +60,7 @@ The webhook is the admission webhook that validates `Karta` definitions. For how
 
 ## CRD Upgrader
 
-A job runs before each install and upgrade. It applies the CRD that the chart bundles with a server-side apply, so that `helm upgrade` rolls the schema forward. Helm itself never upgrades the `crds/` directory. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.mdx#how-the-crd-upgrader-job-behaves).
+A job runs before each install and upgrade. It applies the CRD that the chart bundles with a server-side apply, so that `helm upgrade` rolls the schema forward. Helm itself never upgrades the `crds/` directory. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md#how-the-crd-upgrader-job-behaves).
 
 | Value | Default | Description |
 | --- | --- | --- |

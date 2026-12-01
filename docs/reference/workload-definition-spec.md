@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Workload Definition Spec
 sidebar-title: Workload Definition Spec
 description: Look up every field of a Workload Map definition, the Karta resource, with its type, whether it is required, and what it does.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page describes every field of a Workload Map definition: its type, whether it is required, and what it does. A definition is a `Karta` resource in the `run.ai/v1alpha1` API. To write a definition, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.mdx).
+This page describes every field of a Workload Map definition: its type, whether it is required, and what it does. A definition is a `Karta` resource in the `run.ai/v1alpha1` API. To write a definition, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md).
 
 ## The Karta Resource
 
@@ -523,4 +522,4 @@ The Karta Operator also stamps the labels `karta.run.ai/group`, `karta.run.ai/ve
 
 ## Examples
 
-For complete definitions, refer to the [Catalog of Definitions](catalog-of-definitions.mdx).
+For complete definitions, refer to the [Catalog of Definitions](catalog-of-definitions.md).

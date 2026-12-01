@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Architecture Overview for Workload Map
 sidebar-title: Architecture Overview
 description: Learn how the components of NVIDIA Workload Map work together, from workload definitions and the Go library to the kli CLI, the Karta Operator, and the Headlamp plugin.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 Workload Map is designed around a thin, neutral contract. The structure of a workload is described once, in a definition, and every tool reads the same description. The tools do not need to know how each workload type lays out its pods, replicas, and status.
 
@@ -55,5 +54,5 @@ The following table shows where each part of Workload Map runs.
 
 ## Related Topics
 
-- [What is Workload Map?](what-is-workload-map.mdx)
-- [Key Features of Workload Map](key-features.mdx)
+- [What is Workload Map?](what-is-workload-map.md)
+- [Key Features of Workload Map](key-features.md)

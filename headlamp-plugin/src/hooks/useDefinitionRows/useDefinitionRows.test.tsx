@@ -21,8 +21,10 @@ interface Plan {
 
 const { clustersRef, plans, mounts } = vi.hoisted(() => ({
   clustersRef: { current: ['a'] as string[] },
-  plans: {} as Record<string, Plan>,
-  mounts: {} as Record<string, number>,
+  // No prototype, so a cluster named constructor or __proto__ is an ordinary key
+  // here as well.
+  plans: Object.create(null) as Record<string, Plan>,
+  mounts: Object.create(null) as Record<string, number>,
 }));
 
 vi.mock('../useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
@@ -98,6 +100,60 @@ beforeEach(() => {
 });
 
 describe('useDefinitionRows', () => {
+  // Cluster names come from the kubeconfig, so any string can be one.
+  describe('clusters named after inherited object properties', () => {
+    const names = ['constructor', 'toString', '__proto__'];
+    // Through a string, which the index signature types. Written as a property,
+    // TypeScript reads constructor as the built-in one.
+    const setPlan = (name: string, plan: Plan) => {
+      plans[name] = plan;
+    };
+    const mountsOf = (name: string) => mounts[name];
+
+    it('reads each as absent until it reports, then keeps its own state', async () => {
+      clustersRef.current = names;
+      for (const name of names) {
+        setPlan(name, { names: ['Pod'] });
+      }
+      const out = mount();
+      await act(async () => {});
+
+      expect(out.current.loading).toBe(false);
+      expect(out.current.rows?.map(row => row.id).sort()).toEqual(
+        names.map(name => `${name}/catalog/Pod`).sort()
+      );
+      expect([...out.current.discoveryByCluster.keys()].sort()).toEqual([...names].sort());
+      expect(out.current.failures).toEqual([]);
+      expect(out.current.hasKartaCRD).toBe(true);
+    });
+
+    it('waits for them instead of reading a function as their state', async () => {
+      clustersRef.current = ['constructor'];
+      setPlan('constructor', { silent: true });
+      const out = mount();
+      await act(async () => {});
+
+      expect(out.current.loading).toBe(true);
+      expect(out.current.rows).toBeNull();
+      expect(out.current.discoveryByCluster.has('constructor')).toBe(false);
+    });
+
+    it('counts a retry for each, and restarts only the one that failed', async () => {
+      clustersRef.current = names;
+      setPlan('constructor', { names: ['Pod'], error: new Error('forbidden') });
+      setPlan('toString', { names: ['Pod'] });
+      setPlan('__proto__', { names: ['Pod'] });
+      const out = mount();
+      await act(async () => {});
+      expect(out.current.failures.map(failure => failure.cluster)).toEqual(['constructor']);
+
+      setPlan('constructor', { names: ['Pod'] });
+      await act(async () => out.current.retry());
+      expect(names.map(name => mountsOf(name))).toEqual([2, 1, 1]);
+      expect(out.current.failures).toEqual([]);
+    });
+  });
+
   it('has no rows until every cluster has answered', async () => {
     clustersRef.current = ['a', 'b'];
     plans.a = { names: ['Pod'] };
@@ -172,7 +228,7 @@ describe('useDefinitionRows', () => {
     await act(async () => {});
     expect(out.current.loading).toBe(true);
     expect(out.current.rows?.map(row => row.id)).toEqual(['a/catalog/Pod']);
-    expect(out.current.discoveryByCluster.b).toBeUndefined();
+    expect(out.current.discoveryByCluster.has('b')).toBe(false);
   });
 
   it('reports every cluster that failed, even when it still has rows', async () => {
@@ -224,7 +280,7 @@ describe('useDefinitionRows', () => {
     expect(out.current.loading).toBe(true);
     expect(out.current.rows?.map(row => row.id)).toEqual(['a/catalog/Pod']);
     expect(out.current.failures).toEqual([]);
-    expect(Object.keys(out.current.discoveryByCluster)).toEqual(['a']);
+    expect([...out.current.discoveryByCluster.keys()]).toEqual(['a']);
   });
 
   it('restarts every cluster when nothing failed', async () => {
@@ -246,11 +302,11 @@ describe('useDefinitionRows', () => {
     await act(async () => {});
 
     const byCluster = out.current.discoveryByCluster;
-    expect(Object.keys(byCluster).sort()).toEqual(['a', 'b']);
-    expect(byCluster.a.failedGroupVersions).toEqual(new Set(['x/v1']));
-    expect(byCluster.a.loading).toBe(false);
-    expect(byCluster.b.failedGroupVersions.size).toBe(0);
-    expect(byCluster.b.loading).toBe(true);
+    expect([...byCluster.keys()].sort()).toEqual(['a', 'b']);
+    expect(byCluster.get('a')!.failedGroupVersions).toEqual(new Set(['x/v1']));
+    expect(byCluster.get('a')!.loading).toBe(false);
+    expect(byCluster.get('b')!.failedGroupVersions.size).toBe(0);
+    expect(byCluster.get('b')!.loading).toBe(true);
   });
 
   it('reports a discovery failure on its own, since the definitions loaded fine', async () => {
@@ -261,6 +317,67 @@ describe('useDefinitionRows', () => {
     expect(out.current.failures).toEqual([
       { cluster: 'a', scope: 'instances', error: new Error('apis down') },
     ]);
+  });
+
+  describe('lists behind the Instances column', () => {
+    const deployment = { group: 'apps', version: 'v1', kind: 'Deployment' };
+    const job = { group: 'batch', version: 'v1', kind: 'Job' };
+    const unavailable = Object.assign(new Error('unavailable'), { status: 503 });
+
+    it('turns a list that failed into one instances failure for its cluster', async () => {
+      clustersRef.current = ['a', 'b'];
+      plans.a = { names: ['Pod'] };
+      plans.b = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+      expect(out.current.failures).toEqual([]);
+
+      await act(async () => {
+        out.current.reportInstancesError('a', deployment, unavailable);
+        out.current.reportInstancesError('a', job, unavailable);
+      });
+      expect(out.current.failures).toHaveLength(1);
+      expect(out.current.failures[0]).toMatchObject({ cluster: 'a', scope: 'instances' });
+      expect(out.current.failures[0].error.message).toBe(
+        'Deployment, Job could not be listed: unavailable'
+      );
+      expect(isForbidden(out.current.failures[0].error)).toBe(false);
+
+      await act(async () => {
+        out.current.reportInstancesError('a', deployment, null);
+        out.current.reportInstancesError('a', job, null);
+      });
+      expect(out.current.failures).toEqual([]);
+    });
+
+    it('joins it to a discovery failure of the same cluster, and is no longer a refusal', async () => {
+      const refused = Object.assign(new Error('forbidden'), { status: 403 });
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'], discoveryError: refused };
+      const out = mount();
+      await act(async () => {});
+      expect(isForbidden(out.current.failures[0].error)).toBe(true);
+
+      await act(async () => out.current.reportInstancesError('a', deployment, unavailable));
+      expect(out.current.failures).toHaveLength(1);
+      expect(out.current.failures[0].error.message).toBe(
+        'forbidden; Deployment could not be listed: unavailable'
+      );
+      expect(isForbidden(out.current.failures[0].error)).toBe(false);
+    });
+
+    it('lets Retry reload the cluster whose list failed, and no other', async () => {
+      clustersRef.current = ['a', 'b'];
+      plans.a = { names: ['Pod'] };
+      plans.b = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+      await act(async () => out.current.reportInstancesError('b', deployment, unavailable));
+      expect(mounts).toMatchObject({ a: 1, b: 1 });
+
+      await act(async () => out.current.retry());
+      expect(mounts).toMatchObject({ a: 1, b: 2 });
+    });
   });
 
   it('reports group versions that did not answer', async () => {
@@ -301,9 +418,37 @@ describe('useDefinitionRows', () => {
     expect(isForbidden(byCluster.b)).toBe(false);
   });
 
-  it('keeps the definitions error when discovery failed too, and waits out discovery', async () => {
+  it('reports a definitions error and a discovery error of the same cluster together', async () => {
+    const denied = Object.assign(new Error('denied'), { status: 403 });
+    clustersRef.current = ['a'];
+    plans.a = { names: [], error: denied, discoveryError: new Error('apis down') };
+    const out = mount();
+    await act(async () => {});
+    expect(out.current.failures).toEqual([
+      { cluster: 'a', scope: 'definitions', error: denied },
+      { cluster: 'a', scope: 'instances', error: new Error('apis down') },
+    ]);
+  });
+
+  it('reports a group that did not answer beside a definitions error', async () => {
+    clustersRef.current = ['a'];
+    plans.a = { names: [], error: new Error('denied'), failedGroupVersions: ['x/v1'] };
+    const out = mount();
+    await act(async () => {});
+    expect(out.current.failures.map(failure => failure.scope)).toEqual([
+      'definitions',
+      'instances',
+    ]);
+  });
+
+  it('waits out discovery, so a cluster still discovering reports only its definitions error', async () => {
     clustersRef.current = ['a', 'b'];
-    plans.a = { names: [], error: new Error('denied'), discoveryError: new Error('apis down') };
+    plans.a = {
+      names: [],
+      error: new Error('denied'),
+      discoveryError: new Error('apis down'),
+      discoveryLoading: true,
+    };
     plans.b = { names: ['Pod'], discoveryError: new Error('apis down'), discoveryLoading: true };
     const out = mount();
     await act(async () => {});

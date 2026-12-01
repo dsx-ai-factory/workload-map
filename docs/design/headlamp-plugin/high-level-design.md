@@ -183,11 +183,11 @@ A detail page for a single workload, reached from the workloads table at `/karta
 
 A table listing every Karta definition that applies to the selected clusters, giving users visibility into which workload kinds are defined and their live instance counts. Each definition is one row per cluster.
 
-Columns: Name, Workload Kind, Components, Instances (live count), Ready, Age. Two more appear when they apply: Origin (catalog or cluster) when at least one selected cluster has the Karta CRD, and Cluster when more than one cluster is selected. Ready is hidden when no selected cluster has the CRD.
+Columns: Name, Workload Kind, Components, Instances (live count), Ready, Age. Two more appear when they apply: Origin (catalog or cluster) when at least one selected cluster has the Karta CRD, and Cluster when more than one cluster is selected. Ready is hidden when no selected cluster has the CRD. In that case every row is a catalog row, so the Origin column would repeat one value. The page says it once instead, in a line above the table: "Showing definitions from the embedded catalog".
 
 - Definitions list:
   1. Cluster definitions: the Karta CRs of the cluster, fetched via `useList()` from `@kinvolk/headlamp-plugin` for the `kartas.run.ai` CRD.
-  2. Catalog definitions: the embedded catalog (`docs/catalog/`) is always listed, whether or not the CRD is installed. A catalog definition and a cluster definition for the same workload kind are both shown. The Origin column tells them apart.
+  2. Catalog definitions: the embedded catalog (`docs/catalog/`) is always listed, whether or not the CRD is installed. A catalog definition and a cluster definition for the same workload kind are both shown. The Origin column tells them apart. When no selected cluster has the CRD, the Origin column is hidden and a line above the table states that the definitions come from the embedded catalog.
 - Components column: parsed directly from the Karta definition spec (no engine call needed).
 - Instances (live count): the number of root workloads of the definition's kind.
   - Discovery (`/apis`) tells which group/versions the cluster serves and supplies the plural name and scope of each kind.

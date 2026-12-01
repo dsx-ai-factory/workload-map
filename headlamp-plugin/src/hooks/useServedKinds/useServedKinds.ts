@@ -153,7 +153,9 @@ async function fetchResources(
   return { groupVersion, served, failed: false };
 }
 
-// Short, since an API group can be installed while the page is open.
+// Short, since an API group can be installed while the page is open, and so
+// can a CRD of a group that already answered: a requested kind it did not list
+// is asked about again on the same clock.
 const MISSING_GROUP_TTL_MS = 30_000;
 // A group that is listed but whose resources did not answer is retried on its
 // own, shorter clock.
@@ -177,6 +179,8 @@ interface DiscoveryCache {
   errors: Map<string, unknown>;
   pending: Map<string, Promise<void>>;
   asked: Set<string>;
+  // When each asked group/version's resources were last read.
+  askedAt: Map<string, number>;
   // Group/versions the cluster did not list, and when. Entries expire, since
   // the group may be installed later.
   missing: Map<string, number>;
@@ -193,6 +197,7 @@ function newCache(cluster: string): DiscoveryCache {
     errors: new Map(),
     pending: new Map(),
     asked: new Set(),
+    askedAt: new Map(),
     missing: new Map(),
   };
 }
@@ -247,7 +252,14 @@ export function useServedKinds(
   const lastAttempt = useRef(attempt);
 
   // The caller rebuilds its kinds array every render, so the effect keys off
-  // the group/versions it needs rather than the array's identity.
+  // the group/versions and kinds it needs rather than the array's identity.
+  const requestedKinds = [
+    ...new Set(
+      kinds.filter(kind => !!kind).map(kind => servedKindKey(kind.group, kind.version, kind.kind))
+    ),
+  ]
+    .sort()
+    .join(',');
   const requested = [
     ...new Set(kinds.filter(kind => !!kind).map(kind => groupVersionOf(kind.group, kind.version))),
   ]
@@ -290,27 +302,49 @@ export function useServedKinds(
     lastRun.current = { cluster, requested, recheck };
 
     if (cluster === '' || requested === '') {
-      // Nothing to ask: settle rather than wait on a request never made.
+      // Nothing to ask: settle rather than wait on a request never made. With
+      // nothing requested nothing is failing either, whatever the cache kept.
+      setFailedGroupVersions(new Set());
+      setGroupVersionErrors(new Map());
       setLoading(false);
       return;
     }
 
+    const wanted = requested.split(',');
     // Group/versions the cluster answered: resolved, or listed as not served.
+    // Failures are reported for the group/versions still requested only: the
+    // cache keeps the others, but a definition that is gone no longer fails.
     const publish = () => {
       if (!cancelled) {
         setServed(new Map(runCache.served));
-        setFailedGroupVersions(new Set(runCache.failed));
-        setGroupVersionErrors(new Map(runCache.errors));
+        setFailedGroupVersions(new Set([...runCache.failed].filter(gv => wanted.includes(gv))));
+        setGroupVersionErrors(new Map([...runCache.errors].filter(([gv]) => wanted.includes(gv))));
         setAnsweredGroupVersions(new Set([...runCache.asked, ...runCache.missing.keys()]));
       }
     };
 
-    const wanted = requested.split(',');
+    // A group that answered without a kind asked for may have gained its CRD
+    // since, which only reading its resources again can tell.
+    const requestedKindKeys = requestedKinds.split(',');
+    const lacksRequestedKind = (groupVersion: string) =>
+      requestedKindKeys.some(
+        key => key.slice(0, key.lastIndexOf('/')) === groupVersion && !runCache.served.has(key)
+      );
+    const kindRecheckAt = (groupVersion: string): number | undefined =>
+      runCache.asked.has(groupVersion) && lacksRequestedKind(groupVersion)
+        ? (runCache.askedAt.get(groupVersion) ?? 0) + MISSING_GROUP_TTL_MS
+        : undefined;
     const scheduleRecheck = () => {
       const expiries = wanted
         .map(groupVersion => runCache.missing.get(groupVersion))
         .filter(missingSince => missingSince !== undefined)
         .map(missingSince => missingSince + MISSING_GROUP_TTL_MS - Date.now());
+      for (const groupVersion of wanted) {
+        const at = kindRecheckAt(groupVersion);
+        if (at !== undefined) {
+          expiries.push(at - Date.now());
+        }
+      }
       if (wanted.some(groupVersion => runCache.failed.has(groupVersion))) {
         expiries.push(FAILED_GROUP_RETRY_MS);
       }
@@ -321,10 +355,10 @@ export function useServedKinds(
     const now = Date.now();
     const outstanding = wanted.filter(groupVersion => {
       const missingSince = runCache.missing.get(groupVersion);
-      return (
-        !runCache.asked.has(groupVersion) &&
-        (missingSince === undefined || now - missingSince >= MISSING_GROUP_TTL_MS)
-      );
+      const kindRecheck = kindRecheckAt(groupVersion);
+      return runCache.asked.has(groupVersion)
+        ? kindRecheck !== undefined && now >= kindRecheck
+        : missingSince === undefined || now - missingSince >= MISSING_GROUP_TTL_MS;
     });
     if (outstanding.length === 0) {
       publish();
@@ -342,6 +376,9 @@ export function useServedKinds(
       let request = runCache.groupVersions ?? requestGroupVersions(runCache, cluster);
       let groupVersions: Set<string>;
       let refreshFailed = false;
+      // Why the refresh failed, which a group it cannot vouch for inherits: a
+      // 403 is a refusal, not a fault.
+      let refreshError: unknown;
       try {
         groupVersions = await request.promise;
       } catch (err) {
@@ -352,6 +389,7 @@ export function useServedKinds(
         }
         groupVersions = runCache.lastGroupVersions;
         refreshFailed = true;
+        refreshError = err;
       }
       // An answer older than this run may predate an install, so refresh it
       // before treating the group as absent. Concurrent runs share the refresh.
@@ -366,8 +404,9 @@ export function useServedKinds(
             : requestGroupVersions(runCache, cluster);
         try {
           groupVersions = await request.promise;
-        } catch {
+        } catch (err) {
           refreshFailed = true;
+          refreshError = err;
         }
       }
 
@@ -387,6 +426,7 @@ export function useServedKinds(
               // immediate recheck, ahead of the failure retry clock.
               runCache.missing.delete(groupVersion);
               runCache.failed.add(groupVersion);
+              runCache.errors.set(groupVersion, refreshError);
             } else {
               runCache.failed.delete(groupVersion);
               runCache.errors.delete(groupVersion);
@@ -399,6 +439,12 @@ export function useServedKinds(
           runCache.missing.delete(groupVersion);
           const resolving = fetchResources(cluster, groupVersion).then(resolved => {
             runCache.pending.delete(groupVersion);
+            if (resolved.failed && runCache.asked.has(groupVersion)) {
+              // A refresh of a group that answered before: its earlier answer
+              // stays, and the next try waits out the clock again.
+              runCache.askedAt.set(groupVersion, Date.now());
+              return;
+            }
             if (resolved.failed) {
               // Retried on the next wave, rather than silence passing for an
               // answer.
@@ -410,6 +456,7 @@ export function useServedKinds(
             runCache.errors.delete(groupVersion);
             runCache.missing.delete(groupVersion);
             runCache.asked.add(groupVersion);
+            runCache.askedAt.set(groupVersion, Date.now());
             for (const [key, value] of resolved.served) {
               runCache.served.set(key, value);
             }
@@ -437,7 +484,7 @@ export function useServedKinds(
       });
 
     return cleanup;
-  }, [cluster, requested, recheck, attempt]);
+  }, [cluster, requested, requestedKinds, recheck, attempt]);
 
   // Changes identity only when one of the six does, so a caller can depend on
   // the object whole instead of naming each field.

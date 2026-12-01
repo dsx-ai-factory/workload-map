@@ -11,7 +11,9 @@ import { InstancesCell } from '../dataTable/cells/InstancesCell';
 import { StatusCell } from '../dataTable/cells/StatusCell';
 import { clusterColumn, matchesAnySelected } from '../dataTable/columns';
 import { SelectFilter } from '../dataTable/SelectFilter';
+import { TextFilter } from '../dataTable/TextFilter';
 import type { DefinitionRow } from './definitionRow';
+import { DefinitionRowsContext } from './DefinitionRowsContext';
 import { DiscoveryContext } from './DiscoveryContext';
 
 export interface DefinitionColumnsContext {
@@ -28,9 +30,16 @@ function DiscoveredInstances({ cluster, kind }: { cluster: string; kind: GroupVe
     <InstancesCell
       cluster={cluster}
       kind={kind}
-      discovery={kindDiscovery(discoveryByCluster[cluster], kind)}
+      discovery={kindDiscovery(discoveryByCluster.get(cluster), kind)}
     />
   );
+}
+
+// The label is what the column is keyed, sorted and filtered by, so a tooltip
+// that changes under the same label has to come from the current row instead.
+function ReadyCell({ row }: { row: DefinitionRow }) {
+  const rowsById = useContext(DefinitionRowsContext);
+  return <StatusCell items={[readyStatusItem((rowsById.get(row.id) ?? row).ready)]} />;
 }
 
 export function buildDefinitionColumns(
@@ -47,7 +56,7 @@ export function buildDefinitionColumns(
     filterVariant: 'multi-select',
     Filter: SelectFilter,
     filterFn: matchesAnySelected,
-    Cell: ({ row }) => <StatusCell items={[readyStatusItem(row.original.ready)]} />,
+    Cell: ({ row }) => <ReadyCell row={row.original} />,
     gridTemplate: 'min-content',
   };
 
@@ -55,6 +64,7 @@ export function buildDefinitionColumns(
     id: 'origin',
     header: 'Origin',
     accessorFn: row => row.origin,
+    Filter: TextFilter,
     gridTemplate: 'min-content',
   };
 
@@ -63,6 +73,7 @@ export function buildDefinitionColumns(
       id: 'name',
       header: 'Name',
       accessorFn: row => row.name,
+      Filter: TextFilter,
       gridTemplate: 'auto',
     },
     ...(context.showCluster ? [clusterColumn<DefinitionRow>()] : []),
@@ -71,6 +82,7 @@ export function buildDefinitionColumns(
       id: 'kind',
       header: 'Workload Kind',
       accessorFn: row => row.kind?.kind ?? '',
+      Filter: TextFilter,
       gridTemplate: 'auto',
     },
     {

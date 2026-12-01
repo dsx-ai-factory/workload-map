@@ -12,7 +12,7 @@ import {
 import { StatusCell } from '../dataTable/cells/StatusCell';
 import { clusterColumn, matchesAnySelected } from '../dataTable/columns';
 import { SelectFilter } from '../dataTable/SelectFilter';
-import { WorkloadNameFilter } from './WorkloadNameFilter';
+import { TextFilter } from '../dataTable/TextFilter';
 
 // Hidden by default, toggleable through the column picker.
 export const OPTIONAL_COLUMN_IDS = ['components'] as const;
@@ -25,7 +25,7 @@ export function buildWorkloadColumns(includeCluster: boolean): TableColumn<Workl
       id: 'workload',
       header: 'Workload',
       accessorFn: row => row.name,
-      Filter: WorkloadNameFilter,
+      Filter: TextFilter,
       // Plain text until the detail page lands: a link built now points at
       // nothing.
       gridTemplate: 'auto',

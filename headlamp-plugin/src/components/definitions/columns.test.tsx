@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MaterialReactTable, useMaterialReactTable } from 'material-react-table';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,9 @@ vi.mock('../dataTable/cells/StatusCell', () => ({
 vi.mock('../dataTable/SelectFilter', () => ({ SelectFilter: () => null }));
 
 import { servedKindKey } from '../../hooks/useServedKinds/useServedKinds';
+import { TextFilter } from '../dataTable/TextFilter';
 import { buildDefinitionColumns } from './columns';
+import { DefinitionRowsContext } from './DefinitionRowsContext';
 import { DiscoveryContext } from './DiscoveryContext';
 
 const ids = (hasKartaCRD: boolean, showCluster: boolean) =>
@@ -88,7 +90,7 @@ describe('instances column', () => {
     render(
       createElement(
         DiscoveryContext.Provider,
-        { value: discovery ? { c1: discovery as any } : {} },
+        { value: new Map(discovery ? [['c1', discovery as any]] : []) },
         column.Cell!({ row: { original } } as any) as any
       )
     );
@@ -156,7 +158,7 @@ describe('instances column', () => {
     render(
       createElement(
         DiscoveryContext.Provider,
-        { value: { other: { ...done, error: new Error('boom') } as any } },
+        { value: new Map([['other', { ...done, error: new Error('boom') } as any]]) },
         column.Cell!({ row: { original: row() } } as any) as any
       )
     );
@@ -170,11 +172,25 @@ describe('instances column', () => {
     // The same element on both renders, as a memoised table keeps it.
     const cell = column.Cell!({ row: { original: row() } } as any) as any;
     const view = (value: any) => createElement(DiscoveryContext.Provider, { value }, cell);
-    const { rerender } = render(view({}));
+    const { rerender } = render(view(new Map()));
     expect(instancesProps[instancesProps.length - 1].discovery).toEqual({ phase: 'loading' });
 
-    rerender(view({ c1: done as any }));
+    rerender(view(new Map([['c1', done as any]])));
     expect(instancesProps[instancesProps.length - 1].discovery).toEqual({ phase: 'missing' });
+  });
+
+  it('reads the discovery of a cluster named after an inherited object property as absent', () => {
+    const column = buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(
+      c => c.id === 'instances'
+    )!;
+    render(
+      createElement(
+        DiscoveryContext.Provider,
+        { value: new Map() },
+        column.Cell!({ row: { original: row({ cluster: 'constructor' }) } } as any) as any
+      )
+    );
+    expect(instancesProps[instancesProps.length - 1].discovery).toEqual({ phase: 'loading' });
   });
 
   it('uses the row key as its accessor value, so a memoised table re-renders the cell with it', () => {
@@ -256,9 +272,11 @@ describe('ready and age columns in a table', () => {
   function Table({
     sorting = [],
     columnFilters = [],
+    showColumnFilters = false,
   }: {
     sorting?: { id: string; desc: boolean }[];
     columnFilters?: { id: string; value: string[] }[];
+    showColumnFilters?: boolean;
   }) {
     const table = useMaterialReactTable({
       data: rows,
@@ -266,7 +284,7 @@ describe('ready and age columns in a table', () => {
         hasKartaCRD: true,
         showCluster: false,
       }) as any,
-      initialState: { sorting, columnFilters },
+      initialState: { sorting, columnFilters, showColumnFilters },
     });
     return createElement(MaterialReactTable, { table: table as any });
   }
@@ -275,6 +293,38 @@ describe('ready and age columns in a table', () => {
     Array.from(container.querySelectorAll('tbody tr')).map(
       row => row.querySelector('td')?.textContent
     );
+
+  it('uses the shared text filter for the text columns, and for no other', () => {
+    const columns = buildDefinitionColumns({ hasKartaCRD: true, showCluster: true });
+    expect(columns.filter(column => column.Filter === TextFilter).map(column => column.id)).toEqual(
+      ['name', 'origin', 'kind']
+    );
+  });
+
+  // The table's own text filter applies typed text after a debounce and does not
+  // cancel it on clear, so text typed just before the clear came back.
+  it.each([
+    ['Name', 'alpha'],
+    ['Origin', 'cluster'],
+    ['Workload Kind', 'Deployment'],
+  ])('clears the %s filter at once, even right after typing', (header, text) => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(createElement(Table, { showColumnFilters: true }));
+      const input = screen.getByPlaceholderText(`Filter by ${header}`) as HTMLInputElement;
+
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.click(within(input.closest('th')!).getByRole('button', { name: 'Clear filter' }));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(input.value).toBe('');
+      expect(shownNames(container)).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('sorts Ready with what needs attention first, not alphabetically', () => {
     const { container } = render(createElement(Table, { sorting: [{ id: 'ready', desc: false }] }));
@@ -327,6 +377,37 @@ describe('ready and age cells and accessors', () => {
     expect(statusCellProps[0].items).toEqual([
       expect.objectContaining({ label: 'Pending', status: 'warning' }),
     ]);
+  });
+
+  it('shows the tooltip of the current row, not of the row the cell first rendered', () => {
+    const stale = {
+      id: 'a/cluster/x',
+      ready: { state: 'stale', generation: 2, observedGeneration: 1 },
+    };
+    const current = {
+      id: 'a/cluster/x',
+      ready: { state: 'stale', generation: 3, observedGeneration: 1 },
+    };
+    const { rerender } = render(
+      createElement(
+        DefinitionRowsContext.Provider,
+        { value: new Map([[stale.id, stale]]) as any },
+        column('ready').Cell!({ row: { original: stale } } as any) as any
+      )
+    );
+    expect(statusCellProps[statusCellProps.length - 1].items[0].tooltip).toMatch(/1 of 2/);
+
+    // Same label, so the column value is unchanged and the table keeps the old
+    // row in the cell.
+    expect(accessor('ready', stale)).toBe(accessor('ready', current));
+    rerender(
+      createElement(
+        DefinitionRowsContext.Provider,
+        { value: new Map([[current.id, current]]) as any },
+        column('ready').Cell!({ row: { original: stale } } as any) as any
+      )
+    );
+    expect(statusCellProps[statusCellProps.length - 1].items[0].tooltip).toMatch(/1 of 3/);
   });
 
   it('shows a built-in definition as plain N/A, not as a dash', () => {

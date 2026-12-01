@@ -4,14 +4,22 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useListMock, makeClassMock } = vi.hoisted(() => {
+const { useListMock, makeClassMock, getAllowedNamespaces } = vi.hoisted(() => {
   const useListMock = vi.fn();
-  return { useListMock, makeClassMock: vi.fn(() => ({ useList: useListMock })) };
+  return {
+    useListMock,
+    makeClassMock: vi.fn(() => ({ useList: useListMock })),
+    getAllowedNamespaces: vi.fn(() => [] as string[]),
+  };
 });
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  K8s: { crd: { makeCustomResourceClass: makeClassMock } },
+  K8s: { crd: { makeCustomResourceClass: makeClassMock }, cluster: { getAllowedNamespaces } },
 }));
 
+import {
+  InstancesErrorContext,
+  type ReportInstancesError,
+} from '../../definitions/InstancesErrorContext';
 import { InstancesCell } from './InstancesCell';
 
 const kind = { group: 'apps', version: 'v1', kind: 'Deployment' };
@@ -25,6 +33,8 @@ describe('InstancesCell', () => {
   beforeEach(() => {
     useListMock.mockReset();
     makeClassMock.mockClear();
+    getAllowedNamespaces.mockReset();
+    getAllowedNamespaces.mockReturnValue([]);
   });
 
   it('waits for discovery without listing anything', () => {
@@ -90,6 +100,28 @@ describe('InstancesCell', () => {
     expect(useListMock).toHaveBeenCalledWith({ cluster: 'c', refetchInterval: 60_000 });
   });
 
+  it('shows a dash instead of a partial count when the cluster limits the namespaces', () => {
+    getAllowedNamespaces.mockReturnValue(['team-a']);
+    render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
+    const dash = screen.getByRole('button', { name: 'No count', description: /limits Headlamp/ });
+    expect(dash.textContent).toBe('-');
+    expect(getAllowedNamespaces).toHaveBeenCalledWith('c');
+    expect(useListMock).not.toHaveBeenCalled();
+  });
+
+  it('still counts a cluster-scoped kind when the cluster limits the namespaces', () => {
+    getAllowedNamespaces.mockReturnValue(['team-a']);
+    useListMock.mockReturnValue([[item(), item({ name: 'b' })], null]);
+    render(
+      <InstancesCell
+        cluster="c"
+        kind={{ group: 'milvus.io', version: 'v1beta1', kind: 'Milvus' }}
+        discovery={{ phase: 'served', served: { plural: 'milvuses', namespaced: false } }}
+      />
+    );
+    expect(screen.getByText('2')).toBeTruthy();
+  });
+
   it('shows zero instances as a plain 0', () => {
     useListMock.mockReturnValue([[], null]);
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
@@ -111,6 +143,54 @@ describe('InstancesCell', () => {
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByText('Error')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Error', description: 'boom' })).toBeTruthy();
+  });
+
+  describe('telling the page that a list failed', () => {
+    const served$ = { phase: 'served' as const, served };
+    const renderWith = (report: ReportInstancesError) =>
+      render(
+        <InstancesErrorContext.Provider value={report}>
+          <InstancesCell cluster="c" kind={kind} discovery={served$} />
+        </InstancesErrorContext.Provider>
+      );
+
+    it('reports a list that failed, and keeps showing the error in the cell', () => {
+      const error = { status: 503, message: 'unavailable' };
+      useListMock.mockReturnValue([null, error]);
+      const report = vi.fn<ReportInstancesError>();
+      renderWith(report);
+      expect(report).toHaveBeenCalledWith('c', kind, error);
+      expect(
+        screen.getByRole('button', { name: 'Error', description: 'unavailable' })
+      ).toBeTruthy();
+    });
+
+    it('does not report a refusal, which asking again cannot change', () => {
+      useListMock.mockReturnValue([null, { status: 403, message: 'forbidden' }]);
+      const report = vi.fn<ReportInstancesError>();
+      renderWith(report);
+      expect(report).not.toHaveBeenCalledWith('c', kind, expect.anything());
+    });
+
+    it('clears the report when the list recovers and when the cell goes away', () => {
+      useListMock.mockReturnValue([null, { status: 503, message: 'unavailable' }]);
+      const report = vi.fn<ReportInstancesError>();
+      const { rerender, unmount } = renderWith(report);
+      report.mockClear();
+
+      useListMock.mockReturnValue([[item()], null]);
+      rerender(
+        <InstancesErrorContext.Provider value={report}>
+          <InstancesCell cluster="c" kind={kind} discovery={served$} />
+        </InstancesErrorContext.Provider>
+      );
+      expect(report).toHaveBeenLastCalledWith('c', kind, null);
+      expect(screen.getByText('1')).toBeTruthy();
+
+      report.mockClear();
+      unmount();
+      expect(report).toHaveBeenCalledWith('c', kind, null);
+    });
   });
 
   it('builds the list class from the plural and scope discovery gave', () => {

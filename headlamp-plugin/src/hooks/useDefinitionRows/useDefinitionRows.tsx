@@ -3,6 +3,7 @@
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { buildDefinitionRow, type DefinitionRow } from '../../components/definitions/definitionRow';
+import type { ReportInstancesError } from '../../components/definitions/InstancesErrorContext';
 import { isForbidden } from '../../lib/karta/isForbidden';
 import { useClusters } from '../useClusters/useClusters';
 import {
@@ -24,11 +25,15 @@ export interface UseDefinitionRowsResult {
   // still show for them, since the embedded catalog survives a failed cluster
   // list.
   failures: { cluster: string; scope: FailureScope; error: Error }[];
-  discoveryByCluster: Record<string, ClusterDiscovery>;
+  // A Map, like the state behind it: a cluster named after an inherited object
+  // property, such as constructor, must read as absent until it reports.
+  discoveryByCluster: ReadonlyMap<string, ClusterDiscovery>;
   // Whether any selected cluster has the Karta CRD, which the Origin and Ready
   // columns depend on.
   hasKartaCRD: boolean;
   retry: () => void;
+  // For the Instances cells to say that a list of theirs failed.
+  reportInstancesError: ReportInstancesError;
   // Must be rendered: the per-cluster work lives in them.
   fetchers: ReactNode;
 }
@@ -38,12 +43,38 @@ export interface UseDefinitionRowsResult {
 // clusters each defining Deployment would otherwise collapse into one.
 export function useDefinitionRows(): UseDefinitionRowsResult {
   // One counter per cluster, so a retry restarts only the ones that failed.
-  const [attempts, setAttempts] = useState<Record<string, number>>({});
+  const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(new Map());
   const clusters = useClusters();
-  const [states, setStates] = useState<Record<string, ClusterDefinitions>>({});
+  const [states, setStates] = useState<ReadonlyMap<string, ClusterDefinitions>>(new Map());
+  // Lists the Instances cells could not read, by cluster and then by kind.
+  const [listErrors, setListErrors] = useState<
+    Map<string, Map<string, { name: string; error: Error }>>
+  >(new Map());
+  const reportInstancesError = useCallback<ReportInstancesError>((cluster, kind, error) => {
+    const key = `${kind.group}/${kind.version}/${kind.kind}`;
+    setListErrors(previous => {
+      const forCluster = previous.get(cluster);
+      if (!error ? !forCluster?.has(key) : forCluster?.get(key)?.error === error) {
+        return previous;
+      }
+      const next = new Map(previous);
+      const updated = new Map(forCluster);
+      if (error) {
+        updated.set(key, { name: kind.kind, error });
+      } else {
+        updated.delete(key);
+      }
+      if (updated.size > 0) {
+        next.set(cluster, updated);
+      } else {
+        next.delete(cluster);
+      }
+      return next;
+    });
+  }, []);
   const onState = useCallback(
     (cluster: string, state: ClusterDefinitions) =>
-      setStates(previous => ({ ...previous, [cluster]: state })),
+      setStates(previous => new Map(previous).set(cluster, state)),
     []
   );
 
@@ -51,10 +82,8 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   // again would show those old rows until its new fetcher reports.
   useEffect(() => {
     setStates(previous => {
-      const kept = Object.keys(previous).filter(cluster => clusters.includes(cluster));
-      return kept.length === Object.keys(previous).length
-        ? previous
-        : Object.fromEntries(kept.map(cluster => [cluster, previous[cluster]]));
+      const kept = [...previous].filter(([cluster]) => clusters.includes(cluster));
+      return kept.length === previous.size ? previous : new Map(kept);
     });
   }, [clusters]);
 
@@ -62,16 +91,19 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     () =>
       clusters.map(cluster => (
         <DefinitionsFetcher
-          key={`${cluster}:${attempts[cluster] ?? 0}`}
+          key={`${cluster}:${attempts.get(cluster) ?? 0}`}
           cluster={cluster}
-          attempt={attempts[cluster] ?? 0}
+          attempt={attempts.get(cluster) ?? 0}
           onState={onState}
         />
       )),
     [clusters, attempts, onState]
   );
 
-  const loading = clusters.some(cluster => !states[cluster] || states[cluster].loading);
+  const loading = clusters.some(cluster => {
+    const state = states.get(cluster);
+    return !state || state.loading;
+  });
 
   // Set once every cluster has answered, so a later retry or newly selected
   // cluster does not take the table back to its first-load state.
@@ -87,7 +119,7 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
       loading && !loadedOnce
         ? null
         : clusters.flatMap(cluster => {
-            const state = states[cluster];
+            const state = states.get(cluster);
             return !state || state.loading
               ? []
               : state.definitions.map(definition =>
@@ -97,44 +129,73 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     [loading, loadedOnce, clusters, states]
   );
 
-  const failures = useMemo(
-    () =>
-      clusters.flatMap((cluster): UseDefinitionRowsResult['failures'] => {
-        const state = states[cluster];
-        if (!state || state.loading) {
-          return [];
-        }
-        if (state.error) {
-          return [{ cluster, scope: 'definitions' as const, error: state.error }];
-        }
-        // A group that failed is only final once discovery stops asking.
-        if (state.discovery.loading) {
-          return [];
-        }
-        if (state.discovery.error) {
-          return [{ cluster, scope: 'instances' as const, error: state.discovery.error }];
-        }
-        const failedGroupVersions = [...state.discovery.failedGroupVersions];
-        if (failedGroupVersions.length === 0) {
-          return [];
-        }
-        const error = new Error(`${failedGroupVersions.join(', ')} did not answer`);
-        // Forbidden only when every group refused: one 502 among them is still
-        // a fault worth retrying.
-        return [
-          {
-            cluster,
-            scope: 'instances' as const,
-            error: failedGroupVersions.every(groupVersion =>
-              isForbidden(state.discovery.groupVersionErrors.get(groupVersion))
-            )
-              ? Object.assign(error, { status: 403 })
-              : error,
-          },
-        ];
-      }),
-    [clusters, states]
-  );
+  const failures = useMemo(() => {
+    const failed = clusters.flatMap((cluster): UseDefinitionRowsResult['failures'] => {
+      const state = states.get(cluster);
+      if (!state || state.loading) {
+        return [];
+      }
+      // The definitions and the discovery behind the counts fail on their own:
+      // a refused list must not hide a discovery that also failed, or there is
+      // nothing to retry.
+      const found: UseDefinitionRowsResult['failures'] = state.error
+        ? [{ cluster, scope: 'definitions', error: state.error }]
+        : [];
+      // A group that failed is only final once discovery stops asking.
+      if (state.discovery.loading) {
+        return found;
+      }
+      if (state.discovery.error) {
+        return [...found, { cluster, scope: 'instances', error: state.discovery.error }];
+      }
+      const failedGroupVersions = [...state.discovery.failedGroupVersions];
+      if (failedGroupVersions.length === 0) {
+        return found;
+      }
+      const error = new Error(`${failedGroupVersions.join(', ')} did not answer`);
+      // Forbidden only when every group refused: one 502 among them is still
+      // a fault worth retrying.
+      return [
+        ...found,
+        {
+          cluster,
+          scope: 'instances',
+          error: failedGroupVersions.every(groupVersion =>
+            isForbidden(state.discovery.groupVersionErrors.get(groupVersion))
+          )
+            ? Object.assign(error, { status: 403 })
+            : error,
+        },
+      ];
+    });
+
+    // A list that failed behind a count is a failure of the instances, like a
+    // failed discovery: one entry per cluster, since the page keys alerts by
+    // cluster and scope.
+    for (const cluster of clusters) {
+      const lists = [...(listErrors.get(cluster)?.values() ?? [])];
+      if (lists.length === 0) {
+        continue;
+      }
+      const message = `${lists.map(list => list.name).join(', ')} could not be listed: ${
+        lists[0].error.message
+      }`;
+      const existing = failed.findIndex(
+        failure => failure.cluster === cluster && failure.scope === 'instances'
+      );
+      if (existing === -1) {
+        failed.push({ cluster, scope: 'instances', error: new Error(message) });
+      } else {
+        // Without the status: a fault among the failures is not a refusal.
+        failed[existing] = {
+          cluster,
+          scope: 'instances',
+          error: new Error(`${failed[existing].error.message}; ${message}`),
+        };
+      }
+    }
+    return failed;
+  }, [clusters, states, listErrors]);
 
   // Remounting a fetcher restarts the hooks inside it, and dropping its state
   // puts that cluster back in its first-load state. Clusters that answered are
@@ -146,13 +207,11 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   const retry = useCallback(() => {
     const failed = new Set(failures.map(failure => failure.cluster));
     const targets = failed.size > 0 ? failed : new Set(clusters);
-    setStates(previous =>
-      Object.fromEntries(Object.entries(previous).filter(([cluster]) => !targets.has(cluster)))
-    );
+    setStates(previous => new Map([...previous].filter(([cluster]) => !targets.has(cluster))));
     setAttempts(previous => {
-      const next = { ...previous };
+      const next = new Map(previous);
       for (const cluster of targets) {
-        next[cluster] = (previous[cluster] ?? 0) + 1;
+        next.set(cluster, (previous.get(cluster) ?? 0) + 1);
       }
       return next;
     });
@@ -160,8 +219,11 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
 
   const discoveryByCluster = useMemo(
     () =>
-      Object.fromEntries(
-        clusters.flatMap(cluster => (states[cluster] ? [[cluster, states[cluster].discovery]] : []))
+      new Map(
+        clusters.flatMap((cluster): [string, ClusterDiscovery][] => {
+          const state = states.get(cluster);
+          return state ? [[cluster, state.discovery]] : [];
+        })
       ),
     [clusters, states]
   );
@@ -175,8 +237,10 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     // cluster list answers: waiting for it would hold the table on an
     // unreachable cluster. The cost is that these columns drop out if the
     // answer is that the CRD is missing.
-    hasKartaCRD: clusters.length === 0 || !clusters.every(cluster => states[cluster]?.crdMissing),
+    hasKartaCRD:
+      clusters.length === 0 || !clusters.every(cluster => states.get(cluster)?.crdMissing),
     retry,
+    reportInstancesError,
     fetchers,
   };
 }

@@ -7,20 +7,27 @@ import type { ClusterDiscovery } from '../../hooks/useDefinitionRows/Definitions
 import { DataTable } from '../dataTable/DataTable';
 import { buildDefinitionColumns } from './columns';
 import type { DefinitionRow } from './definitionRow';
+import { DefinitionRowsContext } from './DefinitionRowsContext';
 import { DiscoveryContext } from './DiscoveryContext';
+import { InstancesErrorContext, type ReportInstancesError } from './InstancesErrorContext';
 
 export interface DefinitionsTableProps {
   rows: DefinitionRow[] | null;
-  discoveryByCluster: Record<string, ClusterDiscovery>;
+  discoveryByCluster: ReadonlyMap<string, ClusterDiscovery>;
   hasKartaCRD: boolean;
   loading?: boolean;
+  // Told when a list behind the Instances column fails or recovers.
+  onInstancesError?: ReportInstancesError;
 }
+
+const noReport: ReportInstancesError = () => {};
 
 export function DefinitionsTable({
   rows,
   discoveryByCluster,
   hasKartaCRD,
   loading,
+  onInstancesError,
 }: DefinitionsTableProps) {
   const clusters = useClusters();
   const showCluster = clusters.length > 1;
@@ -30,22 +37,30 @@ export function DefinitionsTable({
     [hasKartaCRD, showCluster]
   );
 
+  const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows]);
+
   return (
     <DiscoveryContext.Provider value={discoveryByCluster}>
-      <DataTable
-        id="karta-definitions"
-        data={rows}
-        columns={columns}
-        getRowId={row => row.id}
-        initialSortColumnId="name"
-        initialSortDesc={false}
-        loading={loading}
-        // Nothing is listed without a cluster, not even the built-in catalog, so
-        // an empty table would otherwise read as if no definitions exist.
-        emptyMessage={
-          clusters.length === 0 ? 'Select a cluster to list definitions.' : 'No definitions found.'
-        }
-      />
+      <DefinitionRowsContext.Provider value={rowsById}>
+        <InstancesErrorContext.Provider value={onInstancesError ?? noReport}>
+          <DataTable
+            id="karta-definitions"
+            data={rows}
+            columns={columns}
+            getRowId={row => row.id}
+            initialSortColumnId="name"
+            initialSortDesc={false}
+            loading={loading}
+            // Nothing is listed without a cluster, not even the built-in catalog, so
+            // an empty table would otherwise read as if no definitions exist.
+            emptyMessage={
+              clusters.length === 0
+                ? 'Select a cluster to list definitions.'
+                : 'No definitions found.'
+            }
+          />
+        </InstancesErrorContext.Provider>
+      </DefinitionRowsContext.Provider>
     </DiscoveryContext.Provider>
   );
 }

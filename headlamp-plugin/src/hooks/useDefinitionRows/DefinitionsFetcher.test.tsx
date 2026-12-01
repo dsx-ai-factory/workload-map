@@ -89,7 +89,13 @@ describe('DefinitionsFetcher', () => {
       loading: false,
       statusPending: true,
       error: null,
-      discovery: { served, failedGroupVersions, groupVersionErrors, loading: true, error: apisDown },
+      discovery: {
+        served,
+        failedGroupVersions,
+        groupVersionErrors,
+        loading: true,
+        error: apisDown,
+      },
     });
     // Whole, not copied field by field, so a field added to it is reported too.
     expect(onState.mock.calls[0][1].discovery).toBe(discoveryResult.current);

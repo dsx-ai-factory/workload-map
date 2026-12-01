@@ -2,11 +2,13 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Icon } from '@iconify/react';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useTheme } from '@mui/material/styles';
-import { useMemo } from 'react';
+import { useContext, useEffect, useMemo, useRef } from 'react';
 import type { KindDiscovery, ServedKind } from '../../../hooks/useServedKinds/useServedKinds';
 import type { GroupVersionKind, Workload } from '../../../lib/karta/karta.types';
 import { isRootWorkload, makeWorkloadClass } from '../../../lib/karta/workloads';
+import { InstancesErrorContext } from '../../definitions/InstancesErrorContext';
 import { InfoNote, InfoTooltip, LoadingDots } from './InfoTooltip';
 
 export interface InstancesCellProps {
@@ -39,7 +41,18 @@ export function InstancesCell({ cluster, kind, discovery }: InstancesCellProps) 
         />
       );
     case 'served':
-      return <InstancesCount cluster={cluster} kind={kind} served={discovery.served} />;
+      // With allowed namespaces, Headlamp lists only those, without an error,
+      // so a number here would pass for the cluster total.
+      return discovery.served.namespaced && K8s.cluster.getAllowedNamespaces(cluster).length > 0 ? (
+        <InfoTooltip
+          label="No count"
+          tooltip="This cluster limits Headlamp to specific namespaces, so a cluster-wide count is not available"
+        >
+          -
+        </InfoTooltip>
+      ) : (
+        <InstancesCount cluster={cluster} kind={kind} served={discovery.served} />
+      );
   }
 }
 
@@ -100,8 +113,24 @@ function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
   // An interval turns the live watch off: a count does not need every event of
   // every Pod or Deployment streamed to the browser, one watch per row.
   // No namespace is passed on purpose: the count is cluster-wide, so it does not
-  // follow the namespace selector the Workloads table narrows by.
+  // follow the namespace selector the Workloads table narrows by. Clusters with
+  // allowed namespaces never get here for a namespaced kind.
   const [items, error] = ResourceClass.useList({ cluster, refetchInterval: COUNT_REFRESH_MS });
+
+  // A 403 is shown in the cell only: it is the user's permissions, which asking
+  // again cannot change. Any other failure is also told to the page, so it can
+  // warn and offer Retry instead of leaving it to a tooltip.
+  const report = useContext(InstancesErrorContext);
+  const failure = error && error.status !== 403 ? error : null;
+  const latestFailure = useRef(failure);
+  latestFailure.current = failure;
+  const failureMessage = failure?.message;
+  useEffect(() => {
+    if (latestFailure.current) {
+      report(cluster, kind, latestFailure.current);
+    }
+    return () => report(cluster, kind, null);
+  }, [report, cluster, kind.group, kind.version, kind.kind, failureMessage]);
 
   if (error) {
     // The count is cluster-wide, so a user who may list only in some

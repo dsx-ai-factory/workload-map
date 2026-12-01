@@ -7,4 +7,4 @@ import type { ClusterDiscovery } from '../../hooks/useDefinitionRows/Definitions
 // Discovery changes as the clusters answer, and the table memoises its cells,
 // so a cell that received it through the column definitions kept the value it
 // was first rendered with. A cell that reads it from context re-renders itself.
-export const DiscoveryContext = createContext<Record<string, ClusterDiscovery>>({});
+export const DiscoveryContext = createContext<ReadonlyMap<string, ClusterDiscovery>>(new Map());

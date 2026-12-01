@@ -52,7 +52,7 @@ With [HTTPS](configuration.md#https) enabled, verify against the CA and the
 Service name in the certificate:
 
 ```sh
-curl -fsS --cacert ca.crt \
+curl -fsS --cacert ca.crt --noproxy dsx-workload-exporter.karta-system.svc \
   --resolve dsx-workload-exporter.karta-system.svc:8080:127.0.0.1 \
   https://dsx-workload-exporter.karta-system.svc:8080/metrics | grep '^dsx_'
 ```

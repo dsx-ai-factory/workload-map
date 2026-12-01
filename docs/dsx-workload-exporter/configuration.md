@@ -221,13 +221,52 @@ exporter:
       serverName: dsx-workload-exporter.karta-system.svc
 ```
 
-The exporter reads the certificate again for each new connection. A renewed
+Switching a running release from HTTP to HTTPS changes the ServiceMonitor and
+the Pods in one upgrade. Prometheus scrapes every Pod behind the Service over
+HTTPS as soon as the ServiceMonitor changes, but the old Pod serves plain HTTP
+until the rollout replaces it. Its target is down meanwhile, and if the new Pod
+cannot start, for example because it stays `Pending`, Prometheus collects
+nothing even though the old Pod is healthy. To keep collecting, apply a second
+ServiceMonitor that scrapes over HTTP before the upgrade, and delete it once the
+new Pod is ready. For the `dsx-workload` release in `karta-system`, with the
+label your Prometheus selects:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dsx-workload-exporter-http
+  namespace: karta-system
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dsx-workload-exporter
+      app.kubernetes.io/instance: dsx-workload
+  endpoints:
+    - port: metrics
+      path: /metrics
+      honorLabels: true
+      relabelings:
+        - targetLabel: job
+          replacement: dsx-workload-exporter-http
+```
+
+While both exist, each Pod is up on one of the two targets and down on the
+other: the old Pod on the HTTP target, the new Pod on the HTTPS one. Expect
+`up == 0` for the scheme a Pod does not serve, and silence alerts on it for the
+switch. The `job` label keeps the two targets' series apart.
+
+The exporter reads the certificate again on each full TLS handshake. A renewed
 Secret, for example from cert-manager, is served once the kubelet updates the
-mounted files, without restarting the Pod. Until both files hold a matching
-pair, new connections keep the last pair that loaded, so a tool that writes
-`tls.crt` before `tls.key` does not interrupt scrapes. The exporter logs a
-warning when it keeps the old pair. A standalone exporter sets both file paths
-instead:
+mounted files, without restarting the Pod. A client that resumes an earlier TLS
+session skips the certificate exchange, so it keeps the certificate it verified
+until it starts a new session. Until both files hold a matching pair,
+handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
+before `tls.key` does not interrupt scrapes. A renewed certificate whose
+validity starts later is served from that time. The exporter logs why it keeps
+the old pair. A standalone exporter sets both file paths instead:
 
 ```yaml
 metrics:
@@ -237,6 +276,13 @@ metrics:
         certFile: /etc/dsx-workload-exporter/tls.crt
         keyFile: /etc/dsx-workload-exporter/tls.key
 ```
+
+A writer that keeps the private key and replaces only `tls.crt` should write
+the complete chain, the server certificate followed by its intermediates, to a
+temporary file in the same directory, then rename it over `tls.crt` in one
+step. Otherwise a handshake can meet the new server certificate before its
+intermediates follow, and a client that trusts only the root CA rejects it. A
+Secret mounted by the kubelet is replaced in one step already.
 
 #### OTLP push
 

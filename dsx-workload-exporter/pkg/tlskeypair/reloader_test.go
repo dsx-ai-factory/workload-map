@@ -81,16 +81,88 @@ func TestCertificateKeepsLastPairWhileAFileIsMissing(t *testing.T) {
 	require.EqualValues(t, 2, serial(t, pair.Certificate()))
 }
 
-// writePair writes a self-signed tls.crt and its tls.key into dir.
+func TestCertificateParsesContentsThatFailOnlyOnce(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	require.NoError(t, err)
+	pair.log = slog.New(slog.DiscardHandler)
+	parses := countParses(pair)
+	served := pair.Certificate()
+
+	next := t.TempDir()
+	writePair(t, next, 2)
+	require.NoError(t, os.Rename(filepath.Join(next, "tls.crt"), filepath.Join(dir, "tls.crt")))
+	for range 10 {
+		require.Same(t, served, pair.Certificate())
+	}
+	require.Equal(t, 1, *parses, "files that did not parse are parsed again only once one changes")
+
+	require.NoError(t, os.Rename(filepath.Join(next, "tls.key"), filepath.Join(dir, "tls.key")))
+	require.EqualValues(t, 2, serial(t, pair.Certificate()))
+	require.Equal(t, 2, *parses)
+}
+
+func TestCertificateServesARenewedCertificateOnceItIsValid(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+	clock := time.Now()
+	pair.now = func() time.Time { return clock }
+	parses := countParses(pair)
+	served := pair.Certificate()
+
+	writePairFrom(t, dir, 2, clock.Add(20*time.Minute))
+	for range 3 {
+		require.Same(t, served, pair.Certificate(), "the renewed certificate is not valid yet")
+	}
+	require.Equal(t, 1, strings.Count(logs.String(), "until the renewed one is valid"), "the wait is logged once")
+
+	clock = clock.Add(20 * time.Minute)
+	require.EqualValues(t, 2, serial(t, pair.Certificate()), "served once valid, with no further file change")
+	require.Equal(t, 1, *parses, "the held pair is not parsed again")
+	require.Contains(t, logs.String(), "loaded a renewed TLS certificate")
+}
+
+func TestNewServesAFirstCertificateThatIsNotValidYet(t *testing.T) {
+	dir := t.TempDir()
+	writePairFrom(t, dir, 1, time.Now().Add(time.Hour))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, serial(t, pair.Certificate()), "with no earlier pair there is nothing else to serve")
+}
+
+// countParses makes pair count the key pairs it parses.
+func countParses(pair *Reloader) *int {
+	parses := 0
+	pair.parse = func(certPEM, keyPEM []byte) (tls.Certificate, error) {
+		parses++
+		return tls.X509KeyPair(certPEM, keyPEM)
+	}
+	return &parses
+}
+
+// writePair writes a self-signed tls.crt, valid from a minute ago, and its
+// tls.key into dir.
 func writePair(t *testing.T, dir string, serial int64) {
+	t.Helper()
+	writePairFrom(t, dir, serial, time.Now().Add(-time.Minute))
+}
+
+// writePairFrom writes a self-signed tls.crt valid from notBefore and its
+// tls.key into dir.
+func writePairFrom(t *testing.T, dir string, serial int64, notBefore time.Time) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(serial),
 		Subject:      pkix.Name{CommonName: "tlskeypair test"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notBefore.Add(2 * time.Hour),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	require.NoError(t, err)

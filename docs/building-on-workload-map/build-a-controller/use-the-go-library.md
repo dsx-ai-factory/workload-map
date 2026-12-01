@@ -1,20 +1,19 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Use the Go Library
 sidebar-title: Use the Go Library
 description: Learn how to use the Workload Map Go library to read the status, scale, and pods of any workload type, and to change its pod templates.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-The `karta/sdk` Go library gives your code one API for every workload type that has a definition. This guide shows the calls that a controller uses. The code in the examples comes from the [example controller](../../tutorials/controller-runtime/README.md) and the [Go quickstart](../../tutorials/quickstart/README.md). For the concepts behind them, refer to [How a Controller Uses Workload Map](how-a-controller-uses-workload-map.mdx).
+The `karta/sdk` Go library gives your code one API for every workload type that has a definition. This guide shows the calls that a controller uses. The code in the examples comes from the [example controller](../../tutorials/controller-runtime/README.md) and the [Go quickstart](../../tutorials/quickstart/README.md). For the concepts behind them, refer to [How a Controller Uses Workload Map](how-a-controller-uses-workload-map.md).
 
 For the complete API, refer to the [Go library reference](https://pkg.go.dev/github.com/dsx-ai-factory/workload-map/karta/sdk).
 
 ## Prerequisites
 
-- Go 1.27.3 or later. For more information, refer to [Prerequisites](../../getting-started/prerequisites.mdx#go-library).
-- The library added to your Go module. For more information, refer to [Installation](../../getting-started/installation.mdx#install-the-go-library).
+- Go, at the version in `karta/sdk/go.mod` or later. Run `go version` to check your install, or `go list -m -f '{{.GoVersion}}'` to print the required version. For more information, refer to [Prerequisites](../../getting-started/prerequisites.md#go-library).
+- The library added to your Go module. For more information, refer to [Installation](../../getting-started/installation.md#install-the-go-library).
 
 ## Get a Definition
 
@@ -72,7 +71,7 @@ podTemplateSpecs, err := comp.GetPodTemplateSpec(ctx)
 | `GetPodMetadata(ctx)` | The pod metadata of each instance. |
 | `GetFragmentedPodSpec(ctx)` | The pod fields of each instance, for a component whose pod fields are scattered across the spec. |
 
-The methods that return a map use the instance ID as the key. A component without an `instanceIdPath` has one instance, and its ID is an empty string. For more information, refer to [Define a Workload Type](../define-a-workload-type.mdx).
+The methods that return a map use the instance ID as the key. A component without an `instanceIdPath` has one instance, and its ID is an empty string. For more information, refer to [Define a Workload Type](../define-a-workload-type.md).
 
 Status mappings are not mutually exclusive, so `MatchedStatuses` can hold more than one value, such as `Running` and `Degraded`. The example controller reports the highest-priority one. In order, they are `Failed`, `Completed`, `Running`, `Initializing`, `Suspended`, `Suspending`, and `Degraded`.
 
@@ -130,7 +129,7 @@ To get the whole hierarchy in one call, build a workload tree from the factory:
 wt, err := tree.Build(ctx, factory)
 ```
 
-The tree holds the normalized status in `wt.Status` and the components in `wt.Children`. Every component has at least one instance node, even a component with a single instance. A consumer can therefore walk the tree in the same way for every workload type. For more information, refer to [Core Concepts](../../about/core-concepts.mdx).
+The tree holds the normalized status in `wt.Status` and the components in `wt.Children`. Every component has at least one instance node, even a component with a single instance. A consumer can therefore walk the tree in the same way for every workload type. For more information, refer to [Core Concepts](../../about/core-concepts.md).
 
 `tree.Build` validates the definition first, and it returns an error for a definition that is not valid.
 

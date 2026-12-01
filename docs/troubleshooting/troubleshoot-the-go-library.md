@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Troubleshoot the Go Library
 sidebar-title: Troubleshoot the Go Library
 description: Find the cause and the fix for the errors that the Workload Map Go library returns when code reads a part of a definition that is missing, or when a pod cannot be matched to an instance.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page covers the errors that the `resource` package of the Go library returns at runtime. They occur when code reads a part of a definition that the definition does not have, or when a pod cannot be tied to a component instance. For validation errors in a definition, refer to [Troubleshoot Definitions](troubleshoot-definitions.mdx). For how to use the library, refer to [Use the Go Library](../building-on-workload-map/build-a-controller/use-the-go-library.mdx).
+This page covers the errors that the `resource` package of the Go library returns at runtime. They occur when code reads a part of a definition that the definition does not have, or when a pod cannot be tied to a component instance. For validation errors in a definition, refer to [Troubleshoot Definitions](troubleshoot-definitions.md). For how to use the library, refer to [Use the Go Library](../building-on-workload-map/build-a-controller/use-the-go-library.md).
 
 ## Accessor Errors
 
@@ -64,4 +63,4 @@ if errors.As(err, &noInstance) {
 | Error message | Cause | Fix |
 | --- | --- | --- |
 | `component <name> not found` | `GetComponent` received a name that no component of the definition has. | Use a name from the definition. Component names are case-sensitive. |
-| `invalid karta: ...` | `tree.Build` validates the definition first, and the definition failed validation. | Fix the validation errors that the message lists. For more information, refer to [Troubleshoot Definitions](troubleshoot-definitions.mdx). |
+| `invalid karta: ...` | `tree.Build` validates the definition first, and the definition failed validation. | Fix the validation errors that the message lists. For more information, refer to [Troubleshoot Definitions](troubleshoot-definitions.md). |

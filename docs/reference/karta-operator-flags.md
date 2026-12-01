@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Karta Operator Flags
 sidebar-title: Karta Operator Flags
 description: Look up the command-line flags of the Karta Operator and the chart values that set them.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page lists the command-line flags of the Karta Operator. The Helm chart sets most flags for you, from chart values. To pass a flag that the chart does not set, use the `extraArgs` value, which appends flags after the defaults. For all chart values, refer to [Helm Chart Values](helm-chart-values.mdx).
+This page lists the command-line flags of the Karta Operator. The Helm chart sets most flags for you, from chart values. To pass a flag that the chart does not set, use the `extraArgs` value, which appends flags after the defaults. For all chart values, refer to [Helm Chart Values](helm-chart-values.md).
 
 ## Flags
 
@@ -24,7 +23,7 @@ The following flags control the Karta Operator, its endpoints, and leader electi
 
 ## Webhook Flags
 
-The following flags control the admission webhook and its certificate. For how the certificate modes work, refer to [Configure Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.mdx).
+The following flags control the admission webhook and its certificate. For how the certificate modes work, refer to [Configure Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.md).
 
 | Flag | Default | Description | Set by the chart value |
 | --- | --- | --- | --- |

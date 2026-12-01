@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Configure Webhook Certificates
 sidebar-title: Configure Webhook Certificates
 description: Learn how the Karta Operator gets the TLS certificate for its admission webhook, and how to supply your own certificate with cert-manager or a static CA bundle.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 The admission webhook of the Karta Operator is served over TLS, so the API server needs a serving certificate that it trusts. The Helm chart provisions this certificate in one of two modes. You select the mode with the `webhook.cert.provisionMode` value.
 
@@ -15,7 +14,7 @@ The webhook exists only when the Karta Operator and the webhook are both enabled
 
 ## Prerequisites
 
-- The Karta Operator installed with the Helm chart, or ready to install. For more information, refer to [Installation](../../getting-started/installation.mdx#install-the-karta-operator).
+- The Karta Operator installed with the Helm chart, or ready to install. For more information, refer to [Installation](../../getting-started/installation.md#install-the-karta-operator).
 - For the cert-manager option, cert-manager installed in the cluster.
 
 The commands on this page use the chart in a clone of the repository, `charts/karta`. To use the published chart, replace `charts/karta` with `oci://ghcr.io/dsx-ai-factory/workload-map/karta`, and add `--version <version>`.
@@ -140,4 +139,4 @@ The webhook applies only to `Karta` definitions. It does not affect your workloa
 | `webhook.cert.annotations` | `{}` | Manual mode. Annotations for the webhook configurations, for example `cert-manager.io/inject-ca-from`. |
 | `webhook.cert.caBundle` | `""` | Manual mode. Base64-encoded CA bundle stamped onto the webhook configurations. |
 
-For all chart values, refer to [Helm Chart Values](../../reference/helm-chart-values.mdx).
+For all chart values, refer to [Helm Chart Values](../../reference/helm-chart-values.md).

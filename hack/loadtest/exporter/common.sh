@@ -122,9 +122,15 @@ claim_namespace() {
   local found
   found="$(kubectl get ns "$1" --ignore-not-found -o name)" || die "cannot read namespace $1"
   [ -n "${found}" ] && return 0
-  if ! kubectl create ns "$1" >/dev/null || ! kubectl label ns "$1" "${OWNED_LABEL}=true" >/dev/null; then
-    die "cannot create namespace $1"
-  fi
+  # One request with the label in it: a namespace never exists unlabeled, where a
+  # retry would take it for one the cluster already had.
+  kubectl create -f - >/dev/null <<YAML || die "cannot create namespace $1"
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $1
+  labels: {${OWNED_LABEL}: "true"}
+YAML
 }
 
 # is_owned_namespace <namespace>: true when the scale test created the namespace.

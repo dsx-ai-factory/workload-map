@@ -31,9 +31,11 @@ job_status() {
   esac
 }
 
-# follow: prints the runner log until the Job ends. It polls instead of kubectl
-# logs -f, which can hang for minutes on a stalled connection to a busy API
-# server; each poll prints the lines after the last timestamp it printed.
+# follow: prints the runner log until the Job ends, and keeps the Job's final
+# status in JOB_STATUS: a later read that times out must not replace it. It polls
+# instead of kubectl logs -f, which can hang for minutes on a stalled connection
+# to a busy API server; each poll prints the lines after the last timestamp it
+# printed.
 follow() {
   local last="" lines status deadline=$(($(date +%s) + RUN_WAIT))
   while :; do
@@ -43,7 +45,10 @@ follow() {
       printf '%s\n' "${lines}" | awk -v last="${last}" '$1 > last { sub(/^[^ ]+ /, ""); print }'
       last="$(printf '%s\n' "${lines}" | tail -n 1 | cut -d' ' -f1)"
     fi
-    [ -z "${status}" ] || return 0
+    if [ -n "${status}" ]; then
+      JOB_STATUS="${status}"
+      return 0
+    fi
     [ "$(date +%s)" -lt "${deadline}" ] || die "the runner Job did not finish in ${RUN_WAIT}s"
     sleep 10
   done
@@ -54,7 +59,8 @@ follow() {
 # Every step is checked: called in an || list, the function runs without set -e.
 copy_results() {
   local dest="${LOADTEST_DIR}/${RESULTS_DIR}/${RUN_ID}"
-  if ! k delete pod "${COPY_POD}" --ignore-not-found --wait >/dev/null; then
+  # Bounded twice: the request, and the wait for a Pod stuck in Terminating.
+  if ! k --request-timeout=3m delete pod "${COPY_POD}" --ignore-not-found --wait --timeout=2m >/dev/null; then
     log "ERROR: cannot remove an earlier ${COPY_POD}"
     return 1
   fi
@@ -66,6 +72,8 @@ metadata:
   labels: {app.kubernetes.io/name: karta-loadtest}
 spec:
   restartPolicy: Never
+  # sleep as PID 1 ignores SIGTERM; nothing in the Pod needs a grace period.
+  terminationGracePeriodSeconds: 1
   securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
   affinity:
     nodeAffinity:
@@ -89,7 +97,7 @@ YAML
     [ -f "${dest}.partial/phases.json" ] && rm -rf "${dest}" && mv "${dest}.partial" "${dest}"; then
     ok=true
   fi
-  k delete pod "${COPY_POD}" --wait=false >/dev/null 2>&1 || true
+  kp delete pod "${COPY_POD}" --wait=false >/dev/null 2>&1 || true
   if [ "${ok}" != "true" ]; then
     log "ERROR: copying the results failed; they stay in ${RUNNER_NAMESPACE}/loadtest-results until make loadtest-down"
     return 1
@@ -106,12 +114,10 @@ main() {
     sh -c "kubectl -n '${RUNNER_NAMESPACE}' get pods -l 'loadtest.karta/run=${RUN_ID}' \
       -o jsonpath='{.items[0].status.phase}' 2>/dev/null | grep -qE 'Running|Succeeded|Failed'"
   follow
-  local status
-  status="$(job_status)"
-  log "runner Job ${status}"
+  log "runner Job ${JOB_STATUS}"
   # Exit 1 for a failed budget, 2 when the results did not reach this machine.
   copy_results || exit 2
-  [ "${status}" = "Succeeded" ]
+  [ "${JOB_STATUS}" = "Succeeded" ]
 }
 
 main "$@"

@@ -179,7 +179,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1))) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
+     "expr": "((count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1))) and on() (max(up{job=\"$job\"}) == 1)) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
     }
    ],
    "fieldConfig": {
@@ -554,7 +554,7 @@
     },
     {
      "refId": "B",
-     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
+     "expr": "((count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1))) and on() (max(up{job=\"$job\"}) == 1))",
      "legendFormat": "Pods with a row"
     }
    ],
@@ -656,12 +656,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} unless on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
+     "expr": "((count(kube_pod_info{namespace=~\"$ns\"} unless on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1))) and on() (max(up{job=\"$job\"}) == 1))",
      "legendFormat": "Missing rows"
     },
     {
      "refId": "B",
-     "expr": "(count(count by (namespace, uid) (label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\") unless on(namespace, uid) kube_pod_info{namespace=~\"$ns\"})) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
+     "expr": "((count(count by (namespace, uid) (label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\") unless on(namespace, uid) kube_pod_info{namespace=~\"$ns\"})) or on() (0 * (max(up{job=\"$job\"}) == 1))) and on() (max(up{job=\"$job\"}) == 1))",
      "legendFormat": "Stale rows"
     }
    ],

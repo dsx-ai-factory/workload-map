@@ -58,15 +58,31 @@ tests:
       - {expr: missing, eval_time: 2m, exp_samples: [{labels: missing, value: 2}]}
       - {expr: stale, eval_time: 2m, exp_samples: [{labels: stale, value: 0}]}
       - {expr: rows, eval_time: 2m, exp_samples: [{labels: rows, value: 0}]}
-  # The exporter is not scraped: no data, never a reassuring 0 or 100%.
+  # The exporter is not scraped: no data, never a reassuring 0 or 100%, and no
+  # missing count either.
   - interval: 1m
     input_series:
       - {series: 'kube_pod_info{namespace="karta-load-0",uid="A",pod="a"}', values: '1x3'}
       - {series: 'up{job="dsx-workload-exporter"}', values: '0x3'}
     promql_expr_test:
       - {expr: coverage, eval_time: 2m, exp_samples: []}
+      - {expr: missing, eval_time: 2m, exp_samples: []}
       - {expr: stale, eval_time: 2m, exp_samples: []}
       - {expr: rows, eval_time: 2m, exp_samples: []}
+  # The exporter is down, but its last rows are still within the lookback: the
+  # coverage panels stay empty instead of reading those rows.
+  - interval: 1m
+    input_series:
+      - {series: 'kube_pod_info{namespace="karta-load-0",uid="A",pod="a"}', values: '1x3'}
+      - {series: 'kube_pod_info{namespace="karta-load-0",uid="B",pod="b"}', values: '1x3'}
+      - {series: 'dsx_workload_pod_info{namespace="karta-load-0",pod_uid="A",pod="exp-1",job="dsx-workload-exporter"}', values: '1x3'}
+      - {series: 'dsx_workload_pod_info{namespace="karta-load-0",pod_uid="C",pod="exp-1",job="dsx-workload-exporter"}', values: '1x3'}
+      - {series: 'up{job="dsx-workload-exporter"}', values: '0x3'}
+    promql_expr_test:
+      - {expr: coverage, eval_time: 2m, exp_samples: []}
+      - {expr: covered, eval_time: 2m, exp_samples: []}
+      - {expr: missing, eval_time: 2m, exp_samples: []}
+      - {expr: stale, eval_time: 2m, exp_samples: []}
   # An exporter restart: two exporter Pods report the same Pod; it counts once.
   - interval: 1m
     input_series:

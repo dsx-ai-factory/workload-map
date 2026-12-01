@@ -415,14 +415,13 @@ func (r *Runner) churn(ctx context.Context) error {
 	// Drained means the replacements exist too: every planned Pod Running, empty
 	// queues, and a correct row for every live Pod.
 	err := r.waitUntil(ctx, "all load Pods Running, empty exporter queues and correct rows", r.isExporterSettled)
-	// The CPU profile joins after the drain mark: waiting for it before drain
-	// starts would let the exporter catch up outside the measurement.
-	<-cpuDone
-	if err != nil {
-		return err
+	if err == nil {
+		r.mark(report.MarkDrained)
 	}
-	r.mark(report.MarkDrained)
-	return nil
+	// The CPU profile joins only now, after the drain mark: waiting for it at
+	// either end of the drain would add its remaining time to the measurement.
+	<-cpuDone
+	return err
 }
 
 // churnCycle replaces a random share of the roots under new names and fails a

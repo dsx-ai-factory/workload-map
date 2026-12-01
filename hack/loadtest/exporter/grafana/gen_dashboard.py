@@ -82,6 +82,9 @@ def by_phase():
 
 # 0 only while the exporter is scraped: no data must not read as no problem.
 EXPORTER_UP_ZERO = 'on() (0 * (max(up{job="$job"}) == 1))'
+# Keeps a result only while the exporter is scraped. Without it, Pods still match
+# "unless" and leftover rows still match "and" after the exporter goes down.
+EXPORTER_UP = 'on() (max(up{job="$job"}) == 1)'
 POD_INFO = f"kube_pod_info{{{NS}}}"
 # The exporter rows keyed like kube_pod_info, so the two match by Pod UID.
 ROWS_BY_UID = f'label_replace(dsx_workload_pod_info{{{NS}}}, "uid", "$1", "pod_uid", "(.+)")'
@@ -91,9 +94,9 @@ pods = f"count({POD_INFO})"
 rows = f"(count(count by (namespace, pod_uid) (dsx_workload_pod_info{{{NS}}})) or {EXPORTER_UP_ZERO})"
 # By identity, not by totals: Pods A and B against rows for A and C is one Pod
 # covered, one missing and one stale, not 100%.
-covered = f"(count({POD_INFO} and on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO})"
-missing = f"(count({POD_INFO} unless on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO})"
-stale = f"(count(count by (namespace, uid) ({ROWS_BY_UID} unless on(namespace, uid) {POD_INFO})) or {EXPORTER_UP_ZERO})"
+covered = f"((count({POD_INFO} and on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO}) and {EXPORTER_UP})"
+missing = f"((count({POD_INFO} unless on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO}) and {EXPORTER_UP})"
+stale = f"((count(count by (namespace, uid) ({ROWS_BY_UID} unless on(namespace, uid) {POD_INFO})) or {EXPORTER_UP_ZERO}) and {EXPORTER_UP})"
 
 
 # KPI tiles

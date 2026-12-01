@@ -143,4 +143,20 @@ describe('useWorkloadPhases', () => {
 
     await waitFor(() => expect(result.current.phases).toEqual(['Pending']));
   });
+
+  // The error belongs to the object it came from too: the re-created workload
+  // must not show the failure of its predecessor while its own evaluation runs.
+  it('does not return the evaluation error of a deleted workload for its re-created namesake', async () => {
+    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+    let current: Workload = workload('5', 'uid-1');
+    const { result, rerender } = renderHook(() => useWorkloadPhases(definition(), current));
+    await waitFor(() => expect(result.current.error).toBe('wasm down'));
+
+    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    current = workload('5', 'uid-2');
+    rerender();
+
+    expect(result.current).toEqual({ phases: [] });
+    expect(result.current.error).toBeUndefined();
+  });
 });

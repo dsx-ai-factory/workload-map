@@ -4,7 +4,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGet, kartaGet } = vi.hoisted(() => ({ useGet: vi.fn(), kartaGet: vi.fn() }));
+const { useGet, kartaGet, viewItems } = vi.hoisted(() => ({
+  useGet: vi.fn(),
+  kartaGet: vi.fn(),
+  viewItems: [] as any[],
+}));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { ResourceClasses: { CustomResourceDefinition: { useGet } } },
@@ -21,7 +25,10 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
     <div data-back-link={String(backLink)}>{children}</div>
   ),
   DateLabel: ({ date }: any) => <time>{date}</time>,
-  ViewButton: ({ item }: any) => <button data-cluster={item.cluster}>YAML</button>,
+  ViewButton: ({ item }: any) => {
+    viewItems.push(item);
+    return <button data-cluster={item.cluster}>YAML</button>;
+  },
   Link: ({ routeName, params, search, children }: any) => (
     <a href="/link" data-route={routeName} data-params={JSON.stringify(params ?? search)}>
       {children}
@@ -87,6 +94,7 @@ function renderMapKind(group: string, kind: string) {
 }
 
 beforeEach(() => {
+  viewItems.length = 0;
   useGet.mockReset();
   kartaGet.mockReset();
   kartaGet.mockReturnValue([{ metadata: { name: 'pytorchjob' } }, null]);
@@ -217,6 +225,43 @@ describe('WorkloadHeader', () => {
     renderHeader();
 
     expect(screen.getByRole('button', { name: 'YAML' }).getAttribute('data-cluster')).toBe('prod');
+  });
+
+  // The YAML view is handed the resource instance, not a plain object shaped
+  // like one: Headlamp's types promise its methods.
+  it('hands the YAML view the workload instance with the reference cluster', () => {
+    class Resource {
+      _cluster = '';
+      metadata = metadata;
+      jsonData = { apiVersion: 'kubeflow.org/v1', kind: 'PyTorchJob', metadata };
+      get cluster() {
+        return this._cluster;
+      }
+      set cluster(value: string) {
+        this._cluster = value;
+      }
+      getName() {
+        return this.metadata.name;
+      }
+    }
+    const instance = new Resource();
+
+    render(
+      <WorkloadHeader
+        workload={instance}
+        cluster="prod"
+        definition={definition('cluster')}
+        plural="pytorchjobs"
+        phases={['Running']}
+      />
+    );
+
+    const item = viewItems.slice(-1)[0];
+    expect(item).toBeInstanceOf(Resource);
+    expect(item.getName()).toBe('bert-training');
+    expect(item.cluster).toBe('prod');
+    // The object the view watches is left as it was.
+    expect(instance.cluster).toBe('');
   });
 
   it('omits the native link when the kind has no CRD on the cluster', () => {

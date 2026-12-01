@@ -13,7 +13,7 @@ import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
 import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { MouseEvent } from 'react';
+import { type MouseEvent, useMemo } from 'react';
 import { type Definition, KartaCR } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
@@ -107,6 +107,16 @@ export function WorkloadHeader({
   const { name, uid } = workload.metadata;
   const namespace = workload.metadata.namespace ?? '';
 
+  // The YAML view takes the object and reads its cluster. A watch event rebuilds
+  // the object without one, so a copy carries the cluster of the reference. The
+  // copy keeps the object's prototype: it is still the resource instance, with
+  // its methods, and not a plain object standing in for one.
+  const yamlItem = useMemo(() => {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(workload)), workload);
+    copy.cluster = cluster;
+    return copy as KubeObject;
+  }, [workload, cluster]);
+
   // A plain click on a link of the meta line leaves the page behind the drawer,
   // so the drawer closes. A click that opens a new tab leaves it alone.
   const closeOnNavigate = onClose
@@ -165,11 +175,7 @@ export function WorkloadHeader({
               name={name}
             />
           )}
-          <ViewButton
-            item={
-              { metadata: workload.metadata, jsonData: workload.jsonData, cluster } as KubeObject
-            }
-          />
+          <ViewButton item={yamlItem} />
           {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. */}
           {uid && isShownOnMapByDefault(group, kind) && (
             <Link routeName="map" search={{ node: uid }} activeCluster={cluster}>

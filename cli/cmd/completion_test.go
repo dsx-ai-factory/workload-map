@@ -136,6 +136,32 @@ func TestCompleteFollowsTheTokenPastAnEmptyPage(t *testing.T) {
 	}
 }
 
+func TestCompleteOffersOnlyNamesMatchingTheSelector(t *testing.T) {
+	nlp, vision := jobSet("preprocess", 1), jobSet("postprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	vision.SetLabels(map[string]string{"team": "vision"})
+	fakeCluster(t, nlp, vision)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"TYPE NAME", []string{"get", "jobset", "-l", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE NAME with --selector", []string{"get", "jobset", "--selector", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE/NAME", []string{"get", "-l", "team=vision", "jobset/"}, []string{"jobset/postprocess"}},
+		{"a set-based selector", []string{"get", "jobset", "-l", "team in (nlp,vision)", ""}, []string{"postprocess", "preprocess"}},
+		{"a selector nothing matches", []string{"get", "jobset", "-l", "team=audio", ""}, nil},
+		{"a name already given", []string{"get", "jobset", "preprocess", "-l", "team=nlp", ""}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := complete(t, tc.args...); !slices.Equal(got, tc.want) {
+				t.Errorf("expected %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestCompleteOffersNothingItCannotUse(t *testing.T) {
 	fakeCluster(t, jobSet("preprocess", 1))
 
@@ -185,6 +211,27 @@ func TestCompleteOffersNoNamespacesWhenTheListFails(t *testing.T) {
 
 	if got := complete(t, "get", "-n", ""); len(got) != 0 {
 		t.Errorf("expected no candidates, got %v", got)
+	}
+}
+
+// When the API server rejects the selector, completion offers no names. The
+// fake client panics on a malformed selector before any reactor runs, so the
+// reactor rejects a well-formed one instead.
+func TestCompleteOffersNoNamesWhenTheSelectorIsRejected(t *testing.T) {
+	nlp := jobSet("preprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	client := fakeCluster(t, nlp)
+	rejected := false
+	client.PrependReactor("list", "jobsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		rejected = true
+		return true, nil, apierrors.NewBadRequest("unable to parse requirement")
+	})
+
+	if got := complete(t, "get", "jobset", "-l", "team=nlp", ""); len(got) != 0 {
+		t.Errorf("expected no candidates, got %v", got)
+	}
+	if !rejected {
+		t.Error("expected the list to be rejected")
 	}
 }
 

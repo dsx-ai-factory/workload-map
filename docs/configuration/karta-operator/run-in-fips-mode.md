@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Run in FIPS Mode
 sidebar-title: Run in FIPS Mode
 description: Learn how to run the Karta Operator with the Go FIPS 140-3 cryptographic module in off, on, or only mode.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 The Karta Operator image is built with the native [FIPS 140-3 support](https://go.dev/doc/security/fips140) of Go (`GOFIPS140=v1.0.0`). All `crypto/*` operations are served by the CMVP-validated Go Cryptographic Module.
 
@@ -13,7 +12,7 @@ The Karta Operator uses a single image. The FIPS module is always linked in, and
 
 ## Prerequisites
 
-- The Karta Operator installed with the Helm chart. For more information, refer to [Installation](../../getting-started/installation.mdx#install-the-karta-operator).
+- The Karta Operator installed with the Helm chart. For more information, refer to [Installation](../../getting-started/installation.md#install-the-karta-operator).
 
 ## Set the Mode
 
@@ -65,5 +64,5 @@ No FIPS-built `kubectl` image is published upstream today. If the `crd-upgrader`
 
 ## Next Steps
 
-- To change other chart values, refer to [Helm Chart Values](../../reference/helm-chart-values.mdx).
-- To install the Karta Operator, refer to [Installation](../../getting-started/installation.mdx#install-the-karta-operator).
+- To change other chart values, refer to [Helm Chart Values](../../reference/helm-chart-values.md).
+- To install the Karta Operator, refer to [Installation](../../getting-started/installation.md#install-the-karta-operator).

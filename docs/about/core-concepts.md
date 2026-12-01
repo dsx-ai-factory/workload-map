@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Core Concepts of Workload Map
 sidebar-title: Core Concepts
 description: Learn the core concepts of NVIDIA Workload Map, including workload definitions, components, instances and replicas, status, the workload tree, and optimization instructions.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page explains the concepts that you need to understand before you use Workload Map. For the full definition syntax, refer to the [Workload Definition Spec](../reference/workload-definition-spec.mdx).
+This page explains the concepts that you need to understand before you use Workload Map. For the full definition syntax, refer to the [Workload Definition Spec](../reference/workload-definition-spec.md).
 
 ## Workload Definition and Components
 

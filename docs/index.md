@@ -1,11 +1,10 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: NVIDIA Workload Map Documentation
 sidebar-title: Home
 description: Documentation for NVIDIA Workload Map, an open source Kubernetes CRD and Go library that describes the structure of AI workloads once so that every tool can read and manage them the same way.
 ---
-
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
 
 <Note title="Repository move notice">
 
@@ -19,19 +18,19 @@ Workload Map is open source under the Apache 2.0 license.
 
 ## Where Do You Want to Start?
 
-New to Workload Map? Start with [What is Workload Map?](about/what-is-workload-map.mdx), [Core Concepts](about/core-concepts.mdx), and [Key Features](about/key-features.mdx). Otherwise, choose your goal.
+New to Workload Map? Start with [What is Workload Map?](about/what-is-workload-map.md), [Core Concepts](about/core-concepts.md), and [Key Features](about/key-features.md). Otherwise, choose your goal.
 
 | | Observability | Building on Workload Map | Configuration |
 |---|---|---|---|
 | Who | Users who look at workloads in a cluster, with their own credentials | Developers who build schedulers, controllers, and platforms, or who define workload types | Admins who install and run Workload Map in a cluster |
-| Start here | [Quickstart - CLI](getting-started/quickstarts/quickstart-cli.mdx) | [Read and Modify Workloads Offline](tutorials/quickstart/README.md) | [Prerequisites](getting-started/prerequisites.mdx) |
-| Then | [Inspect Workloads in Headlamp](observability/inspect-workloads-in-headlamp.mdx) | [Write Your First Workload Definition](getting-started/tutorial-write-your-first-workload-definition.mdx) | [Installation](getting-started/installation.mdx) |
-| Then | [Inspect Workloads with the CLI](observability/inspect-workloads-with-the-cli.mdx) | [Use the Go Library](building-on-workload-map/build-a-controller/use-the-go-library.mdx) | [Webhook Certificates](configuration/karta-operator/configure-webhook-certificates.mdx) |
-| Then | [Workload definition catalog](reference/catalog-of-definitions.mdx) | [Workload Definition Spec](reference/workload-definition-spec.mdx) | [FIPS 140-3](configuration/karta-operator/run-in-fips-mode.mdx) |
+| Start here | [Quickstart - CLI](getting-started/quickstarts/quickstart-cli.md) | [Read and Modify Workloads Offline](tutorials/quickstart/README.md) | [Prerequisites](getting-started/prerequisites.md) |
+| Then | [Inspect Workloads in Headlamp](observability/inspect-workloads-in-headlamp.md) | [Write Your First Workload Definition](getting-started/tutorial-write-your-first-workload-definition.md) | [Installation](getting-started/installation.md) |
+| Then | [Inspect Workloads with the CLI](observability/inspect-workloads-with-the-cli.md) | [Use the Go Library](building-on-workload-map/build-a-controller/use-the-go-library.md) | [Webhook Certificates](configuration/karta-operator/configure-webhook-certificates.md) |
+| Then | [Workload definition catalog](reference/catalog-of-definitions.md) | [Workload Definition Spec](reference/workload-definition-spec.md) | [FIPS 140-3](configuration/karta-operator/run-in-fips-mode.md) |
 
 ## Quick Links
 
 - [Release Notes](/release-notes): What changed in each version.
-- [Workload definition catalog](reference/catalog-of-definitions.mdx): Pre-built and tested definitions for common workload types.
+- [Workload definition catalog](reference/catalog-of-definitions.md): Pre-built and tested definitions for common workload types.
 - [Roadmap](https://github.com/dsx-ai-factory/workload-map/blob/main/ROADMAP.md): Where the project is headed.
 - [GitHub](https://github.com/dsx-ai-factory/workload-map): The Workload Map repository.

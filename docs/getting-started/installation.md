@@ -1,13 +1,12 @@
 ---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
 title: Install Workload Map
 sidebar-title: Installation
 description: Learn how to install the Workload Map kli CLI, Go library, and Karta Operator.
 ---
 
-{/* SPDX-License-Identifier: Apache-2.0 */}
-{/* Copyright (c) 2026 NVIDIA Corporation */}
-
-This page explains how to install each Workload Map component: the `kli` CLI, the Go library, and the Karta Operator. The components are independent, so you can install any one of them without the others. Before you install a component, check its requirements in [Prerequisites](prerequisites.mdx).
+This page explains how to install each Workload Map component: the `kli` CLI, the Go library, and the Karta Operator. The components are independent, so you can install any one of them without the others. Before you install a component, check its requirements in [Prerequisites](prerequisites.md).
 
 ## Install the kli CLI
 
@@ -34,7 +33,7 @@ The URL is required because the short form of `brew tap` resolves only repositor
 kli --version
 ```
 
-The command prints the release version. For shell completion and for installing from a clone of the repository, refer to [Inspect Workloads with the CLI](../observability/inspect-workloads-with-the-cli.mdx).
+The command prints the release version. For shell completion and for installing from a clone of the repository, refer to [Inspect Workloads with the CLI](../observability/inspect-workloads-with-the-cli.md).
 
 <Note title="go install is not supported">
 Do not install `kli` with `go install`. The CLI module builds against the library in the same commit through a `replace` directive, which `go install` refuses.
@@ -71,4 +70,4 @@ Releases up to v0.2.x published the library as `github.com/dsx-ai-factory/worklo
    kubectl get crd kartas.run.ai
    ```
 
-To change the certificate mode or run the Karta Operator in FIPS mode, refer to [Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.mdx) and [FIPS 140-3](../configuration/karta-operator/run-in-fips-mode.mdx). To change other chart values, refer to [Helm Chart Values](../reference/helm-chart-values.mdx).
+To change the certificate mode or run the Karta Operator in FIPS mode, refer to [Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.md) and [FIPS 140-3](../configuration/karta-operator/run-in-fips-mode.md). To change other chart values, refer to [Helm Chart Values](../reference/helm-chart-values.md).

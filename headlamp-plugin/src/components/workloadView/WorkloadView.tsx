@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { Link, Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import MuiLink from '@mui/material/Link';
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { useKartaDefinitions } from '../../hooks/useKartaDefinitions/useKartaDefinitions';
 import {
   groupVersionOf,
@@ -18,7 +19,7 @@ import { gvkKey } from '../../lib/karta/gvkKey';
 import type { Workload } from '../../lib/karta/karta.types';
 import { makeWorkloadClass } from '../../lib/karta/workloads';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
-import type { WorkloadRef } from './workloadRoute';
+import { workloadKey,type WorkloadRef } from './workloadRoute';
 
 // The name and namespace are decoded from the URL and joined into the API
 // path, so a value that can change the path is refused. Not a DNS name check:
@@ -39,6 +40,31 @@ function BackToWorkloads({ onBack }: { onBack?: () => void }) {
   return <Link routeName="karta-workloads">Back to workloads</Link>;
 }
 
+// Every state that is not the workload ends the same way: what is wrong, and
+// the way back.
+function ViewAlert({
+  severity = 'warning',
+  title,
+  onBack,
+  children,
+}: {
+  severity?: 'warning' | 'error';
+  title: string;
+  onBack?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <SectionBox>
+      <Alert severity={severity}>
+        <AlertTitle>{title}</AlertTitle>
+        {children}
+        <br />
+        <BackToWorkloads onBack={onBack} />
+      </Alert>
+    </SectionBox>
+  );
+}
+
 // Resolves what the reference names (the definition, then what the cluster
 // serves) before mounting the part that reads the workload, because a hook
 // cannot be called against a class that is not known yet. The page and the
@@ -57,11 +83,6 @@ export function WorkloadView({
     error: definitionsError,
     clusterLoading,
   } = useKartaDefinitions(ref.cluster);
-  // The hook reports loading once the catalog is read, before the cluster's
-  // Karta CRs arrive. A definition that exists only on the cluster would show
-  // as missing, and a catalog one would be swapped for the cluster's mid-view.
-  // Waits on the cluster read alone: a failed catalog sets the error too, and
-  // must not end the wait while that read is still pending.
 
   const refKey = gvkKey(ref);
   const definition = definitions.find(candidate => gvkKey(candidate.rootKind) === refKey);
@@ -79,6 +100,11 @@ export function WorkloadView({
     error: servedError,
   } = useServedKinds(ref.cluster, requested);
 
+  // The hook reports loading once the catalog is read, before the cluster's Karta
+  // CRs arrive. A definition that exists only on the cluster would show as
+  // missing, and a catalog one would be swapped for the cluster's mid-view.
+  // Waits on the cluster read alone: a failed catalog sets the error too, and
+  // must not end the wait while that read is still pending.
   if (
     definitionsLoading ||
     clusterLoading ||
@@ -88,18 +114,13 @@ export function WorkloadView({
   }
   if (!definition) {
     return (
-      <SectionBox>
-        <Alert severity="warning">
-          <AlertTitle>No Karta definition</AlertTitle>
-          {definitionsError
-            ? `Definitions could not be read: ${definitionsError.message}`
-            : `No definition describes ${ref.kind} (${ref.group ? `${ref.group}/` : ''}${
-                ref.version
-              }).`}
-          <br />
-          <BackToWorkloads onBack={onBack} />
-        </Alert>
-      </SectionBox>
+      <ViewAlert title="No Karta definition" onBack={onBack}>
+        {definitionsError
+          ? `Definitions could not be read: ${definitionsError.message}`
+          : `No definition describes ${ref.kind} (${ref.group ? `${ref.group}/` : ''}${
+              ref.version
+            }).`}
+      </ViewAlert>
     );
   }
   const servedKind = served?.get(servedKindKey(ref.group, ref.version, ref.kind));
@@ -111,29 +132,35 @@ export function WorkloadView({
       servedError?.message ??
       (failedGroupVersions.has(groupVersion) ? `discovery failed for ${groupVersion}` : null);
     return (
-      <SectionBox>
-        <Alert severity="warning">
-          <AlertTitle>{discoveryFailure ? 'Discovery failed' : 'Kind not served'}</AlertTitle>
-          {discoveryFailure
-            ? `Discovery failed on cluster ${ref.cluster}: ${discoveryFailure}`
-            : `Cluster ${ref.cluster} does not serve ${ref.kind}.`}
-          <br />
-          <BackToWorkloads onBack={onBack} />
-        </Alert>
-      </SectionBox>
+      <ViewAlert title={discoveryFailure ? 'Discovery failed' : 'Kind not served'} onBack={onBack}>
+        {discoveryFailure
+          ? `Discovery failed on cluster ${ref.cluster}: ${discoveryFailure}`
+          : `Cluster ${ref.cluster} does not serve ${ref.kind}.`}
+      </ViewAlert>
     );
   }
 
   if (PATH_UNSAFE.test(ref.name) || PATH_UNSAFE.test(ref.namespace)) {
     return (
-      <SectionBox>
-        <Alert severity="warning">
-          <AlertTitle>Invalid workload reference</AlertTitle>
-          The workload name or namespace in the address contains characters that are not allowed.
-          <br />
-          <BackToWorkloads onBack={onBack} />
-        </Alert>
-      </SectionBox>
+      <ViewAlert title="Invalid workload reference" onBack={onBack}>
+        The workload name or namespace in the address contains characters that are not allowed.
+      </ViewAlert>
+    );
+  }
+
+  // Headlamp drops a namespace the cluster does not allow from a list request,
+  // and a request left with none lists every namespace. Decided before the
+  // part that reads the workload is mounted, since a hook cannot be skipped.
+  const allowedNamespaces = K8s.cluster.getAllowedNamespaces(ref.cluster);
+  if (
+    servedKind.namespaced &&
+    allowedNamespaces.length > 0 &&
+    !allowedNamespaces.includes(ref.namespace)
+  ) {
+    return (
+      <ViewAlert title="Namespace not allowed" onBack={onBack}>
+        {`Namespace ${ref.namespace} is not in the allowed namespaces of cluster ${ref.cluster}, so ${ref.kind} ${ref.name} cannot be read.`}
+      </ViewAlert>
     );
   }
 
@@ -143,7 +170,7 @@ export function WorkloadView({
       // the previous workload's phases until the new evaluation lands, and
       // never replaces them when both share a resourceVersion. The kind is part
       // of the identity: two kinds can hold the same namespace and name.
-      key={`${ref.cluster}/${ref.group}/${ref.version}/${ref.kind}/${ref.namespace}/${ref.name}`}
+      key={workloadKey(ref)}
       cluster={ref.cluster}
       namespace={ref.namespace}
       name={ref.name}
@@ -182,9 +209,10 @@ function WorkloadDetail({
 
   // A list watch, not a get: the single-object watch ignores a re-created
   // workload and keeps a deleted one, so the header would show the old UID and
-  // status. The list is matched by UID, so it drops the deleted object and
-  // picks the new one up. A namespace the cluster disallows is dropped from the
-  // request, which would list every namespace, so the match is checked here too.
+  // status. Headlamp's list watch merges events by UID, so it drops the deleted
+  // object and adds the new one. The field selector narrows the request to the
+  // name, and the item is then picked by exact name and namespace, in case the
+  // request was wider than asked.
   const listResult = ResourceClass.useList({
     cluster,
     namespace: namespaced ? namespace : undefined,
@@ -199,7 +227,10 @@ function WorkloadDetail({
   const workload = item?.jsonData as Workload | undefined;
   const status = useWorkloadPhases(definition, workload);
 
-  if (!item && listResult.isLoading && !error) {
+  // Not the hook's isLoading: Headlamp's list query has a placeholder, so that
+  // flag is false for the whole first fetch. The items stay null until the list
+  // arrives, and a loaded list is never null.
+  if (items === null && !error) {
     return <Loader title="Loading workload" />;
   }
   // Both are a failed read, but they ask the user for different things: a
@@ -208,29 +239,20 @@ function WorkloadDetail({
   if (!item) {
     const forbidden = error?.status === 401 || error?.status === 403;
     const notFound = !error || error.status === 404;
+    const title = forbidden
+      ? 'Access denied'
+      : notFound
+      ? 'Workload not found'
+      : 'Unable to read workload';
+    const where = `${kind} ${namespace ? `${namespace}/` : ''}${name}`;
     return (
-      <SectionBox>
-        <Alert severity={forbidden ? 'error' : 'warning'}>
-          <AlertTitle>
-            {forbidden
-              ? 'Access denied'
-              : notFound
-              ? 'Workload not found'
-              : 'Unable to read workload'}
-          </AlertTitle>
-          {forbidden
-            ? `You are not allowed to read ${kind} ${
-                namespace ? `${namespace}/` : ''
-              }${name} on cluster ${cluster}.`
-            : notFound
-            ? `${kind} ${
-                namespace ? `${namespace}/` : ''
-              }${name} does not exist on cluster ${cluster}. It may have been deleted.`
-            : error?.message}
-          <br />
-          <BackToWorkloads onBack={onBack} />
-        </Alert>
-      </SectionBox>
+      <ViewAlert severity={forbidden ? 'error' : 'warning'} title={title} onBack={onBack}>
+        {forbidden
+          ? `You are not allowed to read ${where} on cluster ${cluster}.`
+          : notFound
+          ? `${where} does not exist on cluster ${cluster}. It may have been deleted.`
+          : error?.message}
+      </ViewAlert>
     );
   }
 
@@ -238,6 +260,7 @@ function WorkloadDetail({
     <WorkloadHeader
       workload={item}
       cluster={cluster}
+      onClose={onBack}
       definition={definition}
       plural={plural}
       phases={status.phases}

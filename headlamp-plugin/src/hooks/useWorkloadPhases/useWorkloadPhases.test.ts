@@ -23,11 +23,11 @@ function definition(resourceVersion = '1'): Definition {
   };
 }
 
-function workload(resourceVersion = '1'): Workload {
+function workload(resourceVersion = '1', uid = 'uid-1'): Workload {
   return {
     apiVersion: 'kubeflow.org/v1',
     kind: 'PyTorchJob',
-    metadata: { name: 'bert', resourceVersion },
+    metadata: { name: 'bert', resourceVersion, uid },
   };
 }
 
@@ -111,5 +111,36 @@ describe('useWorkloadPhases', () => {
     await Promise.resolve();
 
     expect(result.current.phases).toEqual(['Degraded']);
+  });
+
+  // A workload deleted and re-created under the same name is another object,
+  // and the new one can report the same resourceVersion.
+  it('does not return the status of a deleted workload for its re-created namesake', async () => {
+    let current: Workload | undefined = workload('5', 'uid-1');
+    const { result, rerender } = renderHook(() => useWorkloadPhases(definition(), current));
+    await waitFor(() => expect(result.current.phases).toEqual(['Running']));
+
+    current = undefined;
+    rerender();
+    expect(result.current.phases).toEqual([]);
+
+    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    current = workload('5', 'uid-2');
+    rerender();
+
+    expect(result.current.phases).toEqual([]);
+    expect(evaluatePhases).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the new status once the re-created workload has been evaluated', async () => {
+    let current: Workload = workload('5', 'uid-1');
+    const { result, rerender } = renderHook(() => useWorkloadPhases(definition(), current));
+    await waitFor(() => expect(result.current.phases).toEqual(['Running']));
+
+    evaluatePhases.mockResolvedValue(['Pending']);
+    current = workload('5', 'uid-2');
+    rerender();
+
+    await waitFor(() => expect(result.current.phases).toEqual(['Pending']));
   });
 });

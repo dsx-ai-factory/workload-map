@@ -6,6 +6,7 @@ import {
   fromWorkloadRouteParams,
   toWorkloadRouteParams,
   WORKLOAD_ROUTE_PATH,
+  workloadKey,
 } from './workloadRoute';
 
 describe('workload route params', () => {
@@ -65,5 +66,33 @@ describe('workload route params', () => {
         })
       )
     ).not.toContain('cluster');
+  });
+});
+
+describe('workloadKey', () => {
+  const ref = {
+    cluster: 'prod',
+    group: 'kubeflow.org',
+    version: 'v1',
+    kind: 'PyTorchJob',
+    namespace: 'ml',
+    name: 'bert',
+  };
+
+  // The key tells two workloads apart in the drawer and in the view, so a field
+  // left out would make different workloads share one.
+  it.each([
+    ['cluster', { cluster: 'dev' }],
+    ['group', { group: 'other.io' }],
+    ['version', { version: 'v2' }],
+    ['kind', { kind: 'TFJob' }],
+    ['namespace', { namespace: 'prod' }],
+    ['name', { name: 'other' }],
+  ])('differs when only the %s differs', (_field, change) => {
+    expect(workloadKey({ ...ref, ...change })).not.toBe(workloadKey(ref));
+  });
+
+  it('is the same for the same workload', () => {
+    expect(workloadKey({ ...ref })).toBe(workloadKey(ref));
   });
 });

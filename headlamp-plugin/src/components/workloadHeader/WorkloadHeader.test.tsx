@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useGet, kartaGet } = vi.hoisted(() => ({ useGet: vi.fn(), kartaGet: vi.fn() }));
@@ -17,7 +17,9 @@ vi.mock('react-router-dom', () => ({
   Link: ({ to, children }: any) => <a href={to}>{children}</a>,
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ children }: any) => <div>{children}</div>,
+  SectionBox: ({ children, backLink }: any) => (
+    <div data-back-link={String(backLink)}>{children}</div>
+  ),
   DateLabel: ({ date }: any) => <time>{date}</time>,
   ViewButton: ({ item }: any) => <button data-cluster={item.cluster}>YAML</button>,
   Link: ({ routeName, params, search, children }: any) => (
@@ -244,5 +246,109 @@ describe('WorkloadHeader', () => {
 
     expect(useGet).not.toHaveBeenCalled();
     expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
+  // Headlamp's own pages show a back link above the section, and it follows the
+  // browser history so the table keeps its filters. The drawer closes instead.
+  it('has the back link on the page and not in the drawer', () => {
+    const { container, unmount } = renderHeader();
+    expect(container.querySelector('[data-back-link]')!.getAttribute('data-back-link')).toBe('true');
+    unmount();
+
+    const drawer = render(
+      <WorkloadHeader
+        workload={workload}
+        cluster="prod"
+        definition={definition('cluster')}
+        plural="pytorchjobs"
+        phases={['Running']}
+        onClose={() => {}}
+      />
+    );
+
+    expect(drawer.container.querySelector('[data-back-link]')!.getAttribute('data-back-link')).toBe(
+      'false'
+    );
+  });
+
+  // The meta-line links leave for another page, which the drawer would stay
+  // open over.
+  describe('in a drawer', () => {
+    function renderInDrawer(onClose: () => void) {
+      return render(
+        <WorkloadHeader
+          workload={workload}
+          cluster="prod"
+          definition={definition('cluster')}
+          plural="pytorchjobs"
+          phases={['Running']}
+          onClose={onClose}
+        />
+      );
+    }
+
+    it('closes the drawer on a plain click of a link', () => {
+      const onClose = vi.fn();
+      renderInDrawer(onClose);
+
+      fireEvent.click(screen.getByRole('link', { name: 'Native resource' }));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['ctrl', { ctrlKey: true }],
+      ['cmd', { metaKey: true }],
+      ['middle', { button: 1 }],
+    ])('leaves the drawer open for a %s click that opens a new tab', (_key, init) => {
+      const onClose = vi.fn();
+      renderInDrawer(onClose);
+
+      fireEvent.click(screen.getByRole('link', { name: 'Native resource' }), init);
+
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('leaves the drawer open for a click that is not on a link', () => {
+      const onClose = vi.fn();
+      renderInDrawer(onClose);
+
+      fireEvent.click(screen.getByLabelText('Workload details'));
+
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  // Headlamp's customresource route needs a namespace segment, and a
+  // cluster-scoped workload has none.
+  it('links the native resource of a cluster-scoped workload with a "-" namespace', () => {
+    const clusterScoped = {
+      metadata: { name: 'w1', uid: 'uid-9', creationTimestamp: '2026-08-01T00:00:00Z' },
+      jsonData: { apiVersion: 'example.io/v1' },
+    };
+
+    render(
+      <WorkloadHeader
+        workload={clusterScoped}
+        cluster="prod"
+        definition={{
+          origin: 'catalog',
+          rootKind: { group: 'example.io', version: 'v1', kind: 'Widget' },
+          karta: { apiVersion: 'run.ai/v1alpha1', kind: 'Karta', metadata: { name: 'widget' } },
+        }}
+        plural="widgets"
+        phases={[]}
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'Native resource' }).getAttribute('href')).toBe(
+      '/c/prod/customresource/widgets.example.io/-/w1'
+    );
+  });
+
+  it('describes the meta line as a group for assistive technology', () => {
+    renderHeader();
+
+    expect(screen.getByRole('group', { name: 'Workload details' })).toBeTruthy();
   });
 });

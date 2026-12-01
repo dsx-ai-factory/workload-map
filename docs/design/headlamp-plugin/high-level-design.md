@@ -170,7 +170,7 @@ A single table showing all live workload instances across all Karta-described ki
 
 A detail page for a single workload, reached from the workloads table at `/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name`. An empty group or namespace is written as `_`. When Headlamp's detail drawer is enabled, the same view opens in the drawer instead of navigating. Composed of four parts:
 
-- **Header** — kind icon, name, namespace, status chips, age. Workload object fetched via `useGet()` from `@kinvolk/headlamp-plugin`; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
+- **Header** — kind icon, name, namespace, status chips, age. Workload object read with a list and watch filtered by name, which needs `list` permission and follows a delete and re-create; the namespace must be allowed on the cluster; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
 - **Vitals tiles** — pods (with per-component breakdown), GPUs, CPU, memory, runtime:
   1. **Pod counts and ready rollups** — computed via `AttributePods()` and `RollupReadyCounts()` from the WASM engine (`pkg/resource`).
   2. **Resource usage (CPU, memory, GPU)** — fetched from `metrics.k8s.io` via `useList()`. Tiles show `n/a` when metrics-server is absent — never 0.

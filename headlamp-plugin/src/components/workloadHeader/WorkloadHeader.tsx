@@ -2,27 +2,33 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Icon } from '@iconify/react';
-import { K8s, Router } from '@kinvolk/headlamp-plugin/lib';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import {
   DateLabel,
   Link,
   SectionBox,
   ViewButton,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
 import Chip from '@mui/material/Chip';
-import MuiLink from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import type { MouseEvent } from 'react';
 import { type Definition, KartaCR } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
+import { RouteLink } from '../routeLink/RouteLink';
+
+// What the header reads of the live object: the object itself supplies what the
+// YAML view shows.
+export interface HeaderWorkload {
+  metadata: { name: string; namespace?: string; uid?: string; creationTimestamp: string };
+  jsonData: { apiVersion?: string };
+}
 
 export interface WorkloadHeaderProps {
-  // The live object, which supplies what the YAML view shows.
-  workload: any;
+  workload: HeaderWorkload;
   // From the workload reference: the object does not keep its cluster once a
   // watch event rebuilds it, and the view is about one cluster only.
   cluster: string;
@@ -31,30 +37,9 @@ export interface WorkloadHeaderProps {
   plural: string;
   phases: string[];
   statusError?: string;
-}
-
-// Headlamp's Link builds the cluster segment of the address from every selected
-// cluster ("east+west"), and the page it opens then reads the CRD from a cluster
-// of that name. The address is built for the workload's own cluster alone.
-function ClusterLink({
-  routeName,
-  params,
-  cluster,
-  children,
-}: {
-  routeName: string;
-  params: Record<string, string>;
-  cluster: string;
-  children: ReactNode;
-}) {
-  return (
-    <MuiLink
-      component={RouterLink}
-      to={Router.createRouteURL(routeName, { ...params, cluster })}
-    >
-      {children}
-    </MuiLink>
-  );
+  // Set where the view is a drawer: closes it. A link that leaves for another
+  // page would otherwise leave the drawer open over that page.
+  onClose?: () => void;
 }
 
 interface NativeResourceLinkProps {
@@ -75,13 +60,13 @@ function NativeResourceLink({ cluster, crd, namespace, name }: NativeResourceLin
     return null;
   }
   return (
-    <ClusterLink
+    <RouteLink
       routeName="customresource"
       params={{ crd, namespace: namespace || '-', crName: name }}
       cluster={cluster}
     >
       Native resource
-    </ClusterLink>
+    </RouteLink>
   );
 }
 
@@ -97,13 +82,13 @@ function ClusterDefinitionName({ cluster, name }: { cluster: string; name: strin
     return <>{name}</>;
   }
   return (
-    <ClusterLink
+    <RouteLink
       routeName="customresource"
       params={{ crd: 'kartas.run.ai', namespace: '-', crName: name }}
       cluster={cluster}
     >
       {name}
-    </ClusterLink>
+    </RouteLink>
   );
 }
 
@@ -116,16 +101,28 @@ export function WorkloadHeader({
   plural,
   phases,
   statusError,
+  onClose,
 }: WorkloadHeaderProps) {
   const { group, kind } = definition.rootKind;
-  // The map opens with only some sources on and a link cannot change that, so
-  // a kind it would not show has no link.
-  const name: string = workload.metadata.name;
-  const namespace: string = workload.metadata.namespace ?? '';
-  const uid: string | undefined = workload.metadata.uid;
+  const { name, uid } = workload.metadata;
+  const namespace = workload.metadata.namespace ?? '';
+
+  // A plain click on a link of the meta line leaves the page behind the drawer,
+  // so the drawer closes. A click that opens a new tab leaves it alone.
+  const closeOnNavigate = onClose
+    ? (event: MouseEvent<HTMLElement>) => {
+        const plain =
+          event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+        if (plain && (event.target as HTMLElement).closest('a')) {
+          onClose();
+        }
+      }
+    : undefined;
 
   return (
-    <SectionBox>
+    // On the page, back is the browser's history, so the table keeps its filters.
+    // The drawer has the table behind it and closes instead.
+    <SectionBox backLink={!onClose}>
       <Stack spacing={1}>
         <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
           <Icon aria-hidden icon="mdi:cube-outline" width="1.75rem" height="1.75rem" />
@@ -144,7 +141,9 @@ export function WorkloadHeader({
           spacing={2}
           alignItems="center"
           flexWrap="wrap"
+          role="group"
           aria-label="Workload details"
+          onClick={closeOnNavigate}
         >
           <Typography variant="body2" component="span">
             {kind} ({workload.jsonData.apiVersion})
@@ -167,8 +166,11 @@ export function WorkloadHeader({
             />
           )}
           <ViewButton
-            item={{ metadata: workload.metadata, jsonData: workload.jsonData, cluster } as any}
+            item={
+              { metadata: workload.metadata, jsonData: workload.jsonData, cluster } as KubeObject
+            }
           />
+          {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. */}
           {uid && isShownOnMapByDefault(group, kind) && (
             <Link routeName="map" search={{ node: uid }} activeCluster={cluster}>
               Show in Map

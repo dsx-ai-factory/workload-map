@@ -2,14 +2,14 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Icon } from '@iconify/react';
-import { Activity, K8s, Router } from '@kinvolk/headlamp-plugin/lib';
-import MuiLink from '@mui/material/Link';
+import { Activity, K8s } from '@kinvolk/headlamp-plugin/lib';
 import type { MouseEvent } from 'react';
 import { useSelector } from 'react-redux';
-import { Link as RouterLink } from 'react-router-dom';
+import { RouteLink } from '../routeLink/RouteLink';
 import {
   toWorkloadRouteParams,
   WORKLOAD_ROUTE_NAME,
+  workloadKey,
   type WorkloadRef,
 } from '../workloadView/workloadRoute';
 import { WorkloadView } from '../workloadView/WorkloadView';
@@ -28,14 +28,9 @@ export function WorkloadNameLink({ workload }: { workload: WorkloadRef }) {
   const cluster = [workload.cluster, ...selectedClusters.filter(c => c !== workload.cluster)].join(
     '+'
   );
-  const to = Router.createRouteURL(WORKLOAD_ROUTE_NAME, {
-    ...toWorkloadRouteParams(workload),
-    cluster,
-  });
 
-  // The same fields the address carries: a Kind and a name can repeat across API
-  // groups, versions and namespaces.
-  const id = `karta-workload ${workload.cluster}/${workload.group}/${workload.version}/${workload.kind}/${workload.namespace}/${workload.name}`;
+  // Activity dedups on the id, so it carries every field of the identity.
+  const id = `karta-workload ${workloadKey(workload)}`;
 
   const openDrawer = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -55,8 +50,13 @@ export function WorkloadNameLink({ workload }: { workload: WorkloadRef }) {
   };
 
   return (
-    <MuiLink component={RouterLink} to={to} onClick={drawerEnabled ? openDrawer : undefined}>
+    <RouteLink
+      routeName={WORKLOAD_ROUTE_NAME}
+      params={toWorkloadRouteParams(workload)}
+      cluster={cluster}
+      onClick={drawerEnabled ? openDrawer : undefined}
+    >
       {workload.name}
-    </MuiLink>
+    </RouteLink>
   );
 }

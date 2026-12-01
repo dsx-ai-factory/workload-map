@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
+  getAllowedNamespaces,
   useKartaDefinitions,
   useServedKinds,
   useList,
@@ -13,6 +14,7 @@ const {
   headerProps,
   routeParams,
 } = vi.hoisted(() => ({
+  getAllowedNamespaces: vi.fn(() => [] as string[]),
   useKartaDefinitions: vi.fn(),
   useServedKinds: vi.fn(),
   useList: vi.fn(),
@@ -22,10 +24,15 @@ const {
   routeParams: { current: {} as Record<string, string> },
 }));
 
+vi.mock('@kinvolk/headlamp-plugin/lib', () => ({ K8s: { cluster: { getAllowedNamespaces } } }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   SectionBox: ({ children }: any) => <div>{children}</div>,
   Loader: ({ title }: any) => <div>{title}</div>,
-  Link: ({ children }: any) => <a href="/link">{children}</a>,
+  Link: ({ routeName, children }: any) => (
+    <a href="/link" data-route={routeName}>
+      {children}
+    </a>
+  ),
 }));
 vi.mock('../../hooks/useKartaDefinitions/useKartaDefinitions', () => ({ useKartaDefinitions }));
 vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
@@ -56,14 +63,17 @@ function item(resourceVersion = '1', uid = 'uid-1', name = 'bert', namespace: st
   return { metadata, jsonData: { metadata } };
 }
 
-// What useList returns: the items and the error as a pair, and the loading
-// flag beside them.
-function list(items: any[] | null, error: any = null, isLoading = false) {
-  return Object.assign([items, error], { isLoading });
+// What useList returns: the items and the error as a pair. While the first
+// request is pending the items are null and isLoading is false, because
+// Headlamp's list query has a placeholder.
+function list(items: any[] | null, error: any = null) {
+  return Object.assign([items, error], { isLoading: false });
 }
 
 beforeEach(() => {
   headerProps.length = 0;
+  getAllowedNamespaces.mockReset();
+  getAllowedNamespaces.mockReturnValue([]);
   routeParams.current = {
     clusterName: 'prod',
     group: 'kubeflow.org',
@@ -155,12 +165,15 @@ describe('WorkloadView', () => {
     });
   });
 
-  it('shows a loader while the workload is being read', () => {
-    useList.mockReturnValue(list(null, null, true));
+  // The real hook reports isLoading false while the first request is pending,
+  // so the wait is read from the items, which stay null until the list arrives.
+  it('shows a loader, not "not found", while the first list is pending', () => {
+    useList.mockReturnValue(list(null));
 
     render(<WorkloadView workload={routeRef()} />);
 
     expect(screen.getByText('Loading workload')).toBeTruthy();
+    expect(screen.queryByText('Workload not found')).toBeNull();
   });
 
   it('reports a missing workload as not found', () => {
@@ -170,6 +183,17 @@ describe('WorkloadView', () => {
 
     expect(screen.getByText('Workload not found')).toBeTruthy();
     expect(screen.queryByText('Access denied')).toBeNull();
+  });
+
+  // A list of a kind the cluster does not serve answers 404, which is a missing
+  // workload to the user and not a failed read with no message.
+  it('reports a 404 from the read as not found', () => {
+    useList.mockReturnValue(list(null, { status: 404, message: 'nope' }));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Workload not found')).toBeTruthy();
+    expect(screen.queryByText('Unable to read workload')).toBeNull();
   });
 
   it.each([401, 403])('reports a %i as access denied, apart from not found', status => {
@@ -339,7 +363,11 @@ describe('WorkloadView', () => {
     ['name', { name: '../../api', namespace: 'ml' }],
     ['name', { name: 'a%2Fb', namespace: 'ml' }],
     ['name', { name: '..', namespace: 'ml' }],
+    ['name', { name: 'a?x=1', namespace: 'ml' }],
+    ['name', { name: 'a#b', namespace: 'ml' }],
+    ['name', { name: 'a\\b', namespace: 'ml' }],
     ['namespace', { name: 'bert', namespace: 'a/b' }],
+    ['namespace', { name: 'bert', namespace: 'a?b' }],
   ])('refuses a %s that can change the request path', (_field, parts) => {
     render(
       <WorkloadView
@@ -355,6 +383,58 @@ describe('WorkloadView', () => {
 
     expect(screen.getByText('Invalid workload reference')).toBeTruthy();
     expect(useList).not.toHaveBeenCalled();
+  });
+
+  // Headlamp drops a disallowed namespace from the request, which then lists
+  // every namespace: the view must not ask, and must say why.
+  it('does not read a workload whose namespace the cluster does not allow', () => {
+    getAllowedNamespaces.mockReturnValue(['dev']);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(getAllowedNamespaces).toHaveBeenCalledWith('prod');
+    expect(screen.getByText('Namespace not allowed')).toBeTruthy();
+    expect(screen.getByText(/Namespace ml is not in the allowed namespaces/)).toBeTruthy();
+    expect(screen.queryByText('Workload not found')).toBeNull();
+    expect(useList).not.toHaveBeenCalled();
+  });
+
+  it('reads the workload when its namespace is allowed', () => {
+    getAllowedNamespaces.mockReturnValue(['dev', 'ml']);
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByTestId('header')).toBeTruthy();
+  });
+
+  // A cluster-scoped kind has no namespace to allow or deny.
+  it('ignores the allowed namespaces for a cluster-scoped kind', () => {
+    getAllowedNamespaces.mockReturnValue(['dev']);
+    routeParams.current = {
+      clusterName: 'prod',
+      group: '_',
+      version: 'v1',
+      kind: 'Node',
+      namespace: '_',
+      name: 'node-1',
+    };
+    useKartaDefinitions.mockReturnValue({
+      definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
+      loading: false,
+      error: null,
+      clusterLoading: false,
+    });
+    useServedKinds.mockReturnValue({
+      served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: null,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByTestId('header')).toBeTruthy();
+    expect(screen.queryByText('Namespace not allowed')).toBeNull();
   });
 
   // The list is read for one name, but a namespace the cluster disallows is
@@ -505,8 +585,50 @@ describe('WorkloadView', () => {
 
       render(<WorkloadView workload={routeRef()} />);
 
-      expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+      const link = screen.getByRole('link', { name: 'Back to workloads' });
+
+      expect(link.getAttribute('data-route')).toBe('karta-workloads');
       expect(screen.queryByRole('button', { name: 'Back to workloads' })).toBeNull();
+    });
+
+    // Each view builds its own way back: one that forgot onBack would navigate
+    // away from the drawer's table.
+    it.each([
+      [
+        'no definition',
+        () =>
+          useKartaDefinitions.mockReturnValue({
+            definitions: [],
+            loading: false,
+            error: null,
+            clusterLoading: false,
+          }),
+      ],
+      [
+        'kind not served',
+        () =>
+          useServedKinds.mockReturnValue({ served: new Map(), failedGroupVersions: new Set(), loading: false, error: null }),
+      ],
+      ['workload not found', () => useList.mockReturnValue(list([]))],
+      ['access denied', () => useList.mockReturnValue(list(null, { status: 403, message: 'no' }))],
+      ['namespace not allowed', () => getAllowedNamespaces.mockReturnValue(['dev'])],
+    ])('closes the drawer from the %s view', (_view, arrange) => {
+      arrange();
+      const onBack = vi.fn();
+
+      render(<WorkloadView workload={routeRef()} onBack={onBack} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to workloads' }));
+
+      expect(onBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the drawer from the invalid reference view', () => {
+      const onBack = vi.fn();
+
+      render(<WorkloadView workload={{ ...routeRef(), name: 'a?b' }} onBack={onBack} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to workloads' }));
+
+      expect(onBack).toHaveBeenCalledTimes(1);
     });
 
     it('is offered when no definition describes the kind', () => {

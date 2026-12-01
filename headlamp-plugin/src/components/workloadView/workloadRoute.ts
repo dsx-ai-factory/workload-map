@@ -19,6 +19,13 @@ export interface WorkloadRef {
   name: string;
 }
 
+// One string for one workload. A Kind and a name can repeat across clusters, API
+// groups, versions and namespaces, so every field is part of it. Used where the
+// identity must differ: the drawer's id and the view's component key.
+export function workloadKey(ref: WorkloadRef): string {
+  return [ref.cluster, ref.group, ref.version, ref.kind, ref.namespace, ref.name].join('/');
+}
+
 // The cluster is named clusterName: Headlamp reads a `cluster` route
 // parameter as its own selected-clusters path segment.
 export type WorkloadRouteParams = Record<

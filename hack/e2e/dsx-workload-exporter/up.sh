@@ -29,11 +29,14 @@ for image in busybox:1.37.0 otel/opentelemetry-collector:0.166.0; do
   docker image save --platform "$platform" "$image" -o "$archive"
   kind load image-archive "$archive" --name "$CLUSTER_NAME"
 done
-# The HTTPS spec leaves its release running so a failed run can be inspected.
-# Remove it before anything below restarts, so its Pod's memory is free on a
-# small cluster. The spec also removes it itself, for direct test reruns.
-helm uninstall exporter-e2e-tls --namespace exporter-e2e-tls \
-  --ignore-not-found --wait --cascade foreground --timeout 2m
+# The HTTPS and OTLP specs leave their releases running so a failed run can be
+# inspected. Remove them before anything below restarts, so their Pods' memory
+# is free on a small cluster. The specs also remove them themselves, for direct
+# test reruns.
+for release in exporter-e2e-tls exporter-e2e-otlp-http exporter-e2e-otlp-grpc; do
+  helm uninstall "$release" --namespace "$release" \
+    --ignore-not-found --wait --cascade foreground --timeout 2m
+done
 # Reuse the recorder's pinned installers, without its full operator stack.
 for operator in jobset lws; do
   bash "$ROOT/hack/e2e/operators/$operator/install.sh"

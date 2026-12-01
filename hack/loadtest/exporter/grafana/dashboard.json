@@ -124,7 +124,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0))"
+     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() (0 * (max(up{job=\"$job\"}) == 1)))"
     }
    ],
    "fieldConfig": {
@@ -165,7 +165,7 @@
   {
    "type": "stat",
    "title": "Coverage",
-   "description": "Exporter Pod rows / load Pods. 100% means every Pod has a row. Short dips during create and churn are normal.",
+   "description": "Load Pods that have an exporter row, matched by Pod UID, / load Pods. 100% means every Pod has a row; rows of Pods that are gone do not count. Short dips during create and churn are normal. Empty while the exporter is not scraped.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -179,7 +179,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
+     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1))) / count(kube_pod_info{namespace=~\"$ns\"}) * 100"
     }
    ],
    "fieldConfig": {
@@ -534,8 +534,8 @@
   },
   {
    "type": "timeseries",
-   "title": "Load Pods vs exporter Pod rows",
-   "description": "Dashed: Pods that exist. Solid: Pods the exporter reports. The lines should overlap; a gap below is lag or misses, a gap above is stale rows.",
+   "title": "Load Pods vs Pods with a row",
+   "description": "Dashed: Pods that exist. Solid: of those, the Pods with an exporter row, matched by Pod UID. The lines should overlap; a gap is lag or misses. Rows of Pods that are gone are in the stale panel.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -554,8 +554,8 @@
     },
     {
      "refId": "B",
-     "expr": "(count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0))",
-     "legendFormat": "Exporter Pod rows"
+     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} and on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
+     "legendFormat": "Pods with a row"
     }
    ],
    "fieldConfig": {
@@ -612,7 +612,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "Exporter Pod rows"
+       "options": "Pods with a row"
       },
       "properties": [
        {
@@ -642,7 +642,7 @@
   {
    "type": "timeseries",
    "title": "Missing and stale rows",
-   "description": "Missing: Pods without a row. Stale: rows without a Pod. Both should be 0 in steady state.",
+   "description": "Matched by Pod UID. Missing: load Pods without a row. Stale: rows for Pods that no longer exist. Both should be 0 in steady state. Empty while the exporter is not scraped.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -656,12 +656,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "clamp_min(count(kube_pod_info{namespace=~\"$ns\"}) - (count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)), 0)",
+     "expr": "(count(kube_pod_info{namespace=~\"$ns\"} unless on(namespace, uid) label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\")) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
      "legendFormat": "Missing rows"
     },
     {
      "refId": "B",
-     "expr": "clamp_min((count(count by (namespace, pod_uid) (dsx_workload_pod_info{namespace=~\"$ns\"})) or on() vector(0)) - count(kube_pod_info{namespace=~\"$ns\"}), 0)",
+     "expr": "(count(count by (namespace, uid) (label_replace(dsx_workload_pod_info{namespace=~\"$ns\"}, \"uid\", \"$1\", \"pod_uid\", \"(.+)\") unless on(namespace, uid) kube_pod_info{namespace=~\"$ns\"})) or on() (0 * (max(up{job=\"$job\"}) == 1)))",
      "legendFormat": "Stale rows"
     }
    ],

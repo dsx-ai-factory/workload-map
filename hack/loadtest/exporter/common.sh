@@ -86,31 +86,72 @@ helm_values() {
 # releases with it, so an existing cluster's own releases are never touched.
 OWNED_LABEL="loadtest.karta/owned"
 
-# releases <release> <namespace> [helm list args...]: the release name when it
-# exists, in any state Helm 3 and 4 both list. A failed lookup dies: it must not
-# read as "absent".
+# releases <release> <namespace> [helm list args...]: prints the release name when
+# it exists, in any state Helm 3 and 4 both list. Fails when Helm cannot list:
+# callers must not read a failed lookup as "absent".
 releases() {
   local name="$1" ns="$2"
   shift 2
-  helm list --deployed --failed --pending -n "${ns}" -q --filter "^${name}\$" "$@" ||
-    die "cannot list the Helm releases in ${ns}"
+  helm list --deployed --failed --pending -n "${ns}" -q --filter "^${name}\$" "$@"
 }
 
-# is_owned_release <release> <namespace>: true when the release exists and the
-# scale test installed it.
-is_owned_release() {
-  local owned
-  owned="$(releases "$1" "$2" -l "${OWNED_LABEL}=true")"
-  [ -n "${owned}" ]
+# release_owner <release> <namespace>: prints "ours" when the scale test installed
+# the release, "theirs" when another owner did, and nothing when it is absent.
+# Dies when Helm cannot list.
+release_owner() {
+  local any owned
+  any="$(releases "$1" "$2")" || die "cannot list the Helm releases in $2"
+  [ -n "${any}" ] || return 0
+  owned="$(releases "$1" "$2" -l "${OWNED_LABEL}=true")" || die "cannot list the Helm releases in $2"
+  if [ -n "${owned}" ]; then echo ours; else echo theirs; fi
 }
 
 # claim_release <release> <namespace>: dies when a release of that name exists
 # that the scale test did not install.
 claim_release() {
-  local any
-  any="$(releases "$1" "$2")"
-  [ -z "${any}" ] || is_owned_release "$1" "$2" ||
+  local owner
+  owner="$(release_owner "$1" "$2")" || exit 1
+  [ "${owner}" != "theirs" ] ||
     die "Helm release $2/$1 exists and the scale test did not install it; run the scale test on a disposable cluster, or uninstall that release first"
+}
+
+# claim_namespace <namespace>: creates the namespace with OWNED_LABEL when it is
+# absent. A namespace that already exists keeps its labels, so down.sh deletes
+# only the namespaces the scale test created.
+claim_namespace() {
+  local found
+  found="$(kubectl get ns "$1" --ignore-not-found -o name)" || die "cannot read namespace $1"
+  [ -n "${found}" ] && return 0
+  if ! kubectl create ns "$1" >/dev/null || ! kubectl label ns "$1" "${OWNED_LABEL}=true" >/dev/null; then
+    die "cannot create namespace $1"
+  fi
+}
+
+# is_owned_namespace <namespace>: true when the scale test created the namespace.
+# Dies when the namespace cannot be read.
+is_owned_namespace() {
+  local label
+  label="$(kubectl get ns "$1" --ignore-not-found -o jsonpath="{.metadata.labels.loadtest\.karta/owned}")" ||
+    die "cannot read namespace $1"
+  [ "${label}" = "true" ]
+}
+
+# sync_node_capacity: helm upgrade keeps the stored status of an existing node, so
+# a changed test.scale.podsPerNode is patched into the KWOK nodes here. up.sh and
+# run.sh both call it after they install the runner chart.
+sync_node_capacity() {
+  local want stale node
+  want="$(helm get values "${RUNNER_RELEASE}" -n "${RUNNER_NAMESPACE}" --all -o json | jq -er '.test.scale.podsPerNode')" ||
+    die "cannot read test.scale.podsPerNode of the runner release"
+  stale="$(kubectl get nodes -l loadtest.karta/node=true \
+    -o jsonpath="{range .items[?(@.status.allocatable.pods!='${want}')]}{.metadata.name}{' '}{end}")" ||
+    die "cannot list the KWOK nodes"
+  for node in ${stale}; do
+    kubectl patch node "${node}" --subresource=status --type=merge \
+      -p "{\"status\":{\"allocatable\":{\"pods\":\"${want}\"},\"capacity\":{\"pods\":\"${want}\"}}}" >/dev/null ||
+      die "cannot set the Pod capacity of ${node}"
+  done
+  [ -z "${stale}" ] || log "KWOK nodes: Pod capacity set to ${want}"
 }
 
 # install_runner_chart [helm args...]: the runner chart: KWOK nodes, the fail stage,
@@ -118,7 +159,8 @@ claim_release() {
 install_runner_chart() {
   helm_values
   claim_release "${RUNNER_RELEASE}" "${RUNNER_NAMESPACE}"
-  helm upgrade -i "${RUNNER_RELEASE}" "${LOADTEST_DIR}/chart" -n "${RUNNER_NAMESPACE}" --create-namespace \
+  claim_namespace "${RUNNER_NAMESPACE}"
+  helm upgrade -i "${RUNNER_RELEASE}" "${LOADTEST_DIR}/chart" -n "${RUNNER_NAMESPACE}" \
     --labels "${OWNED_LABEL}=true" "${HELM_VALUES[@]}" --set "image.repository=${RUNNER_IMAGE%:*}" --set "image.tag=${RUNNER_IMAGE##*:}" \
     "$@" >/dev/null
 }

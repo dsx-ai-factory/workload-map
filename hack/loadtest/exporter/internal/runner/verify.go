@@ -103,9 +103,28 @@ func rootOf(uid string, owners map[string]string) string {
 	return ""
 }
 
-// expectedRoots maps every live load Pod to its workload root, from metadata-only
-// lists of each kind on the owner chains.
-func (r *Runner) expectedRoots(ctx context.Context) (map[string]string, map[string]bool, error) {
+// loadView is one look at the load: every live load Pod mapped to the UID of its
+// workload root, and the live Pods whose owner chain is being collected.
+type loadView struct {
+	expected map[string]string
+	ignored  map[string]bool
+}
+
+// countLive counts the Running Pods that belong to a live workload root.
+func countLive(running []string, expected map[string]string) int {
+	n := 0
+	for _, uid := range running {
+		if _, live := expected[uid]; live {
+			n++
+		}
+	}
+	return n
+}
+
+// observeLoad maps every live load Pod to its workload root, from metadata-only
+// lists of each kind on the owner chains. An object being deleted is not in the
+// map, so the Pods under a churned root fall out of expected and into ignored.
+func (r *Runner) observeLoad(ctx context.Context) (loadView, error) {
 	owners := map[string]string{}
 	var pods []string
 	for _, gvr := range ownerResources {
@@ -115,7 +134,7 @@ func (r *Runner) expectedRoots(ctx context.Context) (map[string]string, map[stri
 			return err
 		})
 		if err != nil {
-			return nil, nil, fmt.Errorf("list %s: %w", gvr.Resource, err)
+			return loadView{}, fmt.Errorf("list %s: %w", gvr.Resource, err)
 		}
 		for _, obj := range list.Items {
 			if !workloads.IsLoadNamespace(obj.Namespace) || obj.DeletionTimestamp != nil {
@@ -131,25 +150,21 @@ func (r *Runner) expectedRoots(ctx context.Context) (map[string]string, map[stri
 			}
 		}
 	}
-	expected, ignored := map[string]string{}, map[string]bool{}
+	view := loadView{expected: map[string]string{}, ignored: map[string]bool{}}
 	for _, uid := range pods {
 		if root := rootOf(uid, owners); root != "" {
-			expected[uid] = root
+			view.expected[uid] = root
 		} else {
-			ignored[uid] = true
+			view.ignored[uid] = true
 		}
 	}
-	return expected, ignored, nil
+	return view, nil
 }
 
 // checkRows compares the rows of one exporter Pod with the live load Pods. Rows
 // of an exporter Pod replaced moments ago can still be in Prometheus, so only
 // the named Pod counts.
-func (r *Runner) checkRows(ctx context.Context, exporterPod string) (rowCheck, error) {
-	expected, ignored, err := r.expectedRoots(ctx)
-	if err != nil {
-		return rowCheck{}, err
-	}
+func (r *Runner) checkRows(ctx context.Context, view loadView, exporterPod string) (rowCheck, error) {
 	vec, err := r.prom.Query(ctx, fmt.Sprintf(`dsx_workload_pod_info{%s,pod=%q}`, loadNamespaces, exporterPod), time.Now())
 	if err != nil {
 		return rowCheck{}, err
@@ -162,5 +177,5 @@ func (r *Runner) checkRows(ctx context.Context, exporterPod string) (rowCheck, e
 			valid:       s.Metric[model.LabelName("observation_valid")] == "true",
 		})
 	}
-	return compareRows(expected, ignored, rows), nil
+	return compareRows(view.expected, view.ignored, rows), nil
 }

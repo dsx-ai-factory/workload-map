@@ -26,7 +26,8 @@ GOARCH="${arch}" make -C "${REPO_ROOT}" loadtest-runner-image BUILD_ARGS="--plat
 docker save "${EXPORTER_IMAGE}" "${RUNNER_IMAGE}" | gzip >"${tarball}"
 log "saved ${tarball} ($(du -h "${tarball}" | cut -f1))"
 
-kubectl create namespace "${RUNNER_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Labeled as the scale test's own when this creates it, so down.sh removes it.
+claim_namespace "${RUNNER_NAMESPACE}"
 # KWOK nodes carry type=kwok; every other node runs a real containerd.
 read -r -a nodes <<<"$(kubectl get nodes -l 'type!=kwok' -o jsonpath='{.items[*].metadata.name}')"
 [ "${#nodes[@]}" -gt 0 ] || die "no real nodes found"

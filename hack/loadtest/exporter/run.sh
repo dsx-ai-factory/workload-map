@@ -17,11 +17,14 @@ JOB="loadtest-${RUN_ID}"
 COPY_POD="loadtest-results-copy"
 
 k() { kubectl -n "${RUNNER_NAMESPACE}" "$@"; }
+# kp: k for polls. A finite request timeout, so one stalled request cannot keep a
+# loop from its deadline; a timed-out poll prints nothing and the loop goes on.
+kp() { k --request-timeout=30s "$@"; }
 
 # job_status: Succeeded, Failed, or empty while the Job runs.
 job_status() {
   local status
-  status="$(k get job "${JOB}" -o jsonpath='{.status.succeeded}|{.status.failed}' 2>/dev/null)" || return 0
+  status="$(kp get job "${JOB}" -o jsonpath='{.status.succeeded}|{.status.failed}' 2>/dev/null)" || return 0
   case "${status}" in
     [1-9]*) echo Succeeded ;;
     *"|"[1-9]*) echo Failed ;;
@@ -35,7 +38,7 @@ follow() {
   local last="" lines status deadline=$(($(date +%s) + RUN_WAIT))
   while :; do
     status="$(job_status)"
-    lines="$(k logs "job/${JOB}" --timestamps ${last:+--since-time="${last}"} 2>/dev/null || true)"
+    lines="$(kp logs "job/${JOB}" --timestamps ${last:+--since-time="${last}"} 2>/dev/null || true)"
     if [ -n "${lines}" ]; then
       printf '%s\n' "${lines}" | awk -v last="${last}" '$1 > last { sub(/^[^ ]+ /, ""); print }'
       last="$(printf '%s\n' "${lines}" | tail -n 1 | cut -d' ' -f1)"
@@ -46,11 +49,16 @@ follow() {
   done
 }
 
-# copy_results: a short-lived Pod mounts the results volume, kubectl cp reads the run.
+# copy_results: a short-lived Pod mounts the results volume, kubectl cp reads the
+# run into a .partial directory, and only a complete copy is renamed into place.
+# Every step is checked: called in an || list, the function runs without set -e.
 copy_results() {
   local dest="${LOADTEST_DIR}/${RESULTS_DIR}/${RUN_ID}"
-  k delete pod "${COPY_POD}" --ignore-not-found --wait >/dev/null
-  k apply -f - >/dev/null <<YAML
+  if ! k delete pod "${COPY_POD}" --ignore-not-found --wait >/dev/null; then
+    log "ERROR: cannot remove an earlier ${COPY_POD}"
+    return 1
+  fi
+  if ! k apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
@@ -70,25 +78,30 @@ spec:
       volumeMounts: [{name: results, mountPath: /results, readOnly: true}]
   volumes: [{name: results, persistentVolumeClaim: {claimName: loadtest-results}}]
 YAML
-  mkdir -p "$(dirname "${dest}")"
-  rm -rf "${dest}.partial"
-  # Into a .partial directory first, so a copy that breaks off never looks like a run.
-  if k wait "pod/${COPY_POD}" --for=condition=Ready --timeout=5m >/dev/null &&
+  then
+    log "ERROR: cannot create ${COPY_POD}"
+    return 1
+  fi
+  local ok=false
+  if mkdir -p "$(dirname "${dest}")" && rm -rf "${dest}.partial" &&
+    k wait "pod/${COPY_POD}" --for=condition=Ready --timeout=5m >/dev/null &&
     k cp "${COPY_POD}:/results/${RUN_ID}" "${dest}.partial" >/dev/null &&
-    [ -f "${dest}.partial/phases.json" ]; then
-    mv "${dest}.partial" "${dest}"
-    k delete pod "${COPY_POD}" --wait=false >/dev/null
-    log "results: ${dest}"
-    return 0
+    [ -f "${dest}.partial/phases.json" ] && rm -rf "${dest}" && mv "${dest}.partial" "${dest}"; then
+    ok=true
   fi
   k delete pod "${COPY_POD}" --wait=false >/dev/null 2>&1 || true
-  log "ERROR: copying the results failed; they stay in ${RUNNER_NAMESPACE}/loadtest-results until make loadtest-down"
-  return 1
+  if [ "${ok}" != "true" ]; then
+    log "ERROR: copying the results failed; they stay in ${RUNNER_NAMESPACE}/loadtest-results until make loadtest-down"
+    return 1
+  fi
+  log "results: ${dest}"
 }
 
 main() {
   log "run ${RUN_ID}: Job ${RUNNER_NAMESPACE}/${JOB}"
   install_runner_chart --set "run.id=${RUN_ID}"
+  # The run's values can change test.scale.podsPerNode; the Job checks capacity.
+  sync_node_capacity
   wait_until "the runner Pod to start" 600 \
     sh -c "kubectl -n '${RUNNER_NAMESPACE}' get pods -l 'loadtest.karta/run=${RUN_ID}' \
       -o jsonpath='{.items[0].status.phase}' 2>/dev/null | grep -qE 'Running|Succeeded|Failed'"

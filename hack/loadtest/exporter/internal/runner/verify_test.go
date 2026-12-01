@@ -84,3 +84,13 @@ func TestCompareRows(t *testing.T) {
 		t.Error("a check without Pods is clean")
 	}
 }
+
+// The Pods of a churned root keep Running until the garbage collector removes
+// them; they must not count toward the planned Pods.
+func TestCountLive(t *testing.T) {
+	expected := map[string]string{"new-1": "root-new", "new-2": "root-new", "kept": "root-kept"}
+	running := []string{"kept", "old-1", "old-2", "new-1"}
+	if got := countLive(running, expected); got != 2 {
+		t.Fatalf("countLive = %d, want 2 (kept and new-1)", got)
+	}
+}

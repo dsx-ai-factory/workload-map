@@ -123,6 +123,12 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := r.checkNodes(ctx); err != nil {
 		return err
 	}
+	// A new exporter Pod, or a new Prometheus, can take minutes to reach its first
+	// scrape. Until then no row is visible, and the sync phase would measure
+	// Prometheus target discovery instead of the exporter.
+	if err := r.waitUntil(ctx, "Prometheus to scrape the exporter", r.isExporterScraped); err != nil {
+		return err
+	}
 
 	switch r.cfg.Phases.Start {
 	case config.StartCreate:
@@ -176,7 +182,7 @@ func (r *Runner) phase(ctx context.Context, name string) {
 	}
 	// A marker is best effort, and in the background: a slow Grafana must not add
 	// to the phase that starts here, such as the measured drain.
-	at := time.Now()
+	at := r.rec.Phases[name]
 	r.annotations.Go(func() {
 		err := annotate(context.WithoutCancel(ctx), r.kube, r.cfg.Grafana, at,
 			[]string{"karta-load", name}, name+" - tier "+r.cfg.Tier)
@@ -384,7 +390,6 @@ func (r *Runner) churn(ctx context.Context) error {
 	cpuDone := make(chan struct{})
 	go func() {
 		defer close(cpuDone)
-		// At most the churn duration, so waiting for it never delays the drain start.
 		if d := min(churn.CPUProfile.Duration, churn.Duration.Duration); r.cfg.Exporter.Pprof.Enabled && d > 0 {
 			r.cpuProfile(ctx, "churn", d)
 		}
@@ -405,12 +410,14 @@ func (r *Runner) churn(ctx context.Context) error {
 			return err
 		}
 	}
-	<-cpuDone
 	r.rec.ChurnCycles = cycle
 	r.phase(ctx, report.PhaseDrain)
 	// Drained means the replacements exist too: every planned Pod Running, empty
 	// queues, and a correct row for every live Pod.
 	err := r.waitUntil(ctx, "all load Pods Running, empty exporter queues and correct rows", r.isExporterSettled)
+	// The CPU profile joins after the drain mark: waiting for it before drain
+	// starts would let the exporter catch up outside the measurement.
+	<-cpuDone
 	if err != nil {
 		return err
 	}
@@ -570,10 +577,33 @@ func isRolledOut(d *appsv1.Deployment) bool {
 	return s.ObservedGeneration >= d.Generation && s.UpdatedReplicas == want && s.Replicas == want && s.AvailableReplicas == want
 }
 
-// isLoadRunning reports whether every planned load Pod is Running. Failed Pods
-// that churn left behind do not count, so it also waits for their replacements.
+// isLoadRunning reports whether every planned load Pod is Running. Only Pods of
+// a live workload root count: after churn, the Pods of a deleted root keep
+// Running until the garbage collector removes them, and must not stand in for
+// the replacements. Failed Pods do not count either.
 func (r *Runner) isLoadRunning(ctx context.Context) bool {
-	running := 0
+	view, err := r.observeLoad(ctx)
+	if err != nil {
+		r.log.Warn("  list the load", "err", err)
+		return false
+	}
+	return r.isViewRunning(ctx, view)
+}
+
+func (r *Runner) isViewRunning(ctx context.Context, view loadView) bool {
+	running, err := r.runningPods(ctx)
+	if err != nil {
+		r.log.Warn("  list Running Pods", "err", err)
+		return false
+	}
+	live := countLive(running, view.expected)
+	r.log.Info("  load Pods Running", "running", live, "planned", r.plan.ExpectedPods)
+	return live >= r.plan.ExpectedPods
+}
+
+// runningPods lists the UIDs of the Running load Pods, per load namespace.
+func (r *Runner) runningPods(ctx context.Context) ([]string, error) {
+	var uids []string
 	for n := range r.cfg.Scale.Namespaces {
 		var pods *metav1.PartialObjectMetadataList
 		err := retryAPI(ctx, func(ctx context.Context) (err error) {
@@ -582,17 +612,13 @@ func (r *Runner) isLoadRunning(ctx context.Context) bool {
 			return err
 		})
 		if err != nil {
-			r.log.Warn("  list Running Pods", "err", err)
-			return false
+			return nil, err
 		}
 		for _, pod := range pods.Items {
-			if pod.DeletionTimestamp == nil {
-				running++
-			}
+			uids = append(uids, string(pod.UID))
 		}
 	}
-	r.log.Info("  load Pods Running", "running", running, "planned", r.plan.ExpectedPods)
-	return running >= r.plan.ExpectedPods
+	return uids, nil
 }
 
 // hasCorrectRows reports whether the newest exporter Pod has a correct row for
@@ -607,7 +633,16 @@ func (r *Runner) hasCorrectRows(ctx context.Context) bool {
 }
 
 func (r *Runner) hasCorrectRowsFrom(ctx context.Context, exporterPod string) bool {
-	c, err := r.checkRows(ctx, exporterPod)
+	view, err := r.observeLoad(ctx)
+	if err != nil {
+		r.log.Warn("  list the load", "err", err)
+		return false
+	}
+	return r.hasViewCorrectRows(ctx, view, exporterPod)
+}
+
+func (r *Runner) hasViewCorrectRows(ctx context.Context, view loadView, exporterPod string) bool {
+	c, err := r.checkRows(ctx, view, exporterPod)
 	if err != nil {
 		r.log.Warn("  check the exporter rows", "err", err)
 		return false
@@ -615,6 +650,20 @@ func (r *Runner) hasCorrectRowsFrom(ctx context.Context, exporterPod string) boo
 	r.log.Info("  exporter rows", "pods", c.Pods, "rows", c.Rows, "missing", c.Missing, "stale", c.Stale,
 		"wrongWorkload", c.WrongWorkload, "invalid", c.Invalid, "duplicate", c.Duplicate)
 	return c.isClean()
+}
+
+// isExporterScraped reports whether the last scrape of the newest exporter Pod succeeded.
+func (r *Runner) isExporterScraped(ctx context.Context) bool {
+	pod, err := newestPod(ctx, r.kube, r.cfg.Exporter)
+	if err != nil {
+		r.log.Warn("  find the exporter Pod", "err", err)
+		return false
+	}
+	up, err := r.value(ctx, fmt.Sprintf(`max(up{job=%q,pod=%q})`, r.cfg.Exporter.Name, pod))
+	if err == nil && up != 1 {
+		r.log.Info("  waiting for the first scrape of the exporter", "pod", pod)
+	}
+	return err == nil && up == 1
 }
 
 // isQueueEmpty reports whether the workqueues of one exporter Pod are scraped and empty.
@@ -630,11 +679,17 @@ func (r *Runner) isQueueEmpty(ctx context.Context, exporterPod string) bool {
 // every live load Pod. Series of a Pod replaced moments ago can still be in
 // Prometheus, so every check names the current Pod.
 func (r *Runner) isExporterSettled(ctx context.Context) bool {
-	if !r.isLoadRunning(ctx) {
+	// One look at the load for both checks, so they judge the same Pods.
+	view, err := r.observeLoad(ctx)
+	if err != nil {
+		r.log.Warn("  list the load", "err", err)
+		return false
+	}
+	if !r.isViewRunning(ctx, view) {
 		return false
 	}
 	pod, err := newestPod(ctx, r.kube, r.cfg.Exporter)
-	return err == nil && r.isQueueEmpty(ctx, pod) && r.hasCorrectRowsFrom(ctx, pod)
+	return err == nil && r.isQueueEmpty(ctx, pod) && r.hasViewCorrectRows(ctx, view, pod)
 }
 
 // value is the first value of an instant query now, or 0 when it has no result.

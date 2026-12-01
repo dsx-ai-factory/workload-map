@@ -326,8 +326,8 @@ lint-loadtest: golangci-lint ## Lint the scale test runner
 	cd hack/loadtest/exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 
 .PHONY: test-loadtest
-test-loadtest: ## Test the scale test runner offline
-	cd hack/loadtest/exporter && go test ./...
+test-loadtest: promtool ## Test the scale test runner offline, and its dashboard queries with the pinned promtool
+	cd hack/loadtest/exporter && PROMTOOL="$(PROMTOOL)" go test ./...
 
 .PHONY: modules-check-loadtest
 modules-check-loadtest: ## Verify scale test runner module metadata

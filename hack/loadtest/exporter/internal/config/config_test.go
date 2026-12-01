@@ -76,8 +76,9 @@ func TestValidate(t *testing.T) {
 		"no prometheus":     func(c *Config) { c.Prometheus.URL = "" },
 		"no create rate":    func(c *Config) { c.Create.QPS = 0 },
 		"grafana no secret": func(c *Config) { c.Grafana.SecretName = "" },
-		"negative share":    func(c *Config) { c.Mix.Deployment, c.Mix.Job = -100, 200 },
-		"empty plan":        func(c *Config) { c.Scale.Pods = 1 },
+		// Sums to 100, so only the negative-share check can reject it.
+		"negative share": func(c *Config) { c.Mix = Mix{Deployment: -100, Job: 200} },
+		"empty plan":     func(c *Config) { c.Scale.Pods = 1 },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {

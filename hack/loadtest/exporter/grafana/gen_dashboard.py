@@ -80,19 +80,27 @@ def by_phase():
     return [color_override(k, c) for k, c in PHASE_COLORS.items()]
 
 
-pods = f"count(kube_pod_info{{{NS}}})"
-# Distinct Pods, so the series of an exporter Pod replaced moments ago do not count
-# twice; 0 when the exporter has no rows at all, so coverage shows the loss.
-rows = f"(count(count by (namespace, pod_uid) (dsx_workload_pod_info{{{NS}}})) or on() vector(0))"
 # 0 only while the exporter is scraped: no data must not read as no problem.
 EXPORTER_UP_ZERO = 'on() (0 * (max(up{job="$job"}) == 1))'
+POD_INFO = f"kube_pod_info{{{NS}}}"
+# The exporter rows keyed like kube_pod_info, so the two match by Pod UID.
+ROWS_BY_UID = f'label_replace(dsx_workload_pod_info{{{NS}}}, "uid", "$1", "pod_uid", "(.+)")'
+
+pods = f"count({POD_INFO})"
+# Distinct Pods, so the series of an exporter Pod replaced moments ago do not count twice.
+rows = f"(count(count by (namespace, pod_uid) (dsx_workload_pod_info{{{NS}}})) or {EXPORTER_UP_ZERO})"
+# By identity, not by totals: Pods A and B against rows for A and C is one Pod
+# covered, one missing and one stale, not 100%.
+covered = f"(count({POD_INFO} and on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO})"
+missing = f"(count({POD_INFO} unless on(namespace, uid) {ROWS_BY_UID}) or {EXPORTER_UP_ZERO})"
+stale = f"(count(count by (namespace, uid) ({ROWS_BY_UID} unless on(namespace, uid) {POD_INFO})) or {EXPORTER_UP_ZERO})"
 
 
 # KPI tiles
 stat(0, 3, "Load Pods", "Pods in the load namespaces, from kube-state-metrics. The reference count.", pods)
 stat(3, 3, "Exporter Pod rows", "Distinct Pods with a dsx_workload_pod_info row in the load namespaces: Pods the exporter attributes to a workload.", rows)
-stat(6, 3, "Coverage", "Exporter Pod rows / load Pods. 100% means every Pod has a row. Short dips during create and churn are normal.",
-     f"{rows} / {pods} * 100", unit="percent", decimals=1,
+stat(6, 3, "Coverage", "Load Pods that have an exporter row, matched by Pod UID, / load Pods. 100% means every Pod has a row; rows of Pods that are gone do not count. Short dips during create and churn are normal. Empty while the exporter is not scraped.",
+     f"{covered} / {pods} * 100", unit="percent", decimals=1,
      steps=[{"color": CRIT, "value": None}, {"color": WARN, "value": 95}, {"color": GOOD, "value": 99.5}])
 stat(9, 3, "Workloads tracked", "Distinct workload roots with dsx_workload_status rows.",
      f"count(count by (workload_uid) (dsx_workload_status{{{NS}}}))")
@@ -109,13 +117,13 @@ stat(21, 3, "API requests/s", "Kubernetes API requests the exporter sends, all v
 y += 4
 
 row("Coverage: does the exporter see every Pod?")
-ts(0, 12, "Load Pods vs exporter Pod rows",
-   "Dashed: Pods that exist. Solid: Pods the exporter reports. The lines should overlap; a gap below is lag or misses, a gap above is stale rows.",
-   [("Load Pods (kube-state-metrics)", pods), ("Exporter Pod rows", rows)],
-   overrides=[color_override("Load Pods (kube-state-metrics)", GRAY, dashed=True), color_override("Exporter Pod rows", BLUE)])
+ts(0, 12, "Load Pods vs Pods with a row",
+   "Dashed: Pods that exist. Solid: of those, the Pods with an exporter row, matched by Pod UID. The lines should overlap; a gap is lag or misses. Rows of Pods that are gone are in the stale panel.",
+   [("Load Pods (kube-state-metrics)", pods), ("Pods with a row", covered)],
+   overrides=[color_override("Load Pods (kube-state-metrics)", GRAY, dashed=True), color_override("Pods with a row", BLUE)])
 ts(12, 12, "Missing and stale rows",
-   "Missing: Pods without a row. Stale: rows without a Pod. Both should be 0 in steady state.",
-   [("Missing rows", f"clamp_min({pods} - {rows}, 0)"), ("Stale rows", f"clamp_min({rows} - {pods}, 0)")],
+   "Matched by Pod UID. Missing: load Pods without a row. Stale: rows for Pods that no longer exist. Both should be 0 in steady state. Empty while the exporter is not scraped.",
+   [("Missing rows", missing), ("Stale rows", stale)],
    overrides=[color_override("Missing rows", ORANGE), color_override("Stale rows", RED)])
 y += 8
 

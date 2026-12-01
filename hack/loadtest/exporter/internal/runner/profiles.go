@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,8 +39,14 @@ type Profiler struct {
 	log      *slog.Logger
 }
 
-// ErrNoExporterPod is returned when no running exporter Pod exists.
-var ErrNoExporterPod = errors.New("no exporter Pod")
+var (
+	// ErrNoExporterPod is returned when no running exporter Pod exists.
+	ErrNoExporterPod = errors.New("no exporter Pod")
+	// errForwardTimeout is returned when a port-forward is not ready in time.
+	errForwardTimeout = errors.New("not ready")
+	// forwardSetupTimeout bounds a port-forward setup; a variable so tests can shorten it.
+	forwardSetupTimeout = time.Minute
+)
 
 // NewProfiler returns a profiler that writes <label>-<kind>.pb.gz files to dir.
 func NewProfiler(restCfg *rest.Config, exporter config.Exporter, dir string, log *slog.Logger) (*Profiler, error) {
@@ -134,15 +141,18 @@ func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	url := p.kube.CoreV1().RESTClient().Post().Resource("pods").
-		Namespace(p.exporter.Namespace).Name(pod).SubResource("portforward").URL()
+	target, err := url.Parse(p.rest.Host)
+	if err != nil {
+		return "", nil, fmt.Errorf("API server address %q: %w", p.rest.Host, err)
+	}
+	target = target.JoinPath("api/v1/namespaces", p.exporter.Namespace, "pods", pod, "portforward")
 	transport, upgrader, err := spdy.RoundTripperFor(p.rest)
 	if err != nil {
 		return "", nil, fmt.Errorf("port-forward transport: %w", err)
 	}
-	spdyDialer := spdy.NewDialerForStreaming(upgrader, &http.Client{Transport: transport}, http.MethodPost, url)
+	spdyDialer := spdy.NewDialerForStreaming(upgrader, &http.Client{Transport: transport}, http.MethodPost, target)
 	// WebSockets first, as kubectl does; SPDY for API servers that do not upgrade.
-	tunnel, err := portforward.NewSPDYOverWebsocketDialerForStreaming(url, p.rest)
+	tunnel, err := portforward.NewSPDYOverWebsocketDialerForStreaming(target, p.rest)
 	if err != nil {
 		return "", nil, fmt.Errorf("port-forward dialer: %w", err)
 	}
@@ -151,9 +161,6 @@ func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
 	})
 
 	fctx, cancel := context.WithCancel(ctx)
-	// Bounds the dial and the upgrade, not only the wait below: a server that
-	// accepts the connection and never upgrades it would block ForwardPorts.
-	setup := time.AfterFunc(time.Minute, cancel)
 	ready := make(chan struct{})
 	fw, err := portforward.NewOnAddressesForStreamingWithContext(fctx, dialer, []string{"127.0.0.1"},
 		[]string{"0:" + strconv.Itoa(p.exporter.Pprof.Port)}, ready, io.Discard, io.Discard)
@@ -163,17 +170,20 @@ func (p *Profiler) forward(ctx context.Context) (string, func(), error) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- fw.ForwardPorts() }()
+	// The timer bounds the whole setup, the upgrade included. The dial does not
+	// honor fctx, so a server that accepts the connection and never upgrades it
+	// leaves ForwardPorts blocked; forward returns anyway, and that goroutine ends
+	// when the stalled connection does.
+	timeout := time.NewTimer(forwardSetupTimeout)
+	defer timeout.Stop()
 	select {
 	case <-ready:
-		if !setup.Stop() {
-			return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
-		}
 	case err := <-done:
 		cancel()
-		if fctx.Err() != nil && ctx.Err() == nil {
-			return "", nil, fmt.Errorf("port-forward to %s: not ready after a minute", pod)
-		}
 		return "", nil, fmt.Errorf("port-forward to %s: %w", pod, err)
+	case <-timeout.C:
+		cancel()
+		return "", nil, fmt.Errorf("port-forward to %s: %w after %s", pod, errForwardTimeout, forwardSetupTimeout)
 	}
 	ports, err := fw.GetPorts()
 	if err != nil || len(ports) == 0 {

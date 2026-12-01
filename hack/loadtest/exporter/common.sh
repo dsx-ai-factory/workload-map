@@ -72,12 +72,6 @@ helm_values() {
   [ -z "${LOADTEST_VALUES}" ] || HELM_VALUES+=(-f "${LOADTEST_VALUES}")
   HELM_VALUES+=(--set-string "tier=${TIER}"
     --set "test.prometheus.url=http://prometheus-operated.${MONITORING_NAMESPACE}.svc:9090")
-  if [ "${GRAFANA_ENABLED}" = "true" ]; then
-    HELM_VALUES+=(--set "test.grafana.url=http://${MONITORING_RELEASE}-grafana.${MONITORING_NAMESPACE}.svc"
-      --set "test.grafana.secretNamespace=${MONITORING_NAMESPACE}" --set "test.grafana.secretName=${MONITORING_RELEASE}-grafana")
-  else
-    HELM_VALUES+=(--set "test.grafana.url=")
-  fi
   [ -z "${LOADTEST_SET}" ] || HELM_VALUES+=(--set "${LOADTEST_SET}")
 }
 
@@ -169,12 +163,6 @@ install_runner_chart() {
   helm upgrade -i "${RUNNER_RELEASE}" "${LOADTEST_DIR}/chart" -n "${RUNNER_NAMESPACE}" \
     --labels "${OWNED_LABEL}=true" "${HELM_VALUES[@]}" --set "image.repository=${RUNNER_IMAGE%:*}" --set "image.tag=${RUNNER_IMAGE##*:}" \
     "$@" >/dev/null
-}
-
-# grafana_service: the Grafana Service of the monitoring release; its Secret has the same name.
-grafana_service() {
-  kubectl -n "${MONITORING_NAMESPACE}" get svc -l "app.kubernetes.io/name=grafana,app.kubernetes.io/instance=${MONITORING_RELEASE}" \
-    -o jsonpath='{.items[0].metadata.name}'
 }
 
 # newest_results: the newest run directory (<tier>-<date>-<time>) under RESULTS_DIR, or empty.

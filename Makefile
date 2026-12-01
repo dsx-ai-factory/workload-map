@@ -326,8 +326,8 @@ lint-loadtest: golangci-lint ## Lint the scale test runner
 	cd hack/loadtest/exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 
 .PHONY: test-loadtest
-test-loadtest: promtool ## Test the scale test runner offline, and its dashboard queries with the pinned promtool
-	cd hack/loadtest/exporter && PROMTOOL="$(PROMTOOL)" go test ./...
+test-loadtest: ## Test the scale test runner offline
+	cd hack/loadtest/exporter && go test ./...
 
 .PHONY: modules-check-loadtest
 modules-check-loadtest: ## Verify scale test runner module metadata
@@ -921,7 +921,7 @@ TIER ?= 10k
 export TIER
 
 .PHONY: loadtest-up
-loadtest-up: ## Provision the scale test cluster with KWOK, Prometheus, Grafana, the exporter and the runner chart (TIER=10k|50k|150k|custom)
+loadtest-up: ## Provision the scale test cluster with KWOK, Prometheus, the exporter and the runner chart (TIER=10k|50k|150k|custom)
 	./hack/loadtest/exporter/up.sh
 
 .PHONY: loadtest-run
@@ -931,12 +931,6 @@ loadtest-run: ## Run the scale test as a Job in the cluster, copy its results to
 .PHONY: loadtest-report
 loadtest-report: ## Print the budget report of the newest run again (RESULTS=<dir> for another)
 	./hack/loadtest/exporter/report.sh $(RESULTS)
-
-.PHONY: loadtest-grafana
-loadtest-grafana: ## Port-forward Grafana and print the dashboard link and admin password
-	@bash -c 'source hack/loadtest/exporter/common.sh; svc="$$(grafana_service)"; \
-	echo "http://localhost:$${GRAFANA_PORT}/d/karta-load  user admin, password: $$(kubectl -n "$${MONITORING_NAMESPACE}" get secret "$${svc}" -o jsonpath="{.data.admin-password}" | base64 -d)"; \
-	kubectl -n "$${MONITORING_NAMESPACE}" port-forward "svc/$${svc}" "$${GRAFANA_PORT}:80"'
 
 .PHONY: loadtest-image
 loadtest-image: ## CLUSTER_MODE=existing: build the exporter and runner images and import them into every real node through kubectl

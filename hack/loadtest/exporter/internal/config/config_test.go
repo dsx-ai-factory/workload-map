@@ -26,7 +26,6 @@ phases:
   timeout: 1h
 exporter: {namespace: karta-system, name: dsx-workload-exporter, pprof: {enabled: true, port: 6060}}
 prometheus: {url: "http://prometheus-operated.loadtest-monitoring.svc:9090"}
-grafana: {url: "http://loadtest-grafana.loadtest-monitoring.svc", secretNamespace: loadtest-monitoring, secretName: loadtest-grafana}
 budgets: {sync: 2m, memory: 512Mi, scrape: 5s, apiRequestsPerSecond: 20, drain: 1m, recover: 2m}
 `
 
@@ -75,7 +74,6 @@ func TestValidate(t *testing.T) {
 		"no churn interval": func(c *Config) { c.Phases.Churn.Interval.Duration = 0 },
 		"no prometheus":     func(c *Config) { c.Prometheus.URL = "" },
 		"no create rate":    func(c *Config) { c.Create.QPS = 0 },
-		"grafana no secret": func(c *Config) { c.Grafana.SecretName = "" },
 		// Sums to 100, so only the negative-share check can reject it.
 		"negative share": func(c *Config) { c.Mix = Mix{Deployment: -100, Job: 200} },
 		"empty plan":     func(c *Config) { c.Scale.Pods = 1 },

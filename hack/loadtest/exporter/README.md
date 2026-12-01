@@ -13,8 +13,7 @@ reads Prometheus and writes the budget report.
 
 ```sh
 make loadtest-bench                 # no cluster: Store and /metrics cost at 10k, 50k, 150k Pods
-make loadtest-up TIER=10k           # kind, KWOK, Prometheus, Grafana, JobSet, LWS, exporter, runner chart
-make loadtest-grafana               # in another terminal: live dashboard
+make loadtest-up TIER=10k           # kind, KWOK, Prometheus, JobSet, LWS, exporter, runner chart
 make loadtest-run TIER=10k          # runner Job: all phases, then the budget report
 make loadtest-down
 ```
@@ -203,26 +202,6 @@ Each run writes `results/<tier>-<time>/`:
 `make loadtest-report` builds the table of the newest run again, with Prometheus
 on a local port-forward. It exits 1 when a budget fails. `make loadtest-profile`
 captures profiles of the running exporter at any time.
-
-## Dashboard
-
-`make loadtest-up` installs Grafana and the dashboard `karta-load`. The dashboard
-shows coverage (load Pods against exporter rows), workloads by kind and phase,
-exporter CPU and memory, scrape cost, workqueues, the Kubernetes API and the
-control plane. The runner marks each phase on every panel.
-
-```sh
-make loadtest-grafana               # prints the link and the admin password, then port-forwards
-```
-
-`grafana/dashboard.json` is generated. Edit `grafana/gen_dashboard.py`, then
-regenerate the JSON and commit both files:
-
-```sh
-python3 -I hack/loadtest/exporter/grafana/gen_dashboard.py hack/loadtest/exporter/grafana/dashboard.json
-```
-
-Set `GRAFANA_ENABLED=false` to install Prometheus only.
 
 ## Exporter metrics
 

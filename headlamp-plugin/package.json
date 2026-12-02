@@ -47,9 +47,7 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.8"
     },
-    "glob@10": {
-      "minimatch": "^11.0.8"
-    },
+    "glob@10": "^15.0.0",
     "i18next": "^26.3.4"
   },
   "devDependencies": {

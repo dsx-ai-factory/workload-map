@@ -6,25 +6,25 @@ cask "kli" do
     end
   end
 
-  version "0.4.0"
+  version "0.4.1"
 
   on_macos do
     on_arm do
-      sha256 "81780a5062da5e8206ed922875de7dfac7251552a15cb34c75be70351962c57f"
+      sha256 "5ff20cf00e642355ef904054f94d6c5361cf6d98510c273dbf0acd3dafc705c8"
       url "https://github.com/dsx-ai-factory/workload-map/releases/download/v#{version}/karta_#{version}_darwin_arm64.tar.gz"
     end
     on_intel do
-      sha256 "776c3a014daf5f87f2d8c87ae008e7e9a7d652d9390ffeed7c1b85cc510453c6"
+      sha256 "bb777d3a9965fbadce862ec4149e3fc14ed5c5dea64a121ffd4641fef71fdcf6"
       url "https://github.com/dsx-ai-factory/workload-map/releases/download/v#{version}/karta_#{version}_darwin_amd64.tar.gz"
     end
   end
   on_linux do
     on_arm do
-      sha256 "6a9edffa69338f32cc25ac5359898befa1aa8379ed77a661750b08c782c5c480"
+      sha256 "1709e416bf83cd5d904113d79ff425e5a006e1de57564821d33f1ce689f8f2c5"
       url "https://github.com/dsx-ai-factory/workload-map/releases/download/v#{version}/karta_#{version}_linux_arm64.tar.gz"
     end
     on_intel do
-      sha256 "3283182479f32b4f12374be6ff37bf84ba25b62d628c0741390f3111c5ce2569"
+      sha256 "9a36a6d47020b00742d6d8051adc2cb0ea55c6664cca0fac6d412497906ac83f"
       url "https://github.com/dsx-ai-factory/workload-map/releases/download/v#{version}/karta_#{version}_linux_amd64.tar.gz"
     end
   end

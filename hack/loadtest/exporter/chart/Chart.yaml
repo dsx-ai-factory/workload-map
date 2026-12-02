@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+apiVersion: v2
+name: karta-loadtest
+description: Exporter scale test on KWOK fake nodes. Not published; see hack/loadtest/exporter/README.md.
+type: application
+version: 0.0.1

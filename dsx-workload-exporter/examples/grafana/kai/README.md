@@ -27,13 +27,14 @@ DCGM_FI_DEV_GPU_UTIL{UUID="GPU-aaaa",namespace="kai-resource-reservation",pod="g
 
 The standard GPU query in
 [queries.md](../../../../docs/dsx-workload-exporter/queries.md#3-gpu-measurements-by-pod-uid)
-and the direct-query dashboards in [`../workload-overview.json`](../workload-overview.json)
+and the default direct-query panels in [`../workload-overview.json`](../workload-overview.json)
 and [`../workload-structure.json`](../workload-structure.json) join
 `DCGM_FI_DEV_GPU_UTIL` to `dsx_workload_pod_info` on `pod_uid`. On a shared KAI
 device, that join matches `pod_uid="res-1"` (the bare reservation Pod), never
 `runner-0` or `runner-1`. Excluding `kai-resource-reservation` hides that `40%`
 activity instead of attributing it to `runner-pool`. Workload inventory,
-structure, CPU and RAM panels remain unaffected.
+structure, CPU and RAM panels remain unaffected, and both dashboards include a
+collapsed `KAI SHARED GPUS` section that uses the rules below when expanded.
 
 KAI stamps the metadata needed to bridge the reservation Pod to its consumers:
 
@@ -165,6 +166,63 @@ checks.
 | `dsx:shared_gpu_group:unmapped_consumers` | Consumer groups with no usable reservation row on that node. |
 | `dsx:shared_gpu_device:unmeasured` | Mapped shared devices with no current DCGM sample. |
 
+## Grafana dashboard section
+
+Both [`../workload-overview.json`](../workload-overview.json) and
+[`../workload-structure.json`](../workload-structure.json) include a collapsed
+`KAI SHARED GPUS` row at the bottom of the dashboard. Ordinary panels keep
+querying raw metrics and need no recording rules. When KAI rules are absent,
+expanding `KAI SHARED GPUS` shows `Unavailable` rather than zero usage.
+
+### Prometheus rule installation
+
+Install one of the two rule files in Prometheus:
+
+- Use [`shared-gpu-rules.yaml`](shared-gpu-rules.yaml) when metrics in the
+  backend carry no `cluster` label.
+- Use [`shared-gpu-rules.cluster.yaml`](shared-gpu-rules.cluster.yaml) when
+  metrics carry a `cluster` label.
+
+Do not load both files in the same backend. For Prometheus Operator, copy the
+`groups` list from the chosen file under `spec.groups` of a `PrometheusRule`
+resource carrying the labels matched by the Prometheus `ruleSelector` (for
+example `release: prometheus` in [`../setup.md`](../setup.md)), in a namespace
+matched by `ruleNamespaceSelector`. If [`../recording-rules.yaml`](../recording-rules.yaml)
+is also used, keep `dsx:workload:observed` and omit its duplicate
+`dsx:pod_attribution:unique` rule so only the KAI definition runs.
+
+### Grafana settings and overview-to-structure flow
+
+1. Configure the Prometheus datasource in Grafana with HTTP method `POST`, as
+   described in [`../setup.md`](../setup.md#grafana-and-verification).
+2. Import [`../workload-overview.json`](../workload-overview.json) and
+   [`../workload-structure.json`](../workload-structure.json) without changing
+   their dashboard UIDs (`dsx-example-workloads` and `dsx-example-structure`).
+3. Leave `Cluster` blank when using `shared-gpu-rules.yaml`. Enter one exact
+   `cluster` value when using `shared-gpu-rules.cluster.yaml`. Confirm
+   `exporter_job` selects the Karta exporter job.
+4. Keep `GPU device` set to `All` in `Workload Overview` when filtering
+   `namespace` to tenant namespaces. DCGM emits shared-GPU UUIDs under
+   `kai-resource-reservation`, so individual shared UUIDs appear in the
+   `GPU device` dropdown only when `namespace` is `All` or includes
+   `kai-resource-reservation`. Keeping `GPU device` at `All` also keeps unmapped
+   consumer groups visible in the workload count and table.
+5. Expand `KAI SHARED GPUS` in `Workload Overview` to inspect distinct shared
+   physical GPUs (counted once per cluster and GPU UUID), consumer workloads,
+   active consumer Pods (excluding reservation Pods), the workload table
+   comparing whole-device utilization against estimated equal share, time-series
+   histories, and the coverage diagnostics table (`ambiguous`,
+   `unmapped_consumers`, `unmeasured` and `unattributed`). Missing or
+   out-of-range DCGM telemetry and missing or ambiguous mappings stay in the
+   table with an explicit status and show `Unavailable` for utilization.
+6. Select a workload name in `KAI shared GPUs by consumer workload` to open
+   `Workload Structure` with `datasource`, `cluster`, `namespace` and
+   `workload_uid` preserved. Expand `KAI SHARED GPUS` in `Workload Structure`
+   to inspect each active consumer Pod, its mapped physical GPU (or `Unmapped`),
+   the total `Group consumers` count on that sharing group (including peer
+   workloads on the same GPU), whole-device utilization, estimated equal share,
+   and per-Pod histories.
+
 ## Scope limits and validation
 
 The rules expect `DCGM_FI_DEV_GPU_UTIL` in percent (`0` to `100`).
@@ -180,10 +238,24 @@ instances are out of scope. Reservation annotations that do not start with
 `dsx:shared_gpu_group:unmapped_consumers`. Both reservation and consumer rows
 must derive `node` from `spec.nodeName`.
 
-Validate all example rule and test files from the repository root:
+Live cluster checks verified the `KAI SHARED GPUS` dashboard panels, Grafana
+`POST` datasource queries, overview-to-structure workload links, multi-Pod
+fractional GPU sharing, and `Unavailable` rendering for unmeasured devices on
+Kubernetes 1.36.5 with NVIDIA Run:ai 2.26.50 (`runai-reservation` reservation
+Pods), NVIDIA RTX PRO 6000 Blackwell Server Edition GPUs (driver 580.178.04),
+DCGM Exporter 4.8.2 (`4.5.3-4.8.2-distroless`), Prometheus 3.10.0, Grafana
+12.2.1, and `dsx-workload-exporter` built from this checkout. Multi-workload
+sharing on the same physical GPU, consumer replacement, missing or ambiguous
+mappings, and multi-cluster name reuse are verified by the `promtool` query
+suite (`promtool` 3.5.0).
+
+Validate all example rule, dashboard import and PromQL query checks from the
+repository root:
 
 ```sh
 make promtool-check
+make test-exporter-dashboards
+make test-exporter-dashboard-queries
 ```
 
 Or run an installed `promtool` directly:

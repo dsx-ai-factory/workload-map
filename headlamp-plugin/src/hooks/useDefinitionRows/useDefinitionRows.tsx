@@ -46,32 +46,38 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(new Map());
   const clusters = useClusters();
   const [states, setStates] = useState<ReadonlyMap<string, ClusterDefinitions>>(new Map());
-  // Lists the Instances cells could not read, by cluster and then by kind.
+  // Lists the Instances cells could not read, by cluster and then by kind and
+  // reporter.
   const [listErrors, setListErrors] = useState<
     Map<string, Map<string, { name: string; error: Error }>>
   >(new Map());
-  const reportInstancesError = useCallback<ReportInstancesError>((cluster, kind, error) => {
-    const key = `${kind.group}/${kind.version}/${kind.kind}`;
-    setListErrors(previous => {
-      const forCluster = previous.get(cluster);
-      if (!error ? !forCluster?.has(key) : forCluster?.get(key)?.error === error) {
-        return previous;
-      }
-      const next = new Map(previous);
-      const updated = new Map(forCluster);
-      if (error) {
-        updated.set(key, { name: kind.kind, error });
-      } else {
-        updated.delete(key);
-      }
-      if (updated.size > 0) {
-        next.set(cluster, updated);
-      } else {
-        next.delete(cluster);
-      }
-      return next;
-    });
-  }, []);
+  const reportInstancesError = useCallback<ReportInstancesError>(
+    (cluster, kind, error, reporter) => {
+      // Per reporter as well as per kind: two rows can show the same kind, and an
+      // error stays until the last of them clears it.
+      const key = `${kind.group}/${kind.version}/${kind.kind}\n${reporter}`;
+      setListErrors(previous => {
+        const forCluster = previous.get(cluster);
+        if (!error ? !forCluster?.has(key) : forCluster?.get(key)?.error === error) {
+          return previous;
+        }
+        const next = new Map(previous);
+        const updated = new Map(forCluster);
+        if (error) {
+          updated.set(key, { name: kind.kind, error });
+        } else {
+          updated.delete(key);
+        }
+        if (updated.size > 0) {
+          next.set(cluster, updated);
+        } else {
+          next.delete(cluster);
+        }
+        return next;
+      });
+    },
+    []
+  );
   const onState = useCallback(
     (cluster: string, state: ClusterDefinitions) =>
       setStates(previous => new Map(previous).set(cluster, state)),
@@ -177,9 +183,8 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
       if (lists.length === 0) {
         continue;
       }
-      const message = `${lists.map(list => list.name).join(', ')} could not be listed: ${
-        lists[0].error.message
-      }`;
+      const names = [...new Set(lists.map(list => list.name))];
+      const message = `${names.join(', ')} could not be listed: ${lists[0].error.message}`;
       const existing = failed.findIndex(
         failure => failure.cluster === cluster && failure.scope === 'instances'
       );
@@ -200,10 +205,10 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   // Remounting a fetcher restarts the hooks inside it, and dropping its state
   // puts that cluster back in its first-load state. Clusters that answered are
   // left alone, so one failing cluster does not blank the others. The cluster
-  // list is not reset by the attempt counter: one that never loaded is
-  // requested again, but one that loaded and then failed to refresh keeps its
-  // cached data until it goes stale, so a retry does not send a new request
-  // for it.
+  // list is not reset by the attempt counter, but remounting the fetcher mounts
+  // its list query again, and that requests the list again even when it loaded
+  // earlier and then failed to refresh: a retry restores its rows without
+  // waiting for the cache to go stale.
   const retry = useCallback(() => {
     const failed = new Set(failures.map(failure => failure.cluster));
     const targets = failed.size > 0 ? failed : new Set(clusters);

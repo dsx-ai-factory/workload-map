@@ -333,8 +333,8 @@ describe('useDefinitionRows', () => {
       expect(out.current.failures).toEqual([]);
 
       await act(async () => {
-        out.current.reportInstancesError('a', deployment, unavailable);
-        out.current.reportInstancesError('a', job, unavailable);
+        out.current.reportInstancesError('a', deployment, unavailable, 'r1');
+        out.current.reportInstancesError('a', job, unavailable, 'r2');
       });
       expect(out.current.failures).toHaveLength(1);
       expect(out.current.failures[0]).toMatchObject({ cluster: 'a', scope: 'instances' });
@@ -344,9 +344,32 @@ describe('useDefinitionRows', () => {
       expect(isForbidden(out.current.failures[0].error)).toBe(false);
 
       await act(async () => {
-        out.current.reportInstancesError('a', deployment, null);
-        out.current.reportInstancesError('a', job, null);
+        out.current.reportInstancesError('a', deployment, null, 'r1');
+        out.current.reportInstancesError('a', job, null, 'r2');
       });
+      expect(out.current.failures).toEqual([]);
+    });
+
+    it('keeps a failure until the last row that reported the same kind clears it', async () => {
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+
+      await act(async () => {
+        out.current.reportInstancesError('a', deployment, unavailable, 'first');
+        out.current.reportInstancesError('a', deployment, unavailable, 'second');
+      });
+      expect(out.current.failures).toHaveLength(1);
+      expect(out.current.failures[0].error.message).toBe(
+        'Deployment could not be listed: unavailable'
+      );
+
+      // One of the two rows goes away, and the other still fails.
+      await act(async () => out.current.reportInstancesError('a', deployment, null, 'first'));
+      expect(out.current.failures).toHaveLength(1);
+
+      await act(async () => out.current.reportInstancesError('a', deployment, null, 'second'));
       expect(out.current.failures).toEqual([]);
     });
 
@@ -358,7 +381,7 @@ describe('useDefinitionRows', () => {
       await act(async () => {});
       expect(isForbidden(out.current.failures[0].error)).toBe(true);
 
-      await act(async () => out.current.reportInstancesError('a', deployment, unavailable));
+      await act(async () => out.current.reportInstancesError('a', deployment, unavailable, 'r1'));
       expect(out.current.failures).toHaveLength(1);
       expect(out.current.failures[0].error.message).toBe(
         'forbidden; Deployment could not be listed: unavailable'
@@ -372,7 +395,7 @@ describe('useDefinitionRows', () => {
       plans.b = { names: ['Pod'] };
       const out = mount();
       await act(async () => {});
-      await act(async () => out.current.reportInstancesError('b', deployment, unavailable));
+      await act(async () => out.current.reportInstancesError('b', deployment, unavailable, 'r1'));
       expect(mounts).toMatchObject({ a: 1, b: 1 });
 
       await act(async () => out.current.retry());

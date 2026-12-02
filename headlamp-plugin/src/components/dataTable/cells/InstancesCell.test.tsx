@@ -122,6 +122,49 @@ describe('InstancesCell', () => {
     expect(screen.getByText('2')).toBeTruthy();
   });
 
+  describe('a list that was not read cluster-wide', () => {
+    // What useList returns: the items and the error, and the result of each
+    // request it made under `data`.
+    const listResult = (items: unknown[] | null, data: unknown, error: unknown = null) =>
+      Object.assign([items, error], { data });
+    const served$ = { phase: 'served' as const, served };
+    const dash = () =>
+      screen.getByRole('button', { name: 'No count', description: /limits Headlamp/ });
+
+    it('shows a dash, not 0, when a namespace restriction left no request to send', () => {
+      useListMock.mockReturnValue(listResult([], []));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(dash().textContent).toBe('-');
+      expect(screen.queryByText('0')).toBeNull();
+    });
+
+    it('shows a dash, not loading dots, when a host reports no request as an unknown result', () => {
+      useListMock.mockReturnValue(listResult(null, []));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(dash().textContent).toBe('-');
+      expect(screen.queryByLabelText('loading')).toBeNull();
+    });
+
+    it('shows a dash when only a namespace was read', () => {
+      useListMock.mockReturnValue(listResult([item()], [{ cluster: 'c', namespace: 'team-a' }]));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(dash().textContent).toBe('-');
+      expect(screen.queryByText('1')).toBeNull();
+    });
+
+    it('still counts a single cluster-wide list', () => {
+      useListMock.mockReturnValue(listResult([item(), item({ name: 'b' })], [{ cluster: 'c' }]));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(screen.getByText('2')).toBeTruthy();
+    });
+
+    it('still waits for a cluster-wide list that has not answered', () => {
+      useListMock.mockReturnValue(listResult(null, [null]));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(screen.getByLabelText('loading')).toBeTruthy();
+    });
+  });
+
   it('shows zero instances as a plain 0', () => {
     useListMock.mockReturnValue([[], null]);
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
@@ -159,7 +202,7 @@ describe('InstancesCell', () => {
       useListMock.mockReturnValue([null, error]);
       const report = vi.fn<ReportInstancesError>();
       renderWith(report);
-      expect(report).toHaveBeenCalledWith('c', kind, error);
+      expect(report).toHaveBeenCalledWith('c', kind, error, expect.any(String));
       expect(
         screen.getByRole('button', { name: 'Error', description: 'unavailable' })
       ).toBeTruthy();
@@ -169,7 +212,7 @@ describe('InstancesCell', () => {
       useListMock.mockReturnValue([null, { status: 403, message: 'forbidden' }]);
       const report = vi.fn<ReportInstancesError>();
       renderWith(report);
-      expect(report).not.toHaveBeenCalledWith('c', kind, expect.anything());
+      expect(report).not.toHaveBeenCalledWith('c', kind, expect.anything(), expect.anything());
     });
 
     it('clears the report when the list recovers and when the cell goes away', () => {
@@ -184,12 +227,36 @@ describe('InstancesCell', () => {
           <InstancesCell cluster="c" kind={kind} discovery={served$} />
         </InstancesErrorContext.Provider>
       );
-      expect(report).toHaveBeenLastCalledWith('c', kind, null);
+      expect(report).toHaveBeenLastCalledWith('c', kind, null, expect.any(String));
       expect(screen.getByText('1')).toBeTruthy();
 
       report.mockClear();
       unmount();
-      expect(report).toHaveBeenCalledWith('c', kind, null);
+      expect(report).toHaveBeenCalledWith('c', kind, null, expect.any(String));
+    });
+
+    it('reports each row under its own id, and clears only its own', () => {
+      useListMock.mockReturnValue([null, { status: 503, message: 'unavailable' }]);
+      const report = vi.fn<ReportInstancesError>();
+      const rows = (count: number) => (
+        <InstancesErrorContext.Provider value={report}>
+          {Array.from({ length: count }, (_, index) => (
+            <InstancesCell key={index} cluster="c" kind={kind} discovery={served$} />
+          ))}
+        </InstancesErrorContext.Provider>
+      );
+      const { rerender } = render(rows(2));
+
+      const reporters = report.mock.calls.filter(call => call[2]).map(call => call[3]);
+      expect(reporters).toHaveLength(2);
+      expect(new Set(reporters).size).toBe(2);
+
+      // The second row goes away: only its own report is cleared.
+      report.mockClear();
+      rerender(rows(1));
+      const cleared = report.mock.calls.filter(call => call[2] === null).map(call => call[3]);
+      expect(cleared).toHaveLength(1);
+      expect(reporters).toContain(cleared[0]);
     });
   });
 

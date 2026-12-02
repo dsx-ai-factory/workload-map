@@ -660,14 +660,14 @@ describe('useServedKinds', () => {
   describe('a kind missing from a group that already answered', () => {
     const rayCluster = { group: 'ray.io', version: 'v1', kind: 'RayCluster' };
     let rayResources: { name: string; kind: string; namespaced: boolean }[];
-    const mockRay = (fail = () => false) =>
+    const mockRay = (failure: () => Error | null = () => null) =>
       request.mockImplementation((path: string) => {
         switch (path) {
           case '/apis':
             return Promise.resolve({ groups: [{ versions: [{ groupVersion: 'ray.io/v1' }] }] });
           case '/apis/ray.io/v1':
-            return fail()
-              ? Promise.reject(new Error('timed out'))
+            return failure()
+              ? Promise.reject(failure())
               : Promise.resolve({ resources: rayResources });
           default:
             return Promise.reject(new Error(`unexpected request: ${path}`));
@@ -754,6 +754,60 @@ describe('useServedKinds', () => {
       }
     });
 
+    it('forgets a group the cluster stops listing, without asking again in a loop', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const jobSet = { group: 'jobset.x-k8s.io', version: 'v1alpha2', kind: 'JobSet' };
+        let groups = [{ versions: [{ groupVersion: 'ray.io/v1' }] }];
+        request.mockImplementation((path: string) => {
+          switch (path) {
+            case '/apis':
+              return Promise.resolve({ groups });
+            case '/apis/ray.io/v1':
+              return Promise.resolve({ resources: rayResources });
+            default:
+              return Promise.reject(new Error(`unexpected request: ${path}`));
+          }
+        });
+        const apisReads = () => request.mock.calls.filter(call => call[0] === '/apis').length;
+
+        // RayJob and JobSet are missing, so the groups are looked at again.
+        const { result } = renderHook(() =>
+          useServedKinds('cluster-a', [rayCluster, rayJob, jobSet])
+        );
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(kindDiscovery(result.current, rayCluster).phase).toBe('served');
+        expect(apisReads()).toBe(1);
+
+        // The last Ray CRD is removed.
+        groups = [];
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(31_000);
+        });
+        await waitFor(() =>
+          expect(kindDiscovery(result.current, rayCluster)).toEqual({ phase: 'missing' })
+        );
+        const afterRemoval = apisReads();
+        expect(afterRemoval).toBeLessThanOrEqual(3);
+
+        // Nothing is due for another interval, so nothing is asked meanwhile.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20_000);
+        });
+        expect(apisReads()).toBe(afterRemoval);
+        expect(result.current.failedGroupVersions.size).toBe(0);
+
+        // Installed again, it is found after the interval.
+        groups = [{ versions: [{ groupVersion: 'ray.io/v1' }] }];
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(31_000);
+        });
+        await waitFor(() => expect(kindDiscovery(result.current, rayCluster).phase).toBe('served'));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('is not read again while every requested kind is served', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
@@ -769,29 +823,65 @@ describe('useServedKinds', () => {
       }
     });
 
-    it('keeps the earlier answer when the refresh fails, and tries again later', async () => {
+    it.each([
+      [403, true],
+      [503, false],
+    ])(
+      'keeps what the group served and fails the kinds it lacked when a refresh answers %i',
+      async (status, forbidden) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          let failure: Error | null = null;
+          mockRay(() => failure);
+          const { result } = renderHook(() => useServedKinds('cluster-a', [rayCluster, rayJob]));
+          await waitFor(() => expect(result.current.loading).toBe(false));
+          expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'missing' });
+
+          // RayJob is installed, but the read that would show it fails.
+          rayResources = [...rayResources, { name: 'rayjobs', kind: 'RayJob', namespaced: true }];
+          failure = Object.assign(new Error('refresh failed'), { status });
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(31_000);
+          });
+          expect(groupReads()).toHaveLength(2);
+          expect(result.current.failedGroupVersions).toEqual(new Set(['ray.io/v1']));
+          expect((result.current.groupVersionErrors.get('ray.io/v1') as Error).message).toBe(
+            'refresh failed'
+          );
+          expect(kindDiscovery(result.current, rayCluster).phase).toBe('served');
+          expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden });
+
+          // It tries again on the same clock, and a good read clears the failure.
+          failure = null;
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(31_000);
+          });
+          await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('served'));
+          expect(result.current.failedGroupVersions.size).toBe(0);
+          expect(result.current.groupVersionErrors.size).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
+
+    it('stops reporting the failure once no requested kind is missing from the answer', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        let failing = false;
-        mockRay(() => failing);
-        const { result } = renderHook(() => useServedKinds('cluster-a', [rayCluster, rayJob]));
+        let failure: Error | null = null;
+        mockRay(() => failure);
+        const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+          initialProps: { kinds: [rayCluster, rayJob] },
+        });
         await waitFor(() => expect(result.current.loading).toBe(false));
-
-        failing = true;
+        failure = new Error('refresh failed');
         await act(async () => {
           await vi.advanceTimersByTimeAsync(31_000);
         });
-        expect(groupReads()).toHaveLength(2);
-        expect(result.current.failedGroupVersions.size).toBe(0);
-        expect(kindDiscovery(result.current, rayCluster).phase).toBe('served');
-        expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'missing' });
+        expect(result.current.failedGroupVersions.size).toBe(1);
 
-        failing = false;
-        rayResources = [...rayResources, { name: 'rayjobs', kind: 'RayJob', namespaced: true }];
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(31_000);
-        });
-        await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('served'));
+        rerender({ kinds: [rayCluster] });
+        await waitFor(() => expect(result.current.failedGroupVersions.size).toBe(0));
       } finally {
         vi.useRealTimers();
       }
@@ -1170,15 +1260,15 @@ describe('kindDiscovery', () => {
   it('tells a group/version the cluster refused from one that broke', () => {
     const failed = (status: number) => ({
       ...answered,
-      failedGroupVersions: new Set(['apps/v1']),
-      groupVersionErrors: new Map([['apps/v1', Object.assign(new Error('x'), { status })]]),
+      failedGroupVersions: new Set(['ray.io/v1']),
+      groupVersionErrors: new Map([['ray.io/v1', Object.assign(new Error('x'), { status })]]),
     });
-    expect(kindDiscovery(failed(403), apps)).toEqual({ phase: 'failed', forbidden: true });
-    expect(kindDiscovery(failed(502), apps)).toEqual({ phase: 'failed', forbidden: false });
+    expect(kindDiscovery(failed(403), rayJob)).toEqual({ phase: 'failed', forbidden: true });
+    expect(kindDiscovery(failed(502), rayJob)).toEqual({ phase: 'failed', forbidden: false });
     expect(
       kindDiscovery(
-        { ...answered, failedGroupVersions: new Set(['apps/v1']), groupVersionErrors: new Map() },
-        apps
+        { ...answered, failedGroupVersions: new Set(['ray.io/v1']), groupVersionErrors: new Map() },
+        rayJob
       )
     ).toEqual({ phase: 'failed', forbidden: false });
   });
@@ -1202,9 +1292,25 @@ describe('kindDiscovery', () => {
   });
 
   it('fails only the kinds of the group/version that did not answer', () => {
-    const partial = { ...answered, failedGroupVersions: new Set(['apps/v1']) };
-    expect(kindDiscovery(partial, apps)).toEqual({ phase: 'failed', forbidden: false });
+    const partial = { ...answered, failedGroupVersions: new Set(['ray.io/v1']) };
+    expect(kindDiscovery(partial, rayJob)).toEqual({ phase: 'failed', forbidden: false });
     expect(kindDiscovery(partial, pod)).toEqual({ phase: 'missing' });
+    expect(kindDiscovery(partial, apps).phase).toBe('served');
+  });
+
+  it('keeps a kind its group served as served when a later refresh of that group failed', () => {
+    const refreshFailed = {
+      ...answered,
+      failedGroupVersions: new Set(['apps/v1']),
+      groupVersionErrors: new Map([['apps/v1', Object.assign(new Error('x'), { status: 503 })]]),
+    };
+    expect(kindDiscovery(refreshFailed, apps).phase).toBe('served');
+    // A kind that group did not serve before is the one the refresh could not
+    // settle.
+    expect(kindDiscovery(refreshFailed, { ...apps, kind: 'StatefulSet' })).toEqual({
+      phase: 'failed',
+      forbidden: false,
+    });
   });
 });
 

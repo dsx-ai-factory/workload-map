@@ -52,18 +52,23 @@ export function kindDiscovery(
   kind: GroupVersionKind
 ): KindDiscovery {
   const groupVersion = groupVersionOf(kind.group, kind.version);
-  if (discovery?.error || discovery?.failedGroupVersions.has(groupVersion)) {
-    return {
-      phase: 'failed',
-      forbidden: isForbidden(discovery.error ?? discovery.groupVersionErrors.get(groupVersion)),
-    };
+  if (discovery?.error) {
+    return { phase: 'failed', forbidden: isForbidden(discovery.error) };
   }
   if (!discovery) {
     return { phase: 'loading' };
   }
+  // Before the failed groups: a group whose refresh failed still has what its
+  // earlier answer served, and only the kinds that answer lacked are failed.
   const served = discovery.served?.get(servedKindKey(kind.group, kind.version, kind.kind));
   if (served) {
     return { phase: 'served', served };
+  }
+  if (discovery.failedGroupVersions.has(groupVersion)) {
+    return {
+      phase: 'failed',
+      forbidden: isForbidden(discovery.groupVersionErrors.get(groupVersion)),
+    };
   }
   // Its own group/version answering settles it, whatever the others are doing.
   // One nobody has answered yet, such as a group/version a new definition just
@@ -221,6 +226,16 @@ function newCache(cluster: string): DiscoveryCache {
   };
 }
 
+// Forgets the kinds one group/version served. A served key is the group/version
+// and the kind joined by a slash, and a kind never contains one.
+function dropServedKinds(runCache: DiscoveryCache, groupVersion: string) {
+  for (const key of [...runCache.served.keys()]) {
+    if (key.slice(0, key.lastIndexOf('/')) === groupVersion) {
+      runCache.served.delete(key);
+    }
+  }
+}
+
 function requestGroupVersions(runCache: DiscoveryCache, cluster: string): GroupVersionsRequest {
   const request: GroupVersionsRequest = {
     sequence: ++runCache.sequence,
@@ -336,8 +351,12 @@ export function useServedKinds(
     const publish = () => {
       if (!cancelled) {
         setServed(new Map(runCache.served));
-        setFailedGroupVersions(new Set([...runCache.failed].filter(gv => wanted.includes(gv))));
-        setGroupVersionErrors(new Map([...runCache.errors].filter(([gv]) => wanted.includes(gv))));
+        // A group that answered before is failed only while a requested kind is
+        // still missing from its answer: that is all its refresh could change.
+        const reported = (gv: string) =>
+          wanted.includes(gv) && (!runCache.asked.has(gv) || lacksRequestedKind(gv));
+        setFailedGroupVersions(new Set([...runCache.failed].filter(reported)));
+        setGroupVersionErrors(new Map([...runCache.errors].filter(([gv]) => reported(gv))));
         setAnsweredGroupVersions(new Set([...runCache.asked, ...runCache.missing.keys()]));
       }
     };
@@ -364,7 +383,12 @@ export function useServedKinds(
           expiries.push(at - Date.now());
         }
       }
-      if (wanted.some(groupVersion => runCache.failed.has(groupVersion))) {
+      // A group that answered before waits out the clock above instead.
+      if (
+        wanted.some(
+          groupVersion => runCache.failed.has(groupVersion) && !runCache.asked.has(groupVersion)
+        )
+      ) {
         expiries.push(FAILED_GROUP_RETRY_MS);
       }
       if (expiries.length > 0) {
@@ -449,6 +473,13 @@ export function useServedKinds(
             } else {
               runCache.failed.delete(groupVersion);
               runCache.errors.delete(groupVersion);
+              // The cluster no longer lists a group it listed before, so what
+              // was known about it is gone: its kinds stop reading as served,
+              // and leaving it as asked with an old time would have it due
+              // again at once, over and over, instead of after the interval.
+              runCache.asked.delete(groupVersion);
+              runCache.askedAt.delete(groupVersion);
+              dropServedKinds(runCache, groupVersion);
               runCache.missing.set(groupVersion, Date.now());
             }
             publish();
@@ -459,9 +490,12 @@ export function useServedKinds(
           const resolving = fetchResources(cluster, groupVersion).then(resolved => {
             runCache.pending.delete(groupVersion);
             if (resolved.failed && runCache.asked.has(groupVersion)) {
-              // A refresh of a group that answered before: its earlier answer
-              // stays, and the next try waits out the clock again.
+              // A refresh of a group that answered before: what it served stays
+              // served, but a kind it lacked is now unknown rather than absent,
+              // so the failure is kept. The next try waits out the clock again.
               runCache.askedAt.set(groupVersion, Date.now());
+              runCache.failed.add(groupVersion);
+              runCache.errors.set(groupVersion, resolved.error);
               return;
             }
             if (resolved.failed) {
@@ -479,11 +513,7 @@ export function useServedKinds(
             // A read replaces what this group/version served before, so a kind
             // whose CRD is gone stops reading as served. Other group/versions
             // keep their entries, and a failed read never gets here.
-            for (const key of [...runCache.served.keys()]) {
-              if (key.slice(0, key.lastIndexOf('/')) === groupVersion) {
-                runCache.served.delete(key);
-              }
-            }
+            dropServedKinds(runCache, groupVersion);
             for (const [key, value] of resolved.served) {
               runCache.served.set(key, value);
             }

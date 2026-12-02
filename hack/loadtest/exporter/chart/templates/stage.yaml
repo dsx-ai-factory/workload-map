@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Read as a file, not rendered: the stage has a Go status template of its own.
+{{ .Files.Get "files/pod-fail-stage.yaml" }}

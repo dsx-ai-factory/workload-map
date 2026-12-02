@@ -435,6 +435,41 @@ describe('useServedKinds', () => {
       expect(kindDiscovery(result.current, task)).toEqual({ phase: 'failed', forbidden: true });
     });
 
+    it('clears a refusal the group list gave once the list answers and lists the group', async () => {
+      const rayJob = { group: 'ray.io', version: 'v1', kind: 'RayJob' };
+      const { result, rerender } = await refreshWith(
+        Object.assign(new Error('forbidden'), { status: 403 })
+      );
+      expect(kindDiscovery(result.current, task)).toEqual({ phase: 'failed', forbidden: true });
+
+      // The group list answers now and lists the group, whose own read answers too.
+      apisFailure = null;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({
+              groups: [
+                { versions: [{ groupVersion: 'apps/v1' }] },
+                { versions: [{ groupVersion: 'example.org/v1' }] },
+              ],
+            });
+          case '/apis/apps/v1':
+            return Promise.resolve({
+              resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+            });
+          case '/apis/example.org/v1':
+            return Promise.resolve({
+              resources: [{ name: 'tasks', kind: 'Task', namespaced: true }],
+            });
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      rerender({ kinds: [apps, task, rayJob] as never });
+      await waitFor(() => expect(kindDiscovery(result.current, task).phase).toBe('served'));
+      expect(result.current.failedGroupVersions.has('example.org/v1')).toBe(false);
+    });
+
     it('keeps a broken refresh an error', async () => {
       const { result } = await refreshWith(
         Object.assign(new Error('bad gateway'), { status: 502 })

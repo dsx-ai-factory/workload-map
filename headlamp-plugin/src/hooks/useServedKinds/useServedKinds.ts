@@ -201,6 +201,9 @@ interface DiscoveryCache {
   served: Map<string, ServedKind>;
   failed: Set<string>;
   errors: Map<string, unknown>;
+  // Failed group/versions whose error is the group list's, not their own: they
+  // were never asked, so clearing them waits on the group list answering.
+  inherited: Set<string>;
   pending: Map<string, Promise<void>>;
   asked: Set<string>;
   // When each asked group/version's resources were last read.
@@ -219,6 +222,7 @@ function newCache(cluster: string): DiscoveryCache {
     served: new Map(),
     failed: new Set(),
     errors: new Map(),
+    inherited: new Set(),
     pending: new Map(),
     asked: new Set(),
     askedAt: new Map(),
@@ -370,9 +374,12 @@ export function useServedKinds(
         key => key.slice(0, key.lastIndexOf('/')) === groupVersion && !runCache.served.has(key)
       );
     // A refusal is the user's permissions, so asking again only sends the same
-    // denied request. It waits for a new attempt or cluster instead.
+    // denied request. It waits for a new attempt or cluster instead. A refusal
+    // of the group list is not the group's own, and ends when the list answers.
     const refused = (groupVersion: string) =>
-      runCache.failed.has(groupVersion) && isForbidden(runCache.errors.get(groupVersion));
+      runCache.failed.has(groupVersion) &&
+      !runCache.inherited.has(groupVersion) &&
+      isForbidden(runCache.errors.get(groupVersion));
     const kindRecheckAt = (groupVersion: string): number | undefined =>
       runCache.asked.has(groupVersion) && lacksRequestedKind(groupVersion) && !refused(groupVersion)
         ? (runCache.askedAt.get(groupVersion) ?? 0) + MISSING_GROUP_TTL_MS
@@ -464,6 +471,17 @@ export function useServedKinds(
         }
       }
 
+      if (!refreshFailed) {
+        // The group list answered, so what it failed to vouch for earlier is no
+        // longer failing. A group that needs reading is failed again below, with
+        // its own error.
+        for (const groupVersion of runCache.inherited) {
+          runCache.failed.delete(groupVersion);
+          runCache.errors.delete(groupVersion);
+        }
+        runCache.inherited.clear();
+      }
+
       await Promise.all(
         outstanding.map(groupVersion => {
           const inFlight = runCache.pending.get(groupVersion);
@@ -481,6 +499,7 @@ export function useServedKinds(
               runCache.missing.delete(groupVersion);
               runCache.failed.add(groupVersion);
               runCache.errors.set(groupVersion, refreshError);
+              runCache.inherited.add(groupVersion);
               // A group that answered before stays due while its time is old, so
               // without a new time every pass would schedule the next at once.
               if (runCache.asked.has(groupVersion)) {
@@ -515,6 +534,7 @@ export function useServedKinds(
               }
               runCache.failed.add(groupVersion);
               runCache.errors.set(groupVersion, resolved.error);
+              runCache.inherited.delete(groupVersion);
               return;
             }
             runCache.failed.delete(groupVersion);

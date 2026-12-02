@@ -15,10 +15,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 const (
@@ -105,7 +105,7 @@ type definitionFilter struct {
 }
 
 // loadDefinitions is a variable so tests can supply a definition set.
-var loadDefinitions = definitions.Load
+var loadDefinitions = loadClusterDefinitions
 
 // newDefinitionsCommand builds the "kli definitions" command. The client getter
 // is a parameter so a test can inject a fake without mutating package state.

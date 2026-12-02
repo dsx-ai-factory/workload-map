@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 // printWarnings writes each message with a warning: prefix. Callers pass stderr,

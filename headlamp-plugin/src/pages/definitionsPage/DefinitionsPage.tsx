@@ -47,8 +47,8 @@ export function DefinitionsPage() {
           }`}
         </Alert>
       ))}
-      {/* One for the whole list: Retry reloads every cluster, and a 403 is not
-          something asking again can change. */}
+      {/* One for the whole list: Retry reloads the clusters that failed, and a
+          403 is not something asking again can change. */}
       {alerts.some(({ forbidden }) => !forbidden) && (
         <Button variant="outlined" size="small" onClick={retry} sx={{ mb: 1 }}>
           Retry

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { useClusters } from '../../hooks/useClusters/useClusters';
 import type { ClusterDiscovery } from '../../hooks/useDefinitionRows/DefinitionsFetcher';
 import { DataTable } from '../dataTable/DataTable';
@@ -20,8 +20,6 @@ export interface DefinitionsTableProps {
   onInstancesError?: ReportInstancesError;
 }
 
-const noReport: ReportInstancesError = () => {};
-
 export function DefinitionsTable({
   rows,
   discoveryByCluster,
@@ -37,12 +35,14 @@ export function DefinitionsTable({
     [hasKartaCRD, showCluster]
   );
 
+  // Without a reporter of its own the table leaves the context as it found it.
+  const inheritedReport = useContext(InstancesErrorContext);
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows]);
 
   return (
     <DiscoveryContext.Provider value={discoveryByCluster}>
       <DefinitionRowsContext.Provider value={rowsById}>
-        <InstancesErrorContext.Provider value={onInstancesError ?? noReport}>
+        <InstancesErrorContext.Provider value={onInstancesError ?? inheritedReport}>
           <DataTable
             id="karta-definitions"
             data={rows}

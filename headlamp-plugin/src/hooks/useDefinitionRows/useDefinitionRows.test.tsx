@@ -350,6 +350,25 @@ describe('useDefinitionRows', () => {
       expect(out.current.failures).toEqual([]);
     });
 
+    // The same report again, or clearing one that was never made, is not a change:
+    // the failures stay the very same list, so nothing renders again for it.
+    it('leaves the failures untouched when a report changes nothing', async () => {
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+
+      await act(async () => out.current.reportInstancesError('a', deployment, unavailable, 'r1'));
+      const reported = out.current.failures;
+      expect(reported).toHaveLength(1);
+
+      await act(async () => out.current.reportInstancesError('a', deployment, unavailable, 'r1'));
+      expect(out.current.failures).toBe(reported);
+
+      await act(async () => out.current.reportInstancesError('a', deployment, null, 'never'));
+      expect(out.current.failures).toBe(reported);
+    });
+
     it('keeps a failure until the last row that reported the same kind clears it', async () => {
       clustersRef.current = ['a'];
       plans.a = { names: ['Pod'] };

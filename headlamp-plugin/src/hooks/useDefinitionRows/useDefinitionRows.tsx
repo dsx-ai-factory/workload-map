@@ -38,6 +38,12 @@ export interface UseDefinitionRowsResult {
   fetchers: ReactNode;
 }
 
+// A cluster's state once it has reported and finished loading, else undefined.
+function settledState(states: ReadonlyMap<string, ClusterDefinitions>, cluster: string) {
+  const state = states.get(cluster);
+  return state && !state.loading ? state : undefined;
+}
+
 // Definitions of every selected cluster, one row per definition per cluster.
 // Definitions merge by root kind within a cluster, never across them: two
 // clusters each defining Deployment would otherwise collapse into one.
@@ -106,10 +112,7 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     [clusters, attempts, onState]
   );
 
-  const loading = clusters.some(cluster => {
-    const state = states.get(cluster);
-    return !state || state.loading;
-  });
+  const loading = clusters.some(cluster => !settledState(states, cluster));
 
   // Set once every cluster has answered, so a later retry or newly selected
   // cluster does not take the table back to its first-load state.
@@ -125,8 +128,8 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
       loading && !loadedOnce
         ? null
         : clusters.flatMap(cluster => {
-            const state = states.get(cluster);
-            return !state || state.loading
+            const state = settledState(states, cluster);
+            return !state
               ? []
               : state.definitions.map(definition =>
                   buildDefinitionRow(definition, cluster, state.statusPending)
@@ -137,8 +140,8 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
 
   const failures = useMemo(() => {
     const failed = clusters.flatMap((cluster): UseDefinitionRowsResult['failures'] => {
-      const state = states.get(cluster);
-      if (!state || state.loading) {
+      const state = settledState(states, cluster);
+      if (!state) {
         return [];
       }
       // The definitions and the discovery behind the counts fail on their own:

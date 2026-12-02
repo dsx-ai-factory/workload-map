@@ -6,6 +6,7 @@ import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useTheme } from '@mui/material/styles';
 import { useContext, useEffect, useId, useMemo, useRef } from 'react';
 import type { KindDiscovery, ServedKind } from '../../../hooks/useServedKinds/useServedKinds';
+import { isForbidden } from '../../../lib/karta/isForbidden';
 import type { GroupVersionKind, Workload } from '../../../lib/karta/karta.types';
 import { isRootWorkload, makeWorkloadClass } from '../../../lib/karta/workloads';
 import { InstancesErrorContext } from '../../definitions/InstancesErrorContext';
@@ -129,7 +130,7 @@ function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
   // warn and offer Retry instead of leaving it to a tooltip.
   const report = useContext(InstancesErrorContext);
   const reporter = useId();
-  const failure = error && error.status !== 403 ? error : null;
+  const failure = error && !isForbidden(error) ? error : null;
   const latestFailure = useRef(failure);
   latestFailure.current = failure;
   const failureMessage = failure?.message;
@@ -143,7 +144,7 @@ function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
   if (error) {
     // The count is cluster-wide, so a user who may list only in some
     // namespaces gets a 403 for a kind the Workloads table still shows.
-    if (error.status === 403) {
+    if (isForbidden(error)) {
       return (
         <InfoTooltip
           label="No count"

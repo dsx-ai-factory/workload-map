@@ -4,7 +4,6 @@
 import { Icon } from '@iconify/react';
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import {
-  AuthVisible,
   DateLabel,
   Link,
   SectionBox,
@@ -14,11 +13,12 @@ import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
 import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { type MouseEvent, useMemo } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type Definition, KartaCR } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
+import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
 
 // What the header reads of the live object: the object itself supplies what the
@@ -52,28 +52,56 @@ interface NativeResourceLinkProps {
   item: KubeObject;
 }
 
+// Whether the user may get the workload, which Headlamp's own page needs: it
+// reads the one object with a get, while this view lists. Headlamp's AuthVisible
+// is not used because its cache key has no cluster, so one cluster's answer
+// would be reused for the same workload on another. The result is kept with the
+// workload it was asked for and ignored for any other. Not allowed until proven.
+function useCanGet(item: KubeObject, cluster: string, namespace: string, name: string, enabled: boolean) {
+  const key = `${cluster}/${namespace}/${name}`;
+  const [result, setResult] = useState<{ key: string; allowed: boolean } | null>(null);
+  // The item is rebuilt on every refresh, and the check must not repeat for that.
+  const itemRef = useRef(item);
+  itemRef.current = item;
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    let current = true;
+    Promise.resolve()
+      .then(() => itemRef.current.getAuthorization('get'))
+      .then(review => !!review?.status?.allowed)
+      .catch(() => false)
+      .then(allowed => current && setResult({ key, allowed }));
+    return () => {
+      current = false;
+    };
+  }, [key, enabled]);
+
+  return enabled && result?.key === key && result.allowed;
+}
+
 // Its own component because a hook cannot be conditional, and a core kind
 // (empty group) has no CRD to ask about. The link is shown only for a CRD that
-// was found: Headlamp's page fails outright for a name it cannot resolve. That
-// page reads the one object with a get, while this view lists, so a user who may
-// list but not get would land on a Forbidden page: the link also needs get.
+// was found, because Headlamp's page fails outright for a name it cannot
+// resolve, and only for a workload the user may get.
 function NativeResourceLink({ cluster, crd, namespace, name, item }: NativeResourceLinkProps) {
   const [nativeCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet(crd, undefined, {
     cluster,
   });
-  if (!nativeCRD) {
+  const canGet = useCanGet(item, cluster, namespace, name, !!nativeCRD);
+  if (!nativeCRD || !canGet) {
     return null;
   }
   return (
-    <AuthVisible item={item} authVerb="get">
-      <RouteLink
-        routeName="customresource"
-        params={{ crd, namespace: namespace || '-', crName: name }}
-        cluster={cluster}
-      >
-        Native resource
-      </RouteLink>
-    </AuthVisible>
+    <RouteLink
+      routeName="customresource"
+      params={{ crd, namespace: namespace || '-', crName: name }}
+      cluster={cluster}
+    >
+      Native resource
+    </RouteLink>
   );
 }
 
@@ -128,9 +156,7 @@ export function WorkloadHeader({
   // so the drawer closes. A click that opens a new tab leaves it alone.
   const closeOnNavigate = onClose
     ? (event: MouseEvent<HTMLElement>) => {
-        const plain =
-          event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-        if (plain && (event.target as HTMLElement).closest('a')) {
+        if (isPlainClick(event) && (event.target as HTMLElement).closest('a')) {
           onClose();
         }
       }

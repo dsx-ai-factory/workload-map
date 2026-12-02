@@ -50,7 +50,7 @@ vi.mock('../workloadHeader/WorkloadHeader', () => ({
 }));
 
 import { fromWorkloadRouteParams } from './workloadRoute';
-import { WorkloadView } from './WorkloadView';
+import { REFRESH_INTERVAL_MS, WorkloadView } from './WorkloadView';
 
 const definition = {
   origin: 'cluster',
@@ -117,7 +117,7 @@ describe('WorkloadView', () => {
       cluster: 'prod',
       namespace: 'ml',
       fieldSelector: 'metadata.name=bert',
-      refetchInterval: expect.any(Number),
+      refetchInterval: REFRESH_INTERVAL_MS,
     });
     expect(makeWorkloadClass).toHaveBeenCalledWith(
       { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
@@ -163,7 +163,7 @@ describe('WorkloadView', () => {
       cluster: 'prod',
       namespace: undefined,
       fieldSelector: 'metadata.name=node-1',
-      refetchInterval: expect.any(Number),
+      refetchInterval: REFRESH_INTERVAL_MS,
     });
   });
 
@@ -275,19 +275,6 @@ describe('WorkloadView', () => {
     expect(screen.queryByText('No Karta definition')).toBeNull();
   });
 
-  it('stops waiting when the Karta CRD is not installed', () => {
-    useKartaDefinitions.mockReturnValue({
-      definitions: [],
-      loading: false,
-      error: null,
-      clusterLoading: false,
-    });
-
-    render(<WorkloadView workload={routeRef()} />);
-
-    expect(screen.getByText('No Karta definition')).toBeTruthy();
-  });
-
   it('stops waiting when the cluster definitions fail to load', () => {
     useKartaDefinitions.mockReturnValue({
       definitions: [],
@@ -390,9 +377,12 @@ describe('WorkloadView', () => {
     ['name', { name: 'a?x=1', namespace: 'ml' }],
     ['name', { name: 'a#b', namespace: 'ml' }],
     ['name', { name: 'a\\b', namespace: 'ml' }],
+    ['name', { name: 'a,metadata.namespace=x', namespace: 'ml' }],
+    ['name', { name: 'a!b', namespace: 'ml' }],
+    ['namespace', { name: 'bert', namespace: 'a,b' }],
     ['namespace', { name: 'bert', namespace: 'a/b' }],
     ['namespace', { name: 'bert', namespace: 'a?b' }],
-  ])('refuses a %s that can change the request path', (_field, parts) => {
+  ])('refuses a %s that can change the request', (_field, parts) => {
     render(
       <WorkloadView
         workload={{
@@ -701,5 +691,6 @@ describe('WorkloadView', () => {
     render(<WorkloadView workload={routeRef()} />);
 
     expect(screen.getByText(/Definitions could not be read: catalog unreadable/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
   });
 });

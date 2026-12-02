@@ -5,6 +5,7 @@ import { Icon } from '@iconify/react';
 import { Activity, K8s } from '@kinvolk/headlamp-plugin/lib';
 import type { MouseEvent } from 'react';
 import { useSelector } from 'react-redux';
+import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
 import {
   toWorkloadRouteParams,
@@ -33,7 +34,7 @@ export function WorkloadNameLink({ workload }: { workload: WorkloadRef }) {
   const id = `karta-workload ${workloadKey(workload)}`;
 
   const openDrawer = (event: MouseEvent) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    if (!isPlainClick(event)) {
       return;
     }
     event.preventDefault();

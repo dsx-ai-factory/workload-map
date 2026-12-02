@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGet, kartaGet, viewItems, allowed, authCalls } = vi.hoisted(() => ({
+const { useGet, kartaGet, viewItems, getAuthorization } = vi.hoisted(() => ({
   useGet: vi.fn(),
-  allowed: { get: true },
-  authCalls: [] as any[],
+  getAuthorization: vi.fn(),
   kartaGet: vi.fn(),
   viewItems: [] as any[],
 }));
@@ -26,17 +25,18 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   SectionBox: ({ children, backLink }: any) => (
     <div data-back-link={String(backLink)}>{children}</div>
   ),
-  AuthVisible: ({ item, authVerb, children }: any) => {
-    authCalls.push({ item, authVerb });
-    return allowed.get ? <>{children}</> : null;
-  },
   DateLabel: ({ date }: any) => <time>{date}</time>,
   ViewButton: ({ item }: any) => {
     viewItems.push(item);
     return <button data-cluster={item.cluster}>YAML</button>;
   },
-  Link: ({ routeName, params, search, children }: any) => (
-    <a href="/link" data-route={routeName} data-params={JSON.stringify(params ?? search)}>
+  Link: ({ routeName, params, search, activeCluster, children }: any) => (
+    <a
+      href="/link"
+      data-route={routeName}
+      data-cluster={activeCluster}
+      data-params={JSON.stringify(params ?? search)}
+    >
       {children}
     </a>
   ),
@@ -69,18 +69,28 @@ const metadata = {
 const workload = {
   metadata,
   jsonData: { apiVersion: 'kubeflow.org/v1', kind: 'PyTorchJob', metadata },
+  getAuthorization,
 };
 
-function renderHeader(origin: 'cluster' | 'catalog' = 'cluster', phases = ['Running']) {
-  return render(
+function headerElement(
+  target: HeaderWorkload = workload,
+  cluster = 'prod',
+  origin: 'cluster' | 'catalog' = 'cluster',
+  phases = ['Running']
+) {
+  return (
     <WorkloadHeader
-      workload={workload}
-      cluster="prod"
+      workload={target}
+      cluster={cluster}
       definition={definition(origin)}
       plural="pytorchjobs"
       phases={phases}
     />
   );
+}
+
+function renderHeader(origin: 'cluster' | 'catalog' = 'cluster', phases = ['Running']) {
+  return render(headerElement(workload, 'prod', origin, phases));
 }
 
 function renderMapKind(group: string, kind: string, target: HeaderWorkload = workload) {
@@ -101,8 +111,9 @@ function renderMapKind(group: string, kind: string, target: HeaderWorkload = wor
 
 beforeEach(() => {
   viewItems.length = 0;
-  authCalls.length = 0;
-  allowed.get = true;
+  getAuthorization.mockReset();
+  // The user may get the workload unless a test says otherwise.
+  getAuthorization.mockResolvedValue({ status: { allowed: true } });
   useGet.mockReset();
   kartaGet.mockReset();
   kartaGet.mockReturnValue([{ metadata: { name: 'pytorchjob' } }, null]);
@@ -200,28 +211,62 @@ describe('WorkloadHeader', () => {
     expect(screen.getByLabelText('Workload details').textContent).toContain('embedded catalog');
   });
 
-  it('hides the native resource link from a user who cannot get the workload', () => {
-    allowed.get = false;
+  it('hides the native resource link from a user who cannot get the workload', async () => {
+    getAuthorization.mockResolvedValue({ status: { allowed: false } });
 
     renderHeader();
 
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalled());
     expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
     expect(screen.getByRole('button', { name: 'YAML' })).toBeTruthy();
   });
 
-  it('checks get on the workload instance with the reference cluster', () => {
+  it('hides the native resource link when the permission check fails', async () => {
+    getAuthorization.mockRejectedValue(new Error('network'));
+
     renderHeader();
 
-    expect(authCalls).toHaveLength(1);
-    expect(authCalls[0].authVerb).toBe('get');
-    expect(authCalls[0].item.metadata.name).toBe('bert-training');
-    expect(authCalls[0].item.cluster).toBe('prod');
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalled());
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
   });
 
-  it('links the native resource and the YAML', () => {
+  it('checks get on the workload with the reference cluster, once', async () => {
     renderHeader();
 
-    const native = screen.getByRole('link', { name: 'Native resource' });
+    await screen.findByRole('link', { name: 'Native resource' });
+
+    expect(getAuthorization).toHaveBeenCalledTimes(1);
+    expect(getAuthorization).toHaveBeenCalledWith('get');
+    expect(viewItems.at(-1).cluster).toBe('prod');
+  });
+
+  // A new object from a refresh is the same workload: no second request.
+  it('does not ask again when the same workload is refreshed', async () => {
+    const view = renderHeader();
+    await screen.findByRole('link', { name: 'Native resource' });
+
+    view.rerender(headerElement({ ...workload }));
+
+    expect(getAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  // The answer belongs to one cluster. After the cluster changes, the old
+  // allowed result must not show the link while the new check is pending.
+  it('does not reuse an allowed answer for the same workload on another cluster', async () => {
+    const view = renderHeader();
+    await screen.findByRole('link', { name: 'Native resource' });
+    getAuthorization.mockReturnValue(new Promise(() => {}));
+
+    view.rerender(headerElement(workload, 'other'));
+
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
+  it('links the native resource and the YAML', async () => {
+    renderHeader();
+
+    const native = await screen.findByRole('link', { name: 'Native resource' });
 
     expect(native.getAttribute('href')).toBe(
       '/c/prod/customresource/pytorchjobs.kubeflow.org/ml/bert-training'
@@ -260,9 +305,12 @@ describe('WorkloadHeader', () => {
   // After a watch event the object no longer carries its cluster, and Headlamp
   // would fall back to the first selected one.
   it('keeps the workload cluster for the Map link and the YAML view', () => {
-    renderHeader();
+    renderMapKind('apps', 'Deployment');
 
     expect(screen.getByRole('button', { name: 'YAML' }).getAttribute('data-cluster')).toBe('prod');
+    expect(screen.getByRole('link', { name: 'Show in Map' }).getAttribute('data-cluster')).toBe(
+      'prod'
+    );
   });
 
   // The YAML view is handed the resource instance, not a plain object shaped
@@ -370,11 +418,11 @@ describe('WorkloadHeader', () => {
       );
     }
 
-    it('closes the drawer on a plain click of a link', () => {
+    it('closes the drawer on a plain click of a link', async () => {
       const onClose = vi.fn();
       renderInDrawer(onClose);
 
-      fireEvent.click(screen.getByRole('link', { name: 'Native resource' }));
+      fireEvent.click(await screen.findByRole('link', { name: 'Native resource' }));
 
       expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -383,13 +431,37 @@ describe('WorkloadHeader', () => {
       ['ctrl', { ctrlKey: true }],
       ['cmd', { metaKey: true }],
       ['middle', { button: 1 }],
-    ])('leaves the drawer open for a %s click that opens a new tab', (_key, init) => {
+      ['shift', { shiftKey: true }],
+      ['alt', { altKey: true }],
+    ])('leaves the drawer open for a %s click that opens a new tab', async (_key, init) => {
       const onClose = vi.fn();
       renderInDrawer(onClose);
 
-      fireEvent.click(screen.getByRole('link', { name: 'Native resource' }), init);
+      fireEvent.click(await screen.findByRole('link', { name: 'Native resource' }), init);
 
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('closes the drawer on a plain click of the definition link and the map link', async () => {
+      const onClose = vi.fn();
+      render(
+        <WorkloadHeader
+          workload={workload}
+          cluster="prod"
+          definition={{
+            ...definition('cluster'),
+            rootKind: { group: 'apps', version: 'v1', kind: 'Deployment' },
+          }}
+          plural="deployments"
+          phases={['Running']}
+          onClose={onClose}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: 'pytorchjob' }));
+      fireEvent.click(screen.getByRole('link', { name: 'Show in Map' }));
+
+      expect(onClose).toHaveBeenCalledTimes(2);
     });
 
     it('leaves the drawer open for a click that is not on a link', () => {
@@ -404,10 +476,11 @@ describe('WorkloadHeader', () => {
 
   // Headlamp's customresource route needs a namespace segment, and a
   // cluster-scoped workload has none.
-  it('links the native resource of a cluster-scoped workload with a "-" namespace', () => {
+  it('links the native resource of a cluster-scoped workload with a "-" namespace', async () => {
     const clusterScoped = {
       metadata: { name: 'w1', uid: 'uid-9', creationTimestamp: '2026-08-01T00:00:00Z' },
       jsonData: { apiVersion: 'example.io/v1' },
+      getAuthorization,
     };
 
     render(
@@ -424,7 +497,7 @@ describe('WorkloadHeader', () => {
       />
     );
 
-    expect(screen.getByRole('link', { name: 'Native resource' }).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Native resource' })).getAttribute('href')).toBe(
       '/c/prod/customresource/widgets.example.io/-/w1'
     );
   });

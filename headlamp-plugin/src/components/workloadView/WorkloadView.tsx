@@ -19,18 +19,18 @@ import { gvkKey } from '../../lib/karta/gvkKey';
 import type { Workload } from '../../lib/karta/karta.types';
 import { makeWorkloadClass } from '../../lib/karta/workloads';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
-import { workloadKey,type WorkloadRef } from './workloadRoute';
+import { workloadKey, type WorkloadRef } from './workloadRoute';
 
 // The name and namespace are decoded from the URL and joined into the API
-// path, so a value that can change the path is refused. Not a DNS name check:
+// path and the field selector, so a value that can change either is refused. Not a DNS name check:
 // some kinds are named with characters outside it.
-const PATH_UNSAFE = /[/\\?#%]|^\.\.?$/;
+const PATH_UNSAFE = /[/\\?#%,=!()]|^\.\.?$/;
 
 // How often the workload is read again. Headlamp stops its watch when a refetch
 // interval is set, which is the point: the watch never recovers from an expired
 // resource version (410), so a replaced workload would stay hidden behind the
 // old one. A fresh list each time cannot go stale that way.
-const REFRESH_INTERVAL_MS = 10_000;
+export const REFRESH_INTERVAL_MS = 10_000;
 
 // In the drawer the table is already behind it, so going back closes the drawer
 // and leaves the table as it was. Navigating there would clear its filters and
@@ -219,13 +219,12 @@ function WorkloadDetail({
   // interval so an expired watch cannot leave an old workload on screen. The
   // field selector narrows the request to the name, and the item is then picked
   // by exact name and namespace, in case the request was wider than asked.
-  const listResult = ResourceClass.useList({
+  const [items, error] = ResourceClass.useList({
     cluster,
     namespace: namespaced ? namespace : undefined,
     fieldSelector: `metadata.name=${name}`,
     refetchInterval: REFRESH_INTERVAL_MS,
   });
-  const [items, error] = listResult;
   const item = items?.find(
     candidate =>
       candidate.metadata?.name === name && (!namespaced || candidate.metadata?.namespace === namespace)

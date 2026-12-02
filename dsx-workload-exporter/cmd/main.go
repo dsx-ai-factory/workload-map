@@ -68,8 +68,9 @@ func run() error {
 		return fmt.Errorf("invalid exporter configuration: %w", err)
 	}
 	var tlsConfig *tls.Config
+	var tlsValid func() error
 	if files := cfg.Metrics.Delivery.Prometheus.TLS; files.CertFile != "" {
-		if tlsConfig, err = app.ServerTLSConfig(files.CertFile, files.KeyFile); err != nil {
+		if tlsConfig, tlsValid, err = app.ServerTLSConfig(files.CertFile, files.KeyFile); err != nil {
 			return fmt.Errorf("invalid exporter configuration: %w", err)
 		}
 	}
@@ -99,7 +100,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("construct exporter application: %w", err)
 	}
-	application.TLSConfig = tlsConfig
+	application.TLSConfig, application.TLSValid = tlsConfig, tlsValid
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

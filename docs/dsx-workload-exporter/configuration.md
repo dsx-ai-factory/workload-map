@@ -158,8 +158,8 @@ Prometheus verify the exporter, not the reverse. The chart does not provide a
 NetworkPolicy; configure network access for your monitoring system.
 
 The Service publishes unready addresses so diagnostics remain reachable during
-watch failures. Readiness still requires healthy inventory and synchronized
-required watches. Scrape each exporter endpoint separately rather than a single
+watch failures. Readiness still requires healthy inventory, synchronized
+required watches and, with HTTPS, a valid certificate chain. Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
 [observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
@@ -264,10 +264,20 @@ mounted files, without restarting the Pod. A client that resumes an earlier TLS
 session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
-before `tls.key` does not interrupt scrapes. A renewed certificate whose
-validity starts later is served from that time. One that has expired by then is
-never served. The exporter logs why it keeps the old pair. A standalone
-exporter sets both file paths instead:
+before `tls.key` does not interrupt scrapes. A renewed certificate is served
+only while it and the intermediate certificates in `tls.crt` that issue it are
+all valid. If its validity, or an intermediate's, starts later, it is served
+from that time; if one of them has expired, it is never served. Certificates in
+`tls.crt` that do not issue the server certificate are ignored. The exporter
+logs why it keeps the old pair.
+
+A Pod reports ready only while the certificate chain it serves is valid. The
+kubelet's HTTPS probe does not check the certificate, so without this a new Pod
+whose certificate is not valid yet, or has expired, would count as available,
+and a rollout could remove the Pod Prometheus can still scrape. `/readyz` names
+the reason, and the exporter logs it.
+
+A standalone exporter sets both file paths instead:
 
 ```yaml
 metrics:

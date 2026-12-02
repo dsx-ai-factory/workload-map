@@ -30,7 +30,11 @@ import (
 type Application struct {
 	Handler http.Handler
 	// TLSConfig, when set, serves the listener over HTTPS only.
-	TLSConfig  *tls.Config
+	TLSConfig *tls.Config
+	// TLSValid, when set, must return nil for /readyz to succeed. The kubelet's
+	// HTTPS probe does not verify the certificate, so without it a Pod whose
+	// certificate Prometheus rejects would count as available in a rollout.
+	TLSValid   func() error
 	components Components
 	provider   *sdkmetric.MeterProvider
 	started    atomic.Bool
@@ -76,6 +80,12 @@ func New(components Components) (*Application, error) {
 		if !application.running.Load() || r.Context().Err() != nil || !components.Runtime.Ready() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
+		}
+		if application.TLSValid != nil {
+			if err := application.TLSValid(); err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 		}
 		w.WriteHeader(http.StatusOK)
 	})

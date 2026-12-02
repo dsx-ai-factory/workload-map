@@ -46,6 +46,7 @@ type testCA struct {
 }
 
 var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
+	var ca testCA
 	var trusted, unrelated *x509.CertPool
 	var address string
 
@@ -60,26 +61,11 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), string(out))
 
 		By("generating a CA, a serving certificate for the exporter Service and an unrelated CA")
-		ca := newTestCA()
-		certPEM, keyPEM := ca.servingPair(tlsServerName)
+		ca = newTestCA()
 		trusted, unrelated = ca.pool(), newTestCA().pool()
 
 		By("installing an exporter that serves HTTPS from a TLS Secret")
-		command(fmt.Sprintf(`apiVersion: v1
-kind: Namespace
-metadata:
-  name: %[1]s
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: dsx-exporter-tls
-  namespace: %[1]s
-type: kubernetes.io/tls
-data:
-  tls.crt: %[2]s
-  tls.key: %[3]s
-`, tlsRelease, base64.StdEncoding.EncodeToString(certPEM), base64.StdEncoding.EncodeToString(keyPEM)), "apply", "-f", "-")
+		applyTLSSecret(ca.servingPair(tlsServerName))
 		harness := filepath.Join("..", "..", "..", "hack", "e2e", "dsx-workload-exporter")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -124,7 +110,100 @@ data:
 		var unknownAuthority x509.UnknownAuthorityError
 		Expect(errors.As(err, &unknownAuthority)).To(BeTrue(), "expected an unknown authority error, got %v", err)
 	})
+
+	It("keeps a new Pod unready until its certificate is valid", func() {
+		By("writing a serving certificate that becomes valid in a minute")
+		notBefore := time.Now().Add(time.Minute).Truncate(time.Second)
+		applyTLSSecret(ca.servingPairFrom(tlsServerName, notBefore))
+
+		By("replacing the exporter Pod, so the new one starts with that certificate")
+		old := exporterPod()
+		command("", "delete", "pod", old, "-n", tlsRelease, "--wait=true", "--timeout=2m")
+		var pod string
+		eventually("a running replacement exporter Pod", func() bool {
+			pod = exporterPod()
+			if pod == "" || pod == old {
+				return false
+			}
+			started, err := kubectl("", "get", "pod", pod, "-n", tlsRelease, "-o", "jsonpath={.status.containerStatuses[0].state.running.startedAt}")
+			return err == nil && started != ""
+		})
+		forwarded := portForward(tlsRelease)
+
+		By("checking that the certificate is the reason the new Pod is not ready")
+		eventually("/readyz naming the certificate's start time", func() bool {
+			code, body, err := probe(forwarded, "/readyz")
+			if err != nil {
+				fmt.Fprintf(GinkgoWriter, "retrying /readyz: %v\n", err)
+				return false
+			}
+			return code == http.StatusServiceUnavailable && strings.Contains(body, "not valid until")
+		})
+		Expect(podReady(pod)).To(BeFalse(), "the kubelet must not count the Pod as ready")
+
+		By("waiting until the certificate is valid and the Pod is ready")
+		eventually("the replacement Pod ready", func() bool { return podReady(pod) })
+		// The Pod reads the Kind node's clock; allow it to run slightly ahead of ours.
+		Expect(time.Now()).To(BeTemporally(">=", notBefore.Add(-5*time.Second)), "the Pod became ready before its certificate was valid")
+		_, err := httpsGet(forwarded, "/readyz", trusted)
+		Expect(err).NotTo(HaveOccurred(), "the now valid certificate verifies against the test CA")
+	})
 })
+
+// applyTLSSecret creates the HTTPS release's namespace and writes its TLS Secret.
+func applyTLSSecret(certPEM, keyPEM []byte) {
+	GinkgoHelper()
+	command(fmt.Sprintf(`apiVersion: v1
+kind: Namespace
+metadata:
+  name: %[1]s
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dsx-exporter-tls
+  namespace: %[1]s
+type: kubernetes.io/tls
+data:
+  tls.crt: %[2]s
+  tls.key: %[3]s
+`, tlsRelease, base64.StdEncoding.EncodeToString(certPEM), base64.StdEncoding.EncodeToString(keyPEM)), "apply", "-f", "-")
+}
+
+// exporterPod returns the name of the HTTPS release's exporter Pod that is not
+// being deleted, or "" while there is none.
+func exporterPod() string {
+	GinkgoHelper()
+	out := command("", "get", "pods", "-n", tlsRelease, "-l", "app.kubernetes.io/name=dsx-workload-exporter,app.kubernetes.io/instance="+tlsRelease,
+		"-o", `go-template={{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}`)
+	names := strings.Fields(out)
+	Expect(len(names)).To(BeNumerically("<=", 1), "expected at most one exporter Pod, got %v", names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+func podReady(pod string) bool {
+	GinkgoHelper()
+	return command("", "get", "pod", pod, "-n", tlsRelease, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`) == "True"
+}
+
+// probe gets path over HTTPS without verifying the certificate, as the kubelet's
+// HTTPS probe does, and returns the status code and body.
+func probe(address, path string) (int, string, error) {
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // as the kubelet probes
+	}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("https://" + address + path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), err
+}
 
 // portForwardStartup bounds how long kubectl may take to report its first
 // forwarded address.
@@ -245,14 +324,20 @@ func (ca testCA) pool() *x509.CertPool {
 
 func (ca testCA) servingPair(dnsName string) ([]byte, []byte) {
 	GinkgoHelper()
+	return ca.servingPairFrom(dnsName, time.Now().Add(-time.Minute))
+}
+
+// servingPairFrom is servingPair for a certificate valid from notBefore.
+func (ca testCA) servingPairFrom(dnsName string, notBefore time.Time) ([]byte, []byte) {
+	GinkgoHelper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	Expect(err).NotTo(HaveOccurred())
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(2),
 		Subject:      pkix.Name{CommonName: dnsName},
 		DNSNames:     []string{dnsName},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notBefore.Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

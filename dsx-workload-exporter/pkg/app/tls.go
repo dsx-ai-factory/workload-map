@@ -13,15 +13,16 @@ import (
 // ServerTLSConfig serves the key pair in certFile and keyFile. Each full TLS
 // handshake checks the files again, so a renewed certificate is served without
 // a restart. A client that resumes a session keeps the certificate it verified.
-func ServerTLSConfig(certFile, keyFile string) (*tls.Config, error) {
+// valid reports whether the chain served now is valid; see Application.TLSValid.
+func ServerTLSConfig(certFile, keyFile string) (config *tls.Config, valid func() error, err error) {
 	pair, err := tlskeypair.New(certFile, keyFile)
 	if err != nil {
-		return nil, fmt.Errorf("load metrics TLS certificate: %w", err)
+		return nil, nil, fmt.Errorf("load metrics TLS certificate: %w", err)
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return pair.Certificate(), nil
 		},
-	}, nil
+	}, pair.Valid, nil
 }

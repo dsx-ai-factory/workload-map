@@ -21,7 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/internal/kube"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
@@ -418,14 +418,14 @@ func collect(
 	namespace string,
 	opts *getOptions,
 ) (views []view.View, searched string, warnings []string, err error) {
-	views, searched, warnings, err = workload.List(ctx, dyn, mapper, def, listOptions(namespace, opts))
+	views, searched, warnings, err = kube.List(ctx, dyn, mapper, def, listOptions(namespace, opts))
 	switch {
 	case err == nil:
 		return views, searched, warnings, nil
-	case errors.Is(err, workload.ErrNotInstalled) && opts.name == "":
+	case errors.Is(err, kube.ErrNotInstalled) && opts.name == "":
 		// No object of this type can exist, so an empty result is the answer.
 		return nil, searched, []string{err.Error()}, nil
-	case errors.Is(err, workload.ErrNotInstalled), errors.Is(err, workload.ErrWorkloadNotFound):
+	case errors.Is(err, kube.ErrNotInstalled), errors.Is(err, kube.ErrWorkloadNotFound):
 		// An absent type cannot hold the named workload either, so the caller
 		// needs the same "no such workload" fallback as a plain miss.
 		return nil, searched, nil, exitError{code: ExitWorkloadNotFound, err: err}
@@ -435,8 +435,8 @@ func collect(
 }
 
 // listOptions carries the get flags into an SDK listing.
-func listOptions(namespace string, opts *getOptions) workload.ListOptions {
-	return workload.ListOptions{
+func listOptions(namespace string, opts *getOptions) kube.ListOptions {
+	return kube.ListOptions{
 		Namespace: namespace,
 		Name:      opts.name,
 		Selector:  opts.selector,

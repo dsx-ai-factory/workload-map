@@ -26,6 +26,7 @@ import (
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/internal/kube"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
@@ -417,7 +418,7 @@ func getOne(
 	case meta.IsNoMatchError(err):
 		// The type is absent, so the named workload cannot exist.
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s is %w", gvk.Kind, workload.ErrNotInstalled)}
+			err: fmt.Errorf("%s is %w", gvk.Kind, kube.ErrNotInstalled)}
 	default:
 		return nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)
 	}
@@ -434,7 +435,7 @@ func getOne(
 		return obj, nil
 	case apierrors.IsNotFound(err):
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, workload.ErrWorkloadNotFound, where)}
+			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, kube.ErrWorkloadNotFound, where)}
 	case apierrors.IsForbidden(err):
 		return nil, fmt.Errorf("not allowed to read %s: %w", gvk.Kind, err)
 	default:

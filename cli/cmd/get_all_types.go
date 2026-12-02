@@ -12,6 +12,7 @@ import (
 	"k8s.io/client-go/discovery"
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/internal/kube"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
@@ -28,12 +29,12 @@ func collectAllTypes(
 	if err != nil {
 		return nil, nil, fmt.Errorf("kubernetes discovery: %w", err)
 	}
-	cluster := workload.Cluster{
+	cluster := kube.Cluster{
 		Dynamic:   look.dyn,
 		Discovery: discovery.NewDiscoveryClient(cached.RESTClient()),
 		Mapper:    look.mapper,
 	}
-	return workload.ListAllTypes(ctx, cluster, look.resolver, workload.NewOwnerWalker(look.metadata, look.mapper),
+	return kube.ListAllTypes(ctx, cluster, look.resolver, workload.NewOwnerWalker(look.metadata, look.mapper),
 		listOptions(look.namespace, opts))
 }
 

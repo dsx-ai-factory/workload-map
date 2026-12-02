@@ -62,6 +62,7 @@ For vulnerability handling and disclosure, `SECURITY.md` is authoritative.
 ## Repo Layout
 
 - `karta/sdk/` Karta Go library module (`karta/sdk/pkg/`), its tests, and its e2e recordings (`test/e2e`)
+- `internal/kube/` cluster reads (`client-go`) shared by the components; not part of the SDK, and the `internal` path keeps it out of reach of outside modules
 - `cli/` `kli` CLI module
 - `operator/` operator module
 - `charts/` Helm chart (CRDs auto-generated)
@@ -76,7 +77,9 @@ One `Makefile` at the repository root is the only one in the repo; there is no p
 The library is the `karta/sdk/` module, and there is no `go.work`. `cli`, `operator`,
 `karta-wasm`, `test/e2e`, and the Go tutorials under `docs/tutorials/` require it at `v0.0.0` with a
 relative `replace`, so each module builds against the library in the same
-checkout. Run Go commands from a module's directory. The root `go.mod` is a
+checkout. `internal/kube` requires the library the same way, and `cli` requires
+`internal/kube` the same way. Keep `client-go` out of the library: code that needs
+a cluster client goes in `internal/kube`. Run Go commands from a module's directory. The root `go.mod` is a
 deprecation stub for the library's old path: it has no packages, and nothing may
 be added to it. Do not add a `go.work`: the Makefile sets `GOWORK=off` for every
 recipe, so a workspace would change what you build locally but not what CI builds.

@@ -4,6 +4,7 @@
 import { Icon } from '@iconify/react';
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import {
+  AuthVisible,
   DateLabel,
   Link,
   SectionBox,
@@ -47,12 +48,16 @@ interface NativeResourceLinkProps {
   crd: string;
   namespace: string;
   name: string;
+  // The workload as a resource instance, for the permission check.
+  item: KubeObject;
 }
 
 // Its own component because a hook cannot be conditional, and a core kind
 // (empty group) has no CRD to ask about. The link is shown only for a CRD that
-// was found: Headlamp's page fails outright for a name it cannot resolve.
-function NativeResourceLink({ cluster, crd, namespace, name }: NativeResourceLinkProps) {
+// was found: Headlamp's page fails outright for a name it cannot resolve. That
+// page reads the one object with a get, while this view lists, so a user who may
+// list but not get would land on a Forbidden page: the link also needs get.
+function NativeResourceLink({ cluster, crd, namespace, name, item }: NativeResourceLinkProps) {
   const [nativeCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet(crd, undefined, {
     cluster,
   });
@@ -60,13 +65,15 @@ function NativeResourceLink({ cluster, crd, namespace, name }: NativeResourceLin
     return null;
   }
   return (
-    <RouteLink
-      routeName="customresource"
-      params={{ crd, namespace: namespace || '-', crName: name }}
-      cluster={cluster}
-    >
-      Native resource
-    </RouteLink>
+    <AuthVisible item={item} authVerb="get">
+      <RouteLink
+        routeName="customresource"
+        params={{ crd, namespace: namespace || '-', crName: name }}
+        cluster={cluster}
+      >
+        Native resource
+      </RouteLink>
+    </AuthVisible>
   );
 }
 
@@ -173,12 +180,13 @@ export function WorkloadHeader({
               crd={`${plural}.${group}`}
               namespace={namespace}
               name={name}
+              item={yamlItem}
             />
           )}
           <ViewButton item={yamlItem} />
-          {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. */}
+          {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. The namespace narrows its lists to the one the user may read, as an all-namespaces list can be denied. */}
           {uid && isShownOnMapByDefault(group, kind) && (
-            <Link routeName="map" search={{ node: uid }} activeCluster={cluster}>
+            <Link routeName="map" search={namespace ? { node: uid, namespace } : { node: uid }} activeCluster={cluster}>
               Show in Map
             </Link>
           )}

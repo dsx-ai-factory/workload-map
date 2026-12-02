@@ -26,6 +26,12 @@ import { workloadKey,type WorkloadRef } from './workloadRoute';
 // some kinds are named with characters outside it.
 const PATH_UNSAFE = /[/\\?#%]|^\.\.?$/;
 
+// How often the workload is read again. Headlamp stops its watch when a refetch
+// interval is set, which is the point: the watch never recovers from an expired
+// resource version (410), so a replaced workload would stay hidden behind the
+// old one. A fresh list each time cannot go stale that way.
+const REFRESH_INTERVAL_MS = 10_000;
+
 // In the drawer the table is already behind it, so going back closes the drawer
 // and leaves the table as it was. Navigating there would clear its filters and
 // leave the drawer open over it. The page has no table behind it, so it links.
@@ -207,16 +213,17 @@ function WorkloadDetail({
     [group, version, kind, plural, namespaced]
   );
 
-  // A list watch, not a get: the single-object watch ignores a re-created
-  // workload and keeps a deleted one, so the header would show the old UID and
-  // status. Headlamp's list watch merges events by UID, so it drops the deleted
-  // object and adds the new one. The field selector narrows the request to the
-  // name, and the item is then picked by exact name and namespace, in case the
-  // request was wider than asked.
+  // A list, not a get: the single-object watch ignores a re-created workload
+  // and keeps a deleted one, so the header would show the old UID and status. A
+  // list is matched by name and returns whatever exists now, polled at an
+  // interval so an expired watch cannot leave an old workload on screen. The
+  // field selector narrows the request to the name, and the item is then picked
+  // by exact name and namespace, in case the request was wider than asked.
   const listResult = ResourceClass.useList({
     cluster,
     namespace: namespaced ? namespace : undefined,
     fieldSelector: `metadata.name=${name}`,
+    refetchInterval: REFRESH_INTERVAL_MS,
   });
   const [items, error] = listResult;
   const item = items?.find(
@@ -235,9 +242,11 @@ function WorkloadDetail({
   }
   // Both are a failed read, but they ask the user for different things: a
   // missing workload is gone or mistyped, a denied one needs a permission. A
-  // list that came back empty is a missing workload, not an error.
-  if (!item) {
-    const forbidden = error?.status === 401 || error?.status === 403;
+  // list that came back empty is a missing workload, not an error. A denied
+  // read wins over a cached item, which the SDK returns beside the error: the
+  // user can no longer read the workload, so its old status must not stay.
+  const forbidden = error?.status === 401 || error?.status === 403;
+  if (!item || forbidden) {
     const notFound = !error || error.status === 404;
     const title = forbidden
       ? 'Access denied'
@@ -257,14 +266,24 @@ function WorkloadDetail({
   }
 
   return (
-    <WorkloadHeader
-      workload={item}
-      cluster={cluster}
-      onClose={onBack}
-      definition={definition}
-      plural={plural}
-      phases={status.phases}
-      statusError={status.error}
-    />
+    <>
+      {error && (
+        <SectionBox>
+          <Alert severity="warning">
+            <AlertTitle>Could not refresh</AlertTitle>
+            Showing the last known state. {error.message}
+          </Alert>
+        </SectionBox>
+      )}
+      <WorkloadHeader
+        workload={item}
+        cluster={cluster}
+        onClose={onBack}
+        definition={definition}
+        plural={plural}
+        phases={status.phases}
+        statusError={status.error}
+      />
+    </>
   );
 }

@@ -4,8 +4,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGet, kartaGet, viewItems } = vi.hoisted(() => ({
+const { useGet, kartaGet, viewItems, allowed, authCalls } = vi.hoisted(() => ({
   useGet: vi.fn(),
+  allowed: { get: true },
+  authCalls: [] as any[],
   kartaGet: vi.fn(),
   viewItems: [] as any[],
 }));
@@ -24,6 +26,10 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   SectionBox: ({ children, backLink }: any) => (
     <div data-back-link={String(backLink)}>{children}</div>
   ),
+  AuthVisible: ({ item, authVerb, children }: any) => {
+    authCalls.push({ item, authVerb });
+    return allowed.get ? <>{children}</> : null;
+  },
   DateLabel: ({ date }: any) => <time>{date}</time>,
   ViewButton: ({ item }: any) => {
     viewItems.push(item);
@@ -41,7 +47,7 @@ vi.mock('../dataTable/cells/StatusCell', () => ({
 }));
 
 import type { Definition } from '../../lib/karta/definitions';
-import { WorkloadHeader } from './WorkloadHeader';
+import { type HeaderWorkload, WorkloadHeader } from './WorkloadHeader';
 
 function definition(origin: 'cluster' | 'catalog'): Definition {
   return {
@@ -77,10 +83,10 @@ function renderHeader(origin: 'cluster' | 'catalog' = 'cluster', phases = ['Runn
   );
 }
 
-function renderMapKind(group: string, kind: string) {
+function renderMapKind(group: string, kind: string, target: HeaderWorkload = workload) {
   return render(
     <WorkloadHeader
-      workload={workload}
+      workload={target}
       cluster="prod"
       definition={{
         origin: 'catalog',
@@ -95,6 +101,8 @@ function renderMapKind(group: string, kind: string) {
 
 beforeEach(() => {
   viewItems.length = 0;
+  authCalls.length = 0;
+  allowed.get = true;
   useGet.mockReset();
   kartaGet.mockReset();
   kartaGet.mockReturnValue([{ metadata: { name: 'pytorchjob' } }, null]);
@@ -192,6 +200,24 @@ describe('WorkloadHeader', () => {
     expect(screen.getByLabelText('Workload details').textContent).toContain('embedded catalog');
   });
 
+  it('hides the native resource link from a user who cannot get the workload', () => {
+    allowed.get = false;
+
+    renderHeader();
+
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'YAML' })).toBeTruthy();
+  });
+
+  it('checks get on the workload instance with the reference cluster', () => {
+    renderHeader();
+
+    expect(authCalls).toHaveLength(1);
+    expect(authCalls[0].authVerb).toBe('get');
+    expect(authCalls[0].item.metadata.name).toBe('bert-training');
+    expect(authCalls[0].item.cluster).toBe('prod');
+  });
+
   it('links the native resource and the YAML', () => {
     renderHeader();
 
@@ -207,6 +233,18 @@ describe('WorkloadHeader', () => {
   // another on, so a kind outside them would open a map without the workload.
   it('links a kind the map shows by default to the map, selecting the workload', () => {
     renderMapKind('apps', 'Deployment');
+
+    const map = screen.getByRole('link', { name: 'Show in Map' });
+
+    expect(JSON.parse(map.getAttribute('data-params')!)).toEqual({
+      node: 'uid-1',
+      namespace: 'ml',
+    });
+  });
+
+  it('leaves the namespace out of the map link for a workload without one', () => {
+    const unnamespaced = { name: metadata.name, uid: metadata.uid, creationTimestamp: metadata.creationTimestamp };
+    renderMapKind('apps', 'Deployment', { ...workload, metadata: unnamespaced });
 
     const map = screen.getByRole('link', { name: 'Show in Map' });
 

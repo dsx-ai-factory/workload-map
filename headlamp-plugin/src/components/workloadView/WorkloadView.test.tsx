@@ -117,6 +117,7 @@ describe('WorkloadView', () => {
       cluster: 'prod',
       namespace: 'ml',
       fieldSelector: 'metadata.name=bert',
+      refetchInterval: expect.any(Number),
     });
     expect(makeWorkloadClass).toHaveBeenCalledWith(
       { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
@@ -162,6 +163,7 @@ describe('WorkloadView', () => {
       cluster: 'prod',
       namespace: undefined,
       fieldSelector: 'metadata.name=node-1',
+      refetchInterval: expect.any(Number),
     });
   });
 
@@ -214,12 +216,34 @@ describe('WorkloadView', () => {
     expect(screen.getByText(/boom/)).toBeTruthy();
   });
 
-  it('keeps the header when a refresh fails after the workload was read', () => {
-    useList.mockReturnValue(list([item()], { status: 500, message: 'boom' }));
+  it('keeps the header and warns that it is stale when a refresh fails', () => {
+    useList.mockReturnValue(list([item()], { status: 503, message: 'unavailable' }));
 
     render(<WorkloadView workload={routeRef()} />);
 
     expect(screen.getByTestId('header')).toBeTruthy();
+    expect(screen.getByText('Could not refresh')).toBeTruthy();
+    expect(screen.getByText(/unavailable/)).toBeTruthy();
+  });
+
+  it.each([401, 403])(
+    'drops the cached workload when a refresh is denied with %i',
+    status => {
+      useList.mockReturnValue(list([item()], { status, message: 'forbidden' }));
+
+      render(<WorkloadView workload={routeRef()} />);
+
+      expect(screen.getByText('Access denied')).toBeTruthy();
+      expect(screen.queryByTestId('header')).toBeNull();
+      expect(screen.queryByText('Could not refresh')).toBeNull();
+    }
+  );
+
+  it('shows no warning when the refresh succeeds', () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByTestId('header')).toBeTruthy();
+    expect(screen.queryByText('Could not refresh')).toBeNull();
   });
 
   it('says so when no definition describes the kind', () => {

@@ -160,7 +160,7 @@ A single table showing all live workload instances across all Karta-described ki
   1. **Karta installed** — kinds are discovered from the `kartas.run.ai` CRs in the cluster and merged with the embedded catalog bundled in the WASM engine (see 4.1's merge behavior).
   2. **Karta not installed** — kinds are discovered from the embedded catalog (`docs/catalog/`) bundled in the WASM engine.
   In both cases, workload instances are fetched via `useList()` from `@kinvolk/headlamp-plugin`, one call per kind, and rendered using MUI `Table`.
-- **Status chips**: evaluated by calling `EvaluatePhases()` from the WASM engine (`pkg/status`), rendered with the shared `StatusCell`.
+- Status chips: evaluated by calling `EvaluatePhases()` from the WASM engine (`pkg/status`), rendered with the shared `StatusCell`.
 - **Hook isolation** — since the number of kinds is data-driven, a dedicated `<KindFetcher>` child component is rendered per kind, each owning exactly one `useList()` call (satisfies React's Rules of Hooks).
 - **Built-in kind resolution** — native Kubernetes kinds (batch/v1 Job, apps/v1 Deployment, v1 Pod) are not displayed. Only Karta-described kinds are shown.
 
@@ -197,7 +197,7 @@ Columns: Name, Workload Kind, Components, Instances (live count), Ready, Age. Tw
   - A row settles as soon as its own group/version has answered.
   - Cell states: loading dots, the count, and "Error" when discovery or the list failed.
   - "Not authorized" (HTTP 403 on API discovery) is informational.
-  - A dash with a tooltip means HTTP 403 on the instance list.
+  - A dash with a tooltip means the count is not a cluster total. It is HTTP 403 on the instance list, or a namespace restriction on the cluster that limits the list to some namespaces or leaves nothing to list.
   - An info icon means the workload CRD is not installed.
   - An info icon in place of the count means another definition overrides this one.
 - Ready: read from the Ready condition of the Karta CR status and rendered with `StatusCell`.

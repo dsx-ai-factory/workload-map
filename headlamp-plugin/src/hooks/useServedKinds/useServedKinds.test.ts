@@ -446,7 +446,7 @@ describe('useServedKinds', () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         const { result } = await refreshWith(
-          Object.assign(new Error('forbidden'), { status: 403 })
+          Object.assign(new Error('bad gateway'), { status: 503 })
         );
         apisFailure = null;
         await act(async () => {
@@ -851,11 +851,18 @@ describe('useServedKinds', () => {
           expect(kindDiscovery(result.current, rayCluster).phase).toBe('served');
           expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden });
 
-          // It tries again on the same clock, and a good read clears the failure.
           failure = null;
           await act(async () => {
-            await vi.advanceTimersByTimeAsync(31_000);
+            await vi.advanceTimersByTimeAsync(121_000);
           });
+          if (forbidden) {
+            // A refusal is the user's permissions: it is not asked again.
+            expect(groupReads()).toHaveLength(2);
+            expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden });
+            return;
+          }
+          // A transient failure is tried again on the same clock, and a good read
+          // clears it.
           await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('served'));
           expect(result.current.failedGroupVersions.size).toBe(0);
           expect(result.current.groupVersionErrors.size).toBe(0);
@@ -1535,5 +1542,292 @@ describe('useServedKinds progress and timeout', () => {
         vi.useRealTimers();
       }
     });
+  });
+});
+
+describe('useServedKinds concurrent runs and failed refreshes', () => {
+  const rayCluster = { group: 'ray.io', version: 'v1', kind: 'RayCluster' };
+  const jobSet = { group: 'foo.io', version: 'v1', kind: 'Foo' };
+  const apisCount = () => request.mock.calls.filter(call => call[0] === '/apis').length;
+
+  beforeEach(() => {
+    request.mockReset();
+  });
+
+  // The group answered, then a later /apis answer stopped listing it while it
+  // was not due, and the /apis request at its due time fails. Without a new time
+  // for the group it was due again at once, and each pass asked /apis again.
+  it('does not ask /apis in a loop when the refresh of an answered group fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    try {
+      let groups: { versions: { groupVersion: string }[] }[] = [
+        { versions: [{ groupVersion: 'ray.io/v1' }] },
+      ];
+      let apisFails = false;
+      request.mockImplementation((path: string) => {
+        if (path === '/apis') {
+          // A loop would otherwise run until memory is gone: after this many
+          // requests the next one never answers, which ends the loop.
+          if (apisCount() > 60) {
+            return new Promise(() => {});
+          }
+          return apisFails ? Promise.reject(new Error('apis down')) : Promise.resolve({ groups });
+        }
+        if (path === '/apis/ray.io/v1') {
+          return Promise.resolve({
+            resources: [{ name: 'rayclusters', kind: 'RayCluster', namespaced: true }],
+          });
+        }
+        return Promise.reject(new Error(`unexpected request: ${path}`));
+      });
+      const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+        initialProps: { kinds: [rayCluster, rayJob] as (typeof rayCluster)[] },
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(kindDiscovery(result.current, rayCluster).phase).toBe('served');
+
+      // At 15 seconds a new absent group is asked about, and the fresh /apis answer
+      // no longer lists ray.io. It is not due yet, so it is left as it was.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      groups = [];
+      rerender({ kinds: [rayCluster, rayJob, jobSet] });
+      await waitFor(() => expect(kindDiscovery(result.current, jobSet).phase).toBe('missing'));
+
+      // Time moves outside act in small steps, so every timer is followed by the
+      // effect it triggers, as in a browser.
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      apisFails = true;
+      await vi.advanceTimersByTimeAsync(14_000);
+      const before = apisCount();
+      for (let step = 0; step < 30; step += 1) {
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(apisCount() - before).toBeLessThanOrEqual(3);
+    } finally {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+        actEnvironment;
+      vi.useRealTimers();
+    }
+  });
+
+  // Three runs are waiting on the first /apis answer when it arrives. The second
+  // refreshes it, and the third has to share that refresh instead of opening its
+  // own.
+  it('shares a refresh that a newer run has already opened', async () => {
+    let release!: (answer: unknown) => void;
+    const first = new Promise(resolve => {
+      release = resolve;
+    });
+    request.mockImplementation((path: string) => {
+      if (path !== '/apis') {
+        return Promise.reject(new Error(`unexpected request: ${path}`));
+      }
+      return apisCount() === 1 ? first : Promise.resolve({ groups: [] });
+    });
+    const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+      initialProps: { kinds: [rayCluster] as (typeof rayCluster)[] },
+    });
+    rerender({ kinds: [rayCluster, jobSet] });
+    rerender({ kinds: [rayCluster, jobSet, apps] });
+    expect(apisCount()).toBe(1);
+
+    await act(async () => release({ groups: [] }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    // The first answer, and one refresh that all three runs share.
+    expect(apisCount()).toBe(2);
+    expect(kindDiscovery(result.current, rayCluster).phase).toBe('missing');
+    expect(kindDiscovery(result.current, jobSet).phase).toBe('missing');
+    expect(kindDiscovery(result.current, apps).phase).toBe('missing');
+  });
+
+  // The run that opened a group's request is replaced while it is in flight. The
+  // run that joined it has to publish the group as soon as it answers, not when
+  // the slowest group of its own run does.
+  it('publishes a group a replaced run asked about as soon as it answers', async () => {
+    let releaseRay!: (answer: unknown) => void;
+    const rayAnswer = new Promise(resolve => {
+      releaseRay = resolve;
+    });
+    let releaseFoo!: (answer: unknown) => void;
+    const fooAnswer = new Promise(resolve => {
+      releaseFoo = resolve;
+    });
+    request.mockImplementation((path: string) => {
+      switch (path) {
+        case '/apis':
+          return Promise.resolve({
+            groups: [
+              { versions: [{ groupVersion: 'ray.io/v1' }] },
+              { versions: [{ groupVersion: 'foo.io/v1' }] },
+            ],
+          });
+        case '/apis/ray.io/v1':
+          return rayAnswer;
+        case '/apis/foo.io/v1':
+          return fooAnswer;
+        default:
+          return Promise.reject(new Error(`unexpected request: ${path}`));
+      }
+    });
+    const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+      initialProps: { kinds: [rayCluster] as (typeof rayCluster)[] },
+    });
+    await waitFor(() =>
+      expect(request.mock.calls.some(call => call[0] === '/apis/ray.io/v1')).toBe(true)
+    );
+
+    // The effect runs again for the added kind, and the ray.io request is still in
+    // flight, so the new run joins it.
+    rerender({ kinds: [rayCluster, jobSet] });
+    await waitFor(() =>
+      expect(request.mock.calls.some(call => call[0] === '/apis/foo.io/v1')).toBe(true)
+    );
+
+    await act(async () =>
+      releaseRay({ resources: [{ name: 'rayclusters', kind: 'RayCluster', namespaced: true }] })
+    );
+    await waitFor(() => expect(kindDiscovery(result.current, rayCluster).phase).toBe('served'));
+    // foo.io has not answered, so the run is still going.
+    expect(result.current.loading).toBe(true);
+
+    await act(async () =>
+      releaseFoo({ resources: [{ name: 'foos', kind: 'Foo', namespaced: true }] })
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+  });
+
+  // A refusal is the user's permissions, so asking again only sends the same
+  // denied request. It waits for a new attempt instead.
+  it('does not ask again for a group the cluster refused, until the attempt changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const refusedReads = () =>
+        request.mock.calls.filter(call => call[0] === '/apis/ray.io/v1').length;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({
+              groups: [
+                { versions: [{ groupVersion: 'apps/v1' }] },
+                { versions: [{ groupVersion: 'ray.io/v1' }] },
+              ],
+            });
+          case '/apis/apps/v1':
+            return Promise.resolve({
+              resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+            });
+          case '/apis/ray.io/v1':
+            return Promise.reject(Object.assign(new Error('forbidden'), { status: 403 }));
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result, rerender } = renderHook(
+        ({ kinds, attempt }) => useServedKinds('cluster-a', kinds, attempt),
+        { initialProps: { kinds: [apps, rayJob] as (typeof apps)[], attempt: 0 } }
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden: true });
+      expect(refusedReads()).toBe(1);
+
+      // Neither the clock nor another kind arriving asks again.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      rerender({ kinds: [apps, rayJob, { ...apps, kind: 'StatefulSet' }], attempt: 0 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(refusedReads()).toBe(1);
+      expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden: true });
+
+      // A new attempt starts from scratch, so the group is asked once more.
+      rerender({ kinds: [apps, rayJob, { ...apps, kind: 'StatefulSet' }], attempt: 1 });
+      await waitFor(() => expect(refusedReads()).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps asking again for a group that failed in a way that can pass', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const reads = () => request.mock.calls.filter(call => call[0] === '/apis/ray.io/v1').length;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({ groups: [{ versions: [{ groupVersion: 'ray.io/v1' }] }] });
+          case '/apis/ray.io/v1':
+            return Promise.reject(Object.assign(new Error('unavailable'), { status: 503 }));
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result } = renderHook(() => useServedKinds('cluster-a', [rayJob]));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(reads()).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(2));
+      expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The group answered and still lacks a requested kind, so it is read again
+  // after the interval. When that read fails it has to wait the interval again,
+  // not be due at once and read in a loop.
+  it('does not read an answered group in a loop when its own refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    try {
+      const reads = () => request.mock.calls.filter(call => call[0] === '/apis/ray.io/v1').length;
+      let failing = false;
+      request.mockImplementation((path: string) => {
+        if (path === '/apis') {
+          return Promise.resolve({ groups: [{ versions: [{ groupVersion: 'ray.io/v1' }] }] });
+        }
+        if (path === '/apis/ray.io/v1') {
+          // A loop would otherwise run until memory is gone: after this many reads
+          // the next one never answers, which ends the loop.
+          if (reads() > 60) {
+            return new Promise(() => {});
+          }
+          return failing
+            ? Promise.reject(Object.assign(new Error('unavailable'), { status: 503 }))
+            : Promise.resolve({
+                resources: [{ name: 'rayclusters', kind: 'RayCluster', namespaced: true }],
+              });
+        }
+        return Promise.reject(new Error(`unexpected request: ${path}`));
+      });
+      const { result } = renderHook(() => useServedKinds('cluster-a', [rayCluster, rayJob]));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(reads()).toBe(1);
+
+      // Time moves outside act in small steps, so every timer is followed by the
+      // effect it triggers, as in a browser.
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      failing = true;
+      await vi.advanceTimersByTimeAsync(29_000);
+      const before = reads();
+      for (let step = 0; step < 30; step += 1) {
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(reads() - before).toBeLessThanOrEqual(3);
+    } finally {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+        actEnvironment;
+      vi.useRealTimers();
+    }
   });
 });

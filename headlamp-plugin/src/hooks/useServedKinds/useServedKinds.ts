@@ -182,7 +182,7 @@ async function fetchResources(
 // is asked about again on the same clock.
 const MISSING_GROUP_TTL_MS = 30_000;
 // A group that is listed but whose resources did not answer is retried on its
-// own, shorter clock.
+// own, shorter clock, unless the cluster refused it.
 const FAILED_GROUP_RETRY_MS = 15_000;
 
 interface GroupVersionsRequest {
@@ -272,8 +272,9 @@ export function useServedKinds(
   const [answeredGroupVersions, setAnsweredGroupVersions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
-  // Bumped when an absent group's answer expires, to re-run the effect while
-  // the requested groups stay the same.
+  // Bumped by the timer that re-runs the effect while the requested groups stay
+  // the same: when an absent group's answer expires, when a group that answered
+  // is due to be read again, and when a failed group is due a retry.
   const [recheck, setRecheck] = useState(0);
   const lastRun = useRef({ cluster: '', requested: '', recheck: 0 });
 
@@ -368,8 +369,12 @@ export function useServedKinds(
       requestedKindKeys.some(
         key => key.slice(0, key.lastIndexOf('/')) === groupVersion && !runCache.served.has(key)
       );
+    // A refusal is the user's permissions, so asking again only sends the same
+    // denied request. It waits for a new attempt or cluster instead.
+    const refused = (groupVersion: string) =>
+      runCache.failed.has(groupVersion) && isForbidden(runCache.errors.get(groupVersion));
     const kindRecheckAt = (groupVersion: string): number | undefined =>
-      runCache.asked.has(groupVersion) && lacksRequestedKind(groupVersion)
+      runCache.asked.has(groupVersion) && lacksRequestedKind(groupVersion) && !refused(groupVersion)
         ? (runCache.askedAt.get(groupVersion) ?? 0) + MISSING_GROUP_TTL_MS
         : undefined;
     const scheduleRecheck = () => {
@@ -386,7 +391,10 @@ export function useServedKinds(
       // A group that answered before waits out the clock above instead.
       if (
         wanted.some(
-          groupVersion => runCache.failed.has(groupVersion) && !runCache.asked.has(groupVersion)
+          groupVersion =>
+            runCache.failed.has(groupVersion) &&
+            !runCache.asked.has(groupVersion) &&
+            !refused(groupVersion)
         )
       ) {
         expiries.push(FAILED_GROUP_RETRY_MS);
@@ -397,6 +405,9 @@ export function useServedKinds(
     };
     const now = Date.now();
     const outstanding = wanted.filter(groupVersion => {
+      if (refused(groupVersion)) {
+        return false;
+      }
       const missingSince = runCache.missing.get(groupVersion);
       const kindRecheck = kindRecheckAt(groupVersion);
       return runCache.asked.has(groupVersion)
@@ -470,6 +481,11 @@ export function useServedKinds(
               runCache.missing.delete(groupVersion);
               runCache.failed.add(groupVersion);
               runCache.errors.set(groupVersion, refreshError);
+              // A group that answered before stays due while its time is old, so
+              // without a new time every pass would schedule the next at once.
+              if (runCache.asked.has(groupVersion)) {
+                runCache.askedAt.set(groupVersion, Date.now());
+              }
             } else {
               runCache.failed.delete(groupVersion);
               runCache.errors.delete(groupVersion);
@@ -489,18 +505,14 @@ export function useServedKinds(
           runCache.missing.delete(groupVersion);
           const resolving = fetchResources(cluster, groupVersion).then(resolved => {
             runCache.pending.delete(groupVersion);
-            if (resolved.failed && runCache.asked.has(groupVersion)) {
-              // A refresh of a group that answered before: what it served stays
-              // served, but a kind it lacked is now unknown rather than absent,
-              // so the failure is kept. The next try waits out the clock again.
-              runCache.askedAt.set(groupVersion, Date.now());
-              runCache.failed.add(groupVersion);
-              runCache.errors.set(groupVersion, resolved.error);
-              return;
-            }
             if (resolved.failed) {
-              // Retried on the next wave, rather than silence passing for an
-              // answer.
+              // Kept, and retried later, rather than silence passing for an
+              // answer. For a group that answered before, what it served stays
+              // served, but a kind it lacked is now unknown rather than absent,
+              // and its next try waits out the clock again.
+              if (runCache.asked.has(groupVersion)) {
+                runCache.askedAt.set(groupVersion, Date.now());
+              }
               runCache.failed.add(groupVersion);
               runCache.errors.set(groupVersion, resolved.error);
               return;

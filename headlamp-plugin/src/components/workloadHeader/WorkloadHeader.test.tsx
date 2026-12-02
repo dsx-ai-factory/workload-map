@@ -230,6 +230,41 @@ describe('WorkloadHeader', () => {
     expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
   });
 
+  // The check failing says nothing about the permission, so it is not kept as a
+  // denial: a refresh that brings a new object asks again.
+  it('asks again after a failed check once a refresh brings a new workload', async () => {
+    getAuthorization.mockRejectedValueOnce(new Error('503'));
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+
+    view.rerender(headerElement({ ...workload }));
+
+    expect(await screen.findByRole('link', { name: 'Native resource' })).toBeTruthy();
+    expect(getAuthorization).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask again after a failed check when nothing was refreshed', async () => {
+    getAuthorization.mockRejectedValue(new Error('503'));
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+
+    view.rerender(headerElement(workload));
+
+    expect(getAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a confirmed denial through a refresh', async () => {
+    getAuthorization.mockResolvedValue({ status: { allowed: false } });
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+
+    view.rerender(headerElement({ ...workload }));
+
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
   it('checks get on the workload with the reference cluster, once', async () => {
     renderHeader();
 

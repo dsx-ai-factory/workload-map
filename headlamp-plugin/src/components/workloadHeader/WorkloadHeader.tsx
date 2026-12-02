@@ -57,29 +57,45 @@ interface NativeResourceLinkProps {
 // is not used because its cache key has no cluster, so one cluster's answer
 // would be reused for the same workload on another. The result is kept with the
 // workload it was asked for and ignored for any other. Not allowed until proven.
+// A denial is an answer and is kept. A check that failed is not an answer: it is
+// asked again once a refresh brings a new workload object, which is a sign the
+// cluster is reachable, and not on a timer of its own.
+type CheckState = 'allowed' | 'denied' | 'failed';
+
 function useCanGet(item: KubeObject, cluster: string, namespace: string, name: string, enabled: boolean) {
   const key = `${cluster}/${namespace}/${name}`;
-  const [result, setResult] = useState<{ key: string; allowed: boolean } | null>(null);
-  // The item is rebuilt on every refresh, and the check must not repeat for that.
+  const [result, setResult] = useState<{ key: string; state: CheckState; asked: KubeObject } | null>(null);
+  // The item is rebuilt on every refresh, and a settled answer must not be asked again for that.
   const itemRef = useRef(item);
   itemRef.current = item;
+  const resultRef = useRef(result);
+  resultRef.current = result;
+  // Set only for an object newer than the one the failed check was asked with.
+  const retryOn =
+    result?.key === key && result.state === 'failed' && result.asked !== item ? item : null;
 
   useEffect(() => {
-    if (!enabled) {
+    // The effect also runs when retryOn goes back to null, with an answer in hand.
+    const settled = resultRef.current?.key === key && resultRef.current.state !== 'failed';
+    if (!enabled || settled) {
       return;
     }
     let current = true;
+    const asked = itemRef.current;
     Promise.resolve()
       .then(() => itemRef.current.getAuthorization('get'))
-      .then(review => !!review?.status?.allowed)
-      .catch(() => false)
-      .then(allowed => current && setResult({ key, allowed }));
+      .then((review): CheckState => {
+        const allowed = review?.status?.allowed;
+        return typeof allowed === 'boolean' ? (allowed ? 'allowed' : 'denied') : 'failed';
+      })
+      .catch((): CheckState => 'failed')
+      .then(state => current && setResult({ key, state, asked }));
     return () => {
       current = false;
     };
-  }, [key, enabled]);
+  }, [key, enabled, retryOn]);
 
-  return enabled && result?.key === key && result.allowed;
+  return enabled && result?.key === key && result.state === 'allowed';
 }
 
 // Its own component because a hook cannot be conditional, and a core kind

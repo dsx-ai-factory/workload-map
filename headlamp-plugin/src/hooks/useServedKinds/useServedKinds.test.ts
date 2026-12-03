@@ -1855,6 +1855,51 @@ describe('useServedKinds concurrent runs and failed refreshes', () => {
     }
   });
 
+  it('clears a refusal of the first read once the group list confirms the group was removed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const jobSet = { group: 'jobset.x-k8s.io', version: 'v1alpha2', kind: 'JobSet' };
+      let installed = true;
+      let readable = false;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({
+              groups: installed ? [{ versions: [{ groupVersion: 'ray.io/v1' }] }] : [],
+            });
+          case '/apis/ray.io/v1':
+            return readable
+              ? Promise.resolve({
+                  resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }],
+                })
+              : Promise.reject(Object.assign(new Error('forbidden'), { status: 403 }));
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result } = renderHook(() => useServedKinds('cluster-a', [rayJob, jobSet]));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(kindDiscovery(result.current, rayJob)).toEqual({ phase: 'failed', forbidden: true });
+
+      // Ray is removed, which the group list confirms on the refresh JobSet is due.
+      installed = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('missing'));
+
+      // Ray is installed again, with permission, and the normal recheck finds it.
+      installed = true;
+      readable = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      await waitFor(() => expect(kindDiscovery(result.current, rayJob).phase).toBe('served'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps what a group served when the group list fails, as that says nothing about removal', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

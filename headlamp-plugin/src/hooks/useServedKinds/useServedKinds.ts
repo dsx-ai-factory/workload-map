@@ -487,7 +487,11 @@ export function useServedKinds(
         // set here, once, since it is no longer asked and later answers leave it
         // alone.
         let removed = false;
-        for (const groupVersion of new Set([...runCache.asked, ...runCache.pending.keys()])) {
+        for (const groupVersion of new Set([
+          ...runCache.asked,
+          ...runCache.pending.keys(),
+          ...runCache.failed,
+        ])) {
           if (groupVersions.has(groupVersion)) {
             continue;
           }

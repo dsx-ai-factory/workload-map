@@ -108,11 +108,16 @@ function NamespaceLimitedCount() {
 // What the list hook returns beyond its items and error: the completed result
 // of each cluster it asked, which names the namespace it was asked for.
 function listScope(list: object, cluster: string) {
-  const { clusterResults, isLoading } = list as {
+  const { clusterResults, isLoading, isFetching } = list as {
     clusterResults?: Record<string, { data?: { namespace?: string } | null } | undefined>;
     isLoading?: boolean;
+    isFetching?: boolean;
   };
-  return { completed: clusterResults?.[cluster]?.data ?? null, loading: !!isLoading };
+  // The first request reports isFetching while isLoading is still false.
+  return {
+    completed: clusterResults?.[cluster]?.data ?? null,
+    loading: !!isLoading || !!isFetching,
+  };
 }
 
 function InstancesCount({ cluster, kind, served }: InstancesCountProps) {

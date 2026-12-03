@@ -35,6 +35,7 @@ function clusterWide(items: unknown[]) {
   return Object.assign([items, null], {
     clusterResults: { c: { data: { cluster: 'c' } } },
     isLoading: false,
+    isFetching: false,
   });
 }
 
@@ -140,8 +141,8 @@ describe('InstancesCell', () => {
     const listResult = (
       items: unknown[] | null,
       clusterResults: Record<string, unknown>,
-      { error = null, isLoading = false }: { error?: unknown; isLoading?: boolean } = {}
-    ) => Object.assign([items, error], { clusterResults, isLoading });
+      { error = null, isFetching = false }: { error?: unknown; isFetching?: boolean } = {}
+    ) => Object.assign([items, error], { clusterResults, isLoading: false, isFetching });
     const completed = (namespace?: string) => ({ c: { data: { cluster: 'c', namespace } } });
     const served$ = { phase: 'served' as const, served };
     const dash = () =>
@@ -186,8 +187,8 @@ describe('InstancesCell', () => {
       expect(screen.getByText('0')).toBeTruthy();
     });
 
-    it('waits for a request that has not answered', () => {
-      useListMock.mockReturnValue(listResult(null, {}, { isLoading: true }));
+    it('waits for the first request, which reports fetching and not loading', () => {
+      useListMock.mockReturnValue(listResult(null, {}, { isFetching: true }));
       render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
       expect(screen.getByLabelText('loading')).toBeTruthy();
     });
@@ -309,7 +310,7 @@ describe('InstancesCell', () => {
 
   it('shows a placeholder while the list loads', () => {
     useListMock.mockReturnValue(
-      Object.assign([null, null], { clusterResults: {}, isLoading: true })
+      Object.assign([null, null], { clusterResults: {}, isLoading: false, isFetching: true })
     );
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByLabelText('loading').getAttribute('title')).toBe(

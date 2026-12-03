@@ -480,6 +480,30 @@ export function useServedKinds(
           runCache.errors.delete(groupVersion);
         }
         runCache.inherited.clear();
+
+        // A group the cluster listed before and no longer does has lost its CRDs,
+        // whichever group asked for this answer. Only a successful answer says
+        // so: a failed one proves nothing about what is installed. Its time is
+        // set here, once, since it is no longer asked and later answers leave it
+        // alone.
+        let removed = false;
+        for (const groupVersion of new Set([...runCache.asked, ...runCache.pending.keys()])) {
+          if (groupVersions.has(groupVersion)) {
+            continue;
+          }
+          removed = true;
+          runCache.asked.delete(groupVersion);
+          runCache.askedAt.delete(groupVersion);
+          // A read still in flight must not put the kinds back.
+          runCache.pending.delete(groupVersion);
+          runCache.failed.delete(groupVersion);
+          runCache.errors.delete(groupVersion);
+          dropServedKinds(runCache, groupVersion);
+          runCache.missing.set(groupVersion, Date.now());
+        }
+        if (removed) {
+          publish();
+        }
       }
 
       await Promise.all(
@@ -522,7 +546,11 @@ export function useServedKinds(
           }
           // Listed now, so no longer absent, even if its resources fail below.
           runCache.missing.delete(groupVersion);
-          const resolving = fetchResources(cluster, groupVersion).then(resolved => {
+          const resolving: Promise<void> = fetchResources(cluster, groupVersion).then(resolved => {
+            if (runCache.pending.get(groupVersion) !== resolving) {
+              // The group was confirmed removed while this read was in flight.
+              return;
+            }
             runCache.pending.delete(groupVersion);
             if (resolved.failed) {
               // Kept, and retried later, rather than silence passing for an

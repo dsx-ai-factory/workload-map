@@ -1789,6 +1789,159 @@ describe('useServedKinds concurrent runs and failed refreshes', () => {
     }
   });
 
+  it('reports kinds as missing once their group is gone, whichever group asked again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const rayKinds = ['RayCluster', 'RayJob', 'RayService'].map(kind => ({
+        group: 'ray.io',
+        version: 'v1',
+        kind,
+      }));
+      const jobSet = { group: 'jobset.x-k8s.io', version: 'v1alpha2', kind: 'JobSet' };
+      let rayInstalled = true;
+      const reads = (path: string) => request.mock.calls.filter(call => call[0] === path).length;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return Promise.resolve({
+              groups: [
+                { versions: [{ groupVersion: 'apps/v1' }] },
+                ...(rayInstalled ? [{ versions: [{ groupVersion: 'ray.io/v1' }] }] : []),
+              ],
+            });
+          case '/apis/apps/v1':
+            return Promise.resolve({
+              resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+            });
+          case '/apis/ray.io/v1':
+            return Promise.resolve({
+              resources: rayKinds.map(({ kind }) => ({
+                name: `${kind.toLowerCase()}s`,
+                kind,
+                namespaced: true,
+              })),
+            });
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result } = renderHook(() => useServedKinds('cluster-a', [apps, ...rayKinds, jobSet]));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      for (const kind of rayKinds) {
+        expect(kindDiscovery(result.current, kind).phase).toBe('served');
+      }
+
+      // Ray is removed. Only JobSet, which is missing, is due to be asked again.
+      rayInstalled = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      await waitFor(() => expect(kindDiscovery(result.current, rayKinds[0]).phase).toBe('missing'));
+      for (const kind of rayKinds) {
+        expect(kindDiscovery(result.current, kind).phase).toBe('missing');
+      }
+      expect(kindDiscovery(result.current, apps).phase).toBe('served');
+      expect(reads('/apis')).toBe(2);
+
+      // Ray is put back: the normal recheck finds it, without a loop in between.
+      rayInstalled = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      await waitFor(() => expect(kindDiscovery(result.current, rayKinds[0]).phase).toBe('served'));
+      expect(reads('/apis')).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps what a group served when the group list fails, as that says nothing about removal', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const jobSet = { group: 'jobset.x-k8s.io', version: 'v1alpha2', kind: 'JobSet' };
+      let apisStatus = 200;
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            return apisStatus === 200
+              ? Promise.resolve({ groups: [{ versions: [{ groupVersion: 'ray.io/v1' }] }] })
+              : Promise.reject(Object.assign(new Error('unavailable'), { status: apisStatus }));
+          case '/apis/ray.io/v1':
+            return Promise.resolve({
+              resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }],
+            });
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result } = renderHook(() => useServedKinds('cluster-a', [rayJob, jobSet]));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(kindDiscovery(result.current, rayJob).phase).toBe('served');
+
+      apisStatus = 503;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      expect(kindDiscovery(result.current, rayJob).phase).toBe('served');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not bring back kinds from a read that finishes after the group was removed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const jobSet = { group: 'jobset.x-k8s.io', version: 'v1alpha2', kind: 'JobSet' };
+      let apisCalls = 0;
+      let lateRead: (value: unknown) => void = () => {};
+      request.mockImplementation((path: string) => {
+        switch (path) {
+          case '/apis':
+            apisCalls++;
+            return Promise.resolve({
+              groups: [
+                { versions: [{ groupVersion: 'apps/v1' }] },
+                ...(apisCalls === 1 ? [{ versions: [{ groupVersion: 'ray.io/v1' }] }] : []),
+              ],
+            });
+          case '/apis/apps/v1':
+            return Promise.resolve({
+              resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true }],
+            });
+          case '/apis/ray.io/v1':
+            return new Promise(resolve => {
+              lateRead = resolve;
+            });
+          default:
+            return Promise.reject(new Error(`unexpected request: ${path}`));
+        }
+      });
+      const { result, rerender } = renderHook(({ kinds }) => useServedKinds('cluster-a', kinds), {
+        initialProps: { kinds: [apps, rayJob] as (typeof apps)[] },
+      });
+      await waitFor(() => expect(apisCalls).toBe(1));
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith('/apis/ray.io/v1', expect.anything(), false, true)
+      );
+
+      // Another kind arrives, and the group list now omits Ray while its read waits.
+      rerender({ kinds: [apps, rayJob, jobSet] });
+      await waitFor(() => expect(apisCalls).toBe(2));
+      await waitFor(() => expect(kindDiscovery(result.current, jobSet).phase).toBe('missing'));
+      await act(async () => {
+        lateRead({ resources: [{ name: 'rayjobs', kind: 'RayJob', namespaced: true }] });
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      // A later run publishes what the cache holds, so a late read that wrote
+      // into it would show now.
+      rerender({ kinds: [apps, rayJob, jobSet, { ...apps, kind: 'StatefulSet' }] });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(kindDiscovery(result.current, rayJob).phase).toBe('missing');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps asking again for a group that failed in a way that can pass', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

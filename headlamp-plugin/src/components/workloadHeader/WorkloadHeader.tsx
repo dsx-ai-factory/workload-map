@@ -62,14 +62,39 @@ interface NativeResourceLinkProps {
 // cluster is reachable, and not on a timer of its own.
 type CheckState = 'allowed' | 'denied' | 'failed';
 
-function useCanGet(item: KubeObject, cluster: string, namespace: string, name: string, enabled: boolean) {
+function useCanGet(
+  item: KubeObject,
+  cluster: string,
+  namespace: string,
+  name: string,
+  enabled: boolean
+) {
   const key = `${cluster}/${namespace}/${name}`;
-  const [result, setResult] = useState<{ key: string; state: CheckState; asked: KubeObject } | null>(null);
+  const [result, setResult] = useState<{
+    key: string;
+    state: CheckState;
+    asked: KubeObject;
+  } | null>(null);
   // The item is rebuilt on every refresh, and a settled answer must not be asked again for that.
   const itemRef = useRef(item);
   itemRef.current = item;
   const resultRef = useRef(result);
   resultRef.current = result;
+  // What a response is checked against when it arrives, so one for a workload
+  // the user has left, or a link no longer applicable, is dropped.
+  const latest = useRef({ key, enabled, mounted: true });
+  latest.current.key = key;
+  latest.current.enabled = enabled;
+  // The workload with a request in flight. A refresh brings a new object for the
+  // same workload and must leave that request alone: restarting it on every
+  // refresh would discard any answer slower than the refresh interval.
+  const pending = useRef<string | null>(null);
+  useEffect(() => {
+    latest.current.mounted = true;
+    return () => {
+      latest.current.mounted = false;
+    };
+  }, []);
   // Set only for an object newer than the one the failed check was asked with.
   const retryOn =
     result?.key === key && result.state === 'failed' && result.asked !== item ? item : null;
@@ -77,11 +102,10 @@ function useCanGet(item: KubeObject, cluster: string, namespace: string, name: s
   useEffect(() => {
     // The effect also runs when retryOn goes back to null, with an answer in hand.
     const settled = resultRef.current?.key === key && resultRef.current.state !== 'failed';
-    if (!enabled || settled) {
+    if (!enabled || settled || pending.current === key) {
       return;
     }
-    let current = true;
-    const asked = itemRef.current;
+    pending.current = key;
     Promise.resolve()
       .then(() => itemRef.current.getAuthorization('get'))
       .then((review): CheckState => {
@@ -89,10 +113,17 @@ function useCanGet(item: KubeObject, cluster: string, namespace: string, name: s
         return typeof allowed === 'boolean' ? (allowed ? 'allowed' : 'denied') : 'failed';
       })
       .catch((): CheckState => 'failed')
-      .then(state => current && setResult({ key, state, asked }));
-    return () => {
-      current = false;
-    };
+      .then(state => {
+        if (pending.current === key) {
+          pending.current = null;
+        }
+        const now = latest.current;
+        if (now.mounted && now.enabled && now.key === key) {
+          // Asked of the object current when it answered, so a refresh that came
+          // in meanwhile does not trigger a retry at once: a later one does.
+          setResult({ key, state, asked: itemRef.current });
+        }
+      });
   }, [key, enabled, retryOn]);
 
   return enabled && result?.key === key && result.state === 'allowed';
@@ -126,9 +157,13 @@ function NativeResourceLink({ cluster, crd, namespace, name, item }: NativeResou
 // a user who may read the CR alone would land on its error page.
 function ClusterDefinitionName({ cluster, name }: { cluster: string; name: string }) {
   const [karta] = KartaCR.useGet(name, undefined, { cluster });
-  const [kartaCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet('kartas.run.ai', undefined, {
-    cluster,
-  });
+  const [kartaCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet(
+    'kartas.run.ai',
+    undefined,
+    {
+      cluster,
+    }
+  );
   if (!karta || !kartaCRD) {
     return <>{name}</>;
   }
@@ -228,7 +263,11 @@ export function WorkloadHeader({
           <ViewButton item={yamlItem} />
           {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. The namespace narrows its lists to the one the user may read, as an all-namespaces list can be denied. */}
           {uid && isShownOnMapByDefault(group, kind) && (
-            <Link routeName="map" search={namespace ? { node: uid, namespace } : { node: uid }} activeCluster={cluster}>
+            <Link
+              routeName="map"
+              search={namespace ? { node: uid, namespace } : { node: uid }}
+              activeCluster={cluster}
+            >
               Show in Map
             </Link>
           )}

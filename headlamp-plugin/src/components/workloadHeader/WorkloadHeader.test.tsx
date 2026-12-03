@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useGet, kartaGet, viewItems, getAuthorization } = vi.hoisted(() => ({
@@ -244,6 +244,50 @@ describe('WorkloadHeader', () => {
     expect(getAuthorization).toHaveBeenCalledTimes(2);
   });
 
+  // A permission answer slower than the refresh interval must not be thrown away
+  // by the refreshes that arrive while it is pending.
+  it('keeps a pending retry through later refreshes and shows the link when it answers', async () => {
+    let answer: (review: unknown) => void = () => {};
+    getAuthorization.mockRejectedValueOnce(new Error('503'));
+    getAuthorization.mockReturnValueOnce(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+
+    view.rerender(headerElement({ ...workload }));
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(2));
+    view.rerender(headerElement({ ...workload }));
+    view.rerender(headerElement({ ...workload }));
+    expect(getAuthorization).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+
+    await act(async () => answer({ status: { allowed: true } }));
+
+    expect(await screen.findByRole('link', { name: 'Native resource' })).toBeTruthy();
+    expect(getAuthorization).toHaveBeenCalledTimes(2);
+  });
+
+  it('never shows the link of a workload on a cluster the user has moved to', async () => {
+    let answerA: (review: unknown) => void = () => {};
+    getAuthorization.mockReturnValueOnce(
+      new Promise(resolve => {
+        answerA = resolve;
+      })
+    );
+    getAuthorization.mockReturnValueOnce(new Promise(() => {}));
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+
+    view.rerender(headerElement(workload, 'other'));
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(2));
+    await act(async () => answerA({ status: { allowed: true } }));
+
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
   it('does not ask again after a failed check when nothing was refreshed', async () => {
     getAuthorization.mockRejectedValue(new Error('503'));
     const view = renderHeader();
@@ -323,7 +367,11 @@ describe('WorkloadHeader', () => {
   });
 
   it('leaves the namespace out of the map link for a workload without one', () => {
-    const unnamespaced = { name: metadata.name, uid: metadata.uid, creationTimestamp: metadata.creationTimestamp };
+    const unnamespaced = {
+      name: metadata.name,
+      uid: metadata.uid,
+      creationTimestamp: metadata.creationTimestamp,
+    };
     renderMapKind('apps', 'Deployment', { ...workload, metadata: unnamespaced });
 
     const map = screen.getByRole('link', { name: 'Show in Map' });
@@ -418,7 +466,9 @@ describe('WorkloadHeader', () => {
   // browser history so the table keeps its filters. The drawer closes instead.
   it('has the back link on the page and not in the drawer', () => {
     const { container, unmount } = renderHeader();
-    expect(container.querySelector('[data-back-link]')!.getAttribute('data-back-link')).toBe('true');
+    expect(container.querySelector('[data-back-link]')!.getAttribute('data-back-link')).toBe(
+      'true'
+    );
     unmount();
 
     const drawer = render(
@@ -532,9 +582,9 @@ describe('WorkloadHeader', () => {
       />
     );
 
-    expect((await screen.findByRole('link', { name: 'Native resource' })).getAttribute('href')).toBe(
-      '/c/prod/customresource/widgets.example.io/-/w1'
-    );
+    expect(
+      (await screen.findByRole('link', { name: 'Native resource' })).getAttribute('href')
+    ).toBe('/c/prod/customresource/widgets.example.io/-/w1');
   });
 
   it('describes the meta line as a group for assistive technology', () => {

@@ -403,6 +403,9 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 				return
 			case event, ok := <-stream.ResultChan():
 				if !ok {
+					// Read the clock before any lock: time spent waiting for stateMu is not
+					// time the watch was open.
+					closed := time.Now()
 					if ctx.Err() != nil || monitored.Stopping() {
 						return
 					}
@@ -416,7 +419,7 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 					// relists. An end within shortWatch without events is a failed connection, as in
 					// client-go's VeryShortWatchError. After a streaming list the reflector starts
 					// that clock once Replace returns, so an end while Replace still runs is short too.
-					if !received && r.isShortWatch(w, streaming, started) {
+					if !received && r.isShortWatch(w, streaming, started, closed) {
 						r.setWatchHealth(w, errShortWatch)
 					}
 					return
@@ -431,15 +434,16 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 	return monitored, nil
 }
 
-// isShortWatch reports whether a watch that ended now, without live events, ended
-// within shortWatch of the point the reflector times it from.
-func (r *controllerState) isShortWatch(w *resourceWatch, streaming bool, started time.Time) bool {
+// isShortWatch reports whether a watch that ended at closed, without live events,
+// ended within shortWatch of the point the reflector times it from. A Replace that
+// finishes after closed leaves a negative duration, so it counts as short.
+func (r *controllerState) isShortWatch(w *resourceWatch, streaming bool, started, closed time.Time) bool {
 	if !streaming {
-		return time.Since(started) < shortWatch
+		return closed.Sub(started) < shortWatch
 	}
 	r.stateMu.RLock()
 	defer r.stateMu.RUnlock()
-	return w.applied.Before(started) || time.Since(w.applied) < shortWatch
+	return w.applied.Before(started) || closed.Sub(w.applied) < shortWatch
 }
 
 // peekWatchStart treats an already closed watch as a failed start: client-go returns

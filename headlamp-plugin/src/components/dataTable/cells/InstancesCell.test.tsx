@@ -29,6 +29,15 @@ function item(metadata: Record<string, unknown> = {}) {
   return { jsonData: { metadata: { name: 'a', ...metadata } } };
 }
 
+// A namespaced kind listed once for the whole cluster: the completed response
+// names no namespace.
+function clusterWide(items: unknown[]) {
+  return Object.assign([items, null], {
+    clusterResults: { c: { data: { cluster: 'c' } } },
+    isLoading: false,
+  });
+}
+
 describe('InstancesCell', () => {
   beforeEach(() => {
     useListMock.mockReset();
@@ -90,10 +99,13 @@ describe('InstancesCell', () => {
   });
 
   it('counts live workloads of the given cluster, leaving out controller-owned ones', () => {
-    useListMock.mockReturnValue([
-      [item(), item({ name: 'b' }), item({ name: 'c', ownerReferences: [{ controller: true }] })],
-      null,
-    ]);
+    useListMock.mockReturnValue(
+      clusterWide([
+        item(),
+        item({ name: 'b' }),
+        item({ name: 'c', ownerReferences: [{ controller: true }] }),
+      ])
+    );
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByText('2')).toBeTruthy();
     // An interval is what keeps Headlamp from opening a watch for every row.
@@ -123,50 +135,66 @@ describe('InstancesCell', () => {
   });
 
   describe('a list that was not read cluster-wide', () => {
-    // What useList returns: the items and the error, and the result of each
-    // request it made under `data`.
-    const listResult = (items: unknown[] | null, data: unknown, error: unknown = null) =>
-      Object.assign([items, error], { data });
+    // What useList returns: the items and the error, and under `clusterResults`
+    // the completed response of each cluster, which names the namespace asked.
+    const listResult = (
+      items: unknown[] | null,
+      clusterResults: Record<string, unknown>,
+      { error = null, isLoading = false }: { error?: unknown; isLoading?: boolean } = {}
+    ) => Object.assign([items, error], { clusterResults, isLoading });
+    const completed = (namespace?: string) => ({ c: { data: { cluster: 'c', namespace } } });
     const served$ = { phase: 'served' as const, served };
     const dash = () =>
       screen.getByRole('button', { name: 'No count', description: /limits Headlamp/ });
 
-    it('shows a dash, not 0, when a namespace restriction left no request to send', () => {
-      useListMock.mockReturnValue(listResult([], []));
+    it('shows a dash, not 0, when the selector matched no namespace and nothing was asked', () => {
+      useListMock.mockReturnValue(listResult(null, {}));
       render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
       expect(dash().textContent).toBe('-');
       expect(screen.queryByText('0')).toBeNull();
-    });
-
-    it('shows a dash, not loading dots, when a host reports no request as an unknown result', () => {
-      useListMock.mockReturnValue(listResult(null, []));
-      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
-      expect(dash().textContent).toBe('-');
       expect(screen.queryByLabelText('loading')).toBeNull();
     });
 
-    it('shows a dash when only a namespace was read', () => {
-      useListMock.mockReturnValue(listResult([item()], [{ cluster: 'c', namespace: 'team-a' }]));
+    it('shows a dash, not the count, when only a namespace was listed', () => {
+      useListMock.mockReturnValue(listResult([item()], completed('team-a')));
       render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
       expect(dash().textContent).toBe('-');
       expect(screen.queryByText('1')).toBeNull();
     });
 
-    it('still counts a single cluster-wide list', () => {
-      useListMock.mockReturnValue(listResult([item(), item({ name: 'b' })], [{ cluster: 'c' }]));
-      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
-      expect(screen.getByText('2')).toBeTruthy();
+    it('follows the selector on the same mounted cell', () => {
+      getAllowedNamespaces.mockReturnValue([]);
+      useListMock.mockReturnValue(listResult(null, {}));
+      const { rerender } = render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(dash()).toBeTruthy();
+
+      // team-a starts matching, and Headlamp lists only that namespace.
+      useListMock.mockReturnValue(listResult([item()], completed('team-a')));
+      rerender(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(dash()).toBeTruthy();
+      expect(screen.queryByText('1')).toBeNull();
     });
 
-    it('still waits for a cluster-wide list that has not answered', () => {
-      useListMock.mockReturnValue(listResult(null, [null]));
+    it('counts a cluster-wide list, and shows 0 when that list is empty', () => {
+      useListMock.mockReturnValue(listResult([item(), item({ name: 'b' })], completed()));
+      const { unmount } = render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(screen.getByText('2')).toBeTruthy();
+      unmount();
+
+      useListMock.mockReturnValue(listResult([], completed()));
+      render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
+      expect(screen.getByText('0')).toBeTruthy();
+    });
+
+    it('waits for a request that has not answered', () => {
+      useListMock.mockReturnValue(listResult(null, {}, { isLoading: true }));
       render(<InstancesCell cluster="c" kind={kind} discovery={served$} />);
       expect(screen.getByLabelText('loading')).toBeTruthy();
     });
   });
 
   it('shows zero instances as a plain 0', () => {
-    useListMock.mockReturnValue([[], null]);
+    useListMock.mockReturnValue(clusterWide([]));
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByText('0')).toBeTruthy();
   });
@@ -221,7 +249,7 @@ describe('InstancesCell', () => {
       const { rerender, unmount } = renderWith(report);
       report.mockClear();
 
-      useListMock.mockReturnValue([[item()], null]);
+      useListMock.mockReturnValue(clusterWide([item()]));
       rerender(
         <InstancesErrorContext.Provider value={report}>
           <InstancesCell cluster="c" kind={kind} discovery={served$} />
@@ -280,7 +308,9 @@ describe('InstancesCell', () => {
   });
 
   it('shows a placeholder while the list loads', () => {
-    useListMock.mockReturnValue([null, null]);
+    useListMock.mockReturnValue(
+      Object.assign([null, null], { clusterResults: {}, isLoading: true })
+    );
     render(<InstancesCell cluster="c" kind={kind} discovery={{ phase: 'served', served }} />);
     expect(screen.getByLabelText('loading').getAttribute('title')).toBe(
       'Loading the Deployment objects of this cluster'

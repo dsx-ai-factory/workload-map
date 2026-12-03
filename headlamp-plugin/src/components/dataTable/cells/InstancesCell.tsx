@@ -105,6 +105,16 @@ function NamespaceLimitedCount() {
   );
 }
 
+// What the list hook returns beyond its items and error: the completed result
+// of each cluster it asked, which names the namespace it was asked for.
+function listScope(list: object, cluster: string) {
+  const { clusterResults, isLoading } = list as {
+    clusterResults?: Record<string, { data?: { namespace?: string } | null } | undefined>;
+    isLoading?: boolean;
+  };
+  return { completed: clusterResults?.[cluster]?.data ?? null, loading: !!isLoading };
+}
+
 function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
   const ResourceClass = useMemo(
     () =>
@@ -156,16 +166,16 @@ function InstancesCount({ cluster, kind, served }: InstancesCountProps) {
     }
     return <InstancesError label="Error" tooltip={error.message} />;
   }
-  // One request per list it made: a cluster-wide count is a single request with
-  // no namespace. None means a namespace restriction left nothing to ask, which
-  // the list reports as an empty or an unknown result, and a namespace means
-  // only part of the cluster was read. Neither is a cluster total.
-  const requests: unknown = list.data;
-  if (
-    Array.isArray(requests) &&
-    (requests.length === 0 || requests.some(request => !!request?.namespace))
-  ) {
-    return <NamespaceLimitedCount />;
+  // A namespaced kind is a cluster total only when the request that completed
+  // for this cluster named no namespace. The selector can change while the cell
+  // stays mounted, so the answer is read from the list, not from the namespaces
+  // allowed when the cell mounted. No completed request means a restriction left
+  // nothing to ask, or the first answer is still on its way.
+  if (served.namespaced) {
+    const { completed, loading } = listScope(list, cluster);
+    if (!completed ? !loading : !!completed.namespace) {
+      return <NamespaceLimitedCount />;
+    }
   }
   if (items === null) {
     return <LoadingDots reason={`Loading the ${kind.kind} objects of this cluster`} />;

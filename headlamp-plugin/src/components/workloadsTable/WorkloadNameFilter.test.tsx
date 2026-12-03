@@ -21,6 +21,11 @@ vi.hoisted(() => {
   });
 });
 
+// The name cell reads Headlamp's redux store, which these tests do not mount.
+vi.mock('./WorkloadNameLink', () => ({
+  WorkloadNameLink: ({ workload }: any) => <span>{workload.name}</span>,
+}));
+
 import { buildWorkloadColumns } from './columns';
 
 const names = ['gpu-operator', 'kwok-gpu-device-plugin', 'zzz'];

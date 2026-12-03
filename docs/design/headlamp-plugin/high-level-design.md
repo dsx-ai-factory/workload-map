@@ -38,7 +38,7 @@ The plugin adds three views for v1:
 | View            | Route                                      | Description                                                                                                            |
 | --------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Workloads       | `/karta/workloads`                         | Unified table across all Karta-described kinds: Name, Kind, Namespace, Status chips, Age                               |
-| Workload Detail | `/karta/workloads/:gvk/:namespace/:name` | Header with status chips, vitals tiles (pods, GPUs, CPU, memory, runtime), interactive flow graph, flat resource table |
+| Workload Detail | `/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name` | Header with status chips, vitals tiles (pods, GPUs, CPU, memory, runtime), interactive flow graph, flat resource table |
 | Definitions     | `/karta/definitions`                       | Karta CRs table: Name, Workload Kind, Components, Instances (live count), Ready (operator condition), Age              |
 
 
@@ -168,9 +168,9 @@ A single table showing all live workload instances across all Karta-described ki
 
 ### 4.4 R2 — Workload Detail Page
 
-A detail page for a single workload, reached from the workloads table at `/karta/workloads/:gvk/:namespace/:name`. Composed of four parts:
+A detail page for a single workload, reached from the workloads table at `/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name`. An empty group or namespace is written as `_`. When Headlamp's detail drawer is enabled, the same view opens in the drawer instead of navigating. The header links to the native resource page (only for a user who may `get` the workload), to the YAML view, and to the map with the workload namespace (only for kinds the map shows by default). Composed of four parts:
 
-- **Header** — kind icon, name, namespace, status chips, age. Workload object fetched via `useGet()` from `@kinvolk/headlamp-plugin`; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
+- **Header** — kind icon, name, namespace, status chips, age. Workload object read with a list filtered by name and polled every 10 seconds, because a watch never recovers from an expired resource version, so a delete and re-create shows within one interval; it needs `list` permission and the namespace must be allowed on the cluster; a failed refresh keeps the last state under a stale-data warning, except access denied, which replaces the view; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
 - **Vitals tiles** — pods (with per-component breakdown), GPUs, CPU, memory, runtime:
   1. **Pod counts and ready rollups** — computed via `AttributePods()` and `RollupReadyCounts()` from the WASM engine (`pkg/resource`).
   2. **Resource usage (CPU, memory, GPU)** — fetched from `metrics.k8s.io` via `useList()`. Tiles show `n/a` when metrics-server is absent — never 0.

@@ -67,6 +67,17 @@ describe('plugin registration', () => {
     ]);
   });
 
+  it('registers the workload detail route under the workloads sidebar entry', () => {
+    expect(loadCalls.registerRoute).toContainEqual([
+      expect.objectContaining({
+        path: '/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name',
+        name: 'karta-workload',
+        sidebar: 'karta-workloads',
+        exact: true,
+      }),
+    ]);
+  });
+
   it('registers settings with Headlamp saving enabled', () => {
     expect(loadCalls.registerPluginSettings).toContainEqual(['karta', expect.any(Function), true]);
   });

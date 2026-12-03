@@ -288,6 +288,54 @@ describe('WorkloadHeader', () => {
     expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
   });
 
+  // An authorizer that could not decide answers not allowed with an evaluation
+  // error, which is not a denial.
+  it('asks again when the authorizer could not decide, and shows the link once it does', async () => {
+    getAuthorization.mockResolvedValueOnce({
+      status: { allowed: false, evaluationError: 'authorization webhook timed out' },
+    });
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+
+    view.rerender(headerElement({ ...workload }));
+
+    expect(await screen.findByRole('link', { name: 'Native resource' })).toBeTruthy();
+    expect(getAuthorization).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an explicit denial even when an evaluation error comes with it', async () => {
+    getAuthorization.mockResolvedValue({
+      status: { allowed: false, denied: true, evaluationError: 'one authorizer failed' },
+    });
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    view.rerender(headerElement({ ...workload }));
+    await act(async () => {});
+
+    expect(getAuthorization).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
+  it('sends one check per refreshed workload while every check fails', async () => {
+    getAuthorization.mockRejectedValue(new Error('503'));
+    const view = renderHeader();
+    await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(getAuthorization).toHaveBeenCalledTimes(1);
+
+    for (let refresh = 2; refresh <= 4; refresh++) {
+      view.rerender(headerElement({ ...workload }));
+      await waitFor(() => expect(getAuthorization).toHaveBeenCalledTimes(refresh));
+      await act(async () => {});
+      expect(getAuthorization).toHaveBeenCalledTimes(refresh);
+    }
+    expect(screen.queryByRole('link', { name: 'Native resource' })).toBeNull();
+  });
+
   it('does not ask again after a failed check when nothing was refreshed', async () => {
     getAuthorization.mockRejectedValue(new Error('503'));
     const view = renderHeader();

@@ -102,15 +102,28 @@ function useCanGet(
   useEffect(() => {
     // The effect also runs when retryOn goes back to null, with an answer in hand.
     const settled = resultRef.current?.key === key && resultRef.current.state !== 'failed';
-    if (!enabled || settled || pending.current === key) {
+    // A failed check is asked again for a newer object only: asking for the same
+    // one would send a second request per refresh.
+    const failed = resultRef.current;
+    const failedForThisObject =
+      failed?.key === key && failed.state === 'failed' && failed.asked === itemRef.current;
+    if (!enabled || settled || failedForThisObject || pending.current === key) {
       return;
     }
     pending.current = key;
     Promise.resolve()
       .then(() => itemRef.current.getAuthorization('get'))
       .then((review): CheckState => {
-        const allowed = review?.status?.allowed;
-        return typeof allowed === 'boolean' ? (allowed ? 'allowed' : 'denied') : 'failed';
+        const status = review?.status;
+        if (typeof status?.allowed !== 'boolean') {
+          return 'failed';
+        }
+        if (status.allowed) {
+          return 'allowed';
+        }
+        // An authorizer that could not decide, such as a webhook that timed out,
+        // also says not allowed, with an evaluation error, unless it denied.
+        return status.evaluationError && status.denied !== true ? 'failed' : 'denied';
       })
       .catch((): CheckState => 'failed')
       .then(state => {

@@ -5,6 +5,8 @@ package controller
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -251,6 +253,44 @@ var _ = Describe("Pod workload association", func() {
 		Expect(err).To(Succeed())
 		drainRootLifetimeQueues(GinkgoTB(), r)
 		Expect(publications.Pod(pod.GetUID()).Record.Workload.UID).To(Equal(target.GetUID()))
+	})
+
+	It("finishes the Pod job on an invalid target definition and recovers when it is fixed", func(ctx SpecContext) {
+		r, podWatch, targetWatch := newAssociationRuntime()
+		pod := associationPod("member", "pod")
+		target := rootLifetimeObject(associationTestGVK, "ns", "group", "target")
+		target.SetOwnerReferences([]metav1.OwnerReference{associationOwner(pod)})
+		Expect(r.state.applyWatchEvent(podWatch, pod, false)).To(Succeed())
+		Expect(r.state.applyWatchEvent(targetWatch, target, false)).To(Succeed())
+		drainRootLifetimeQueues(GinkgoTB(), r)
+		publications := r.state.deps.Publications.(store.PublicationStore)
+		Expect(publications.Pod(pod.GetUID()).Record.Workload.UID).To(Equal(target.GetUID()))
+
+		refresh := func(targetErr error) {
+			GinkgoHelper()
+			next := maps.Clone(r.state.selectedDefinitions)
+			targetDefinition := next[associationTestGVK.GroupKind()]
+			targetDefinition.err = targetErr
+			next[associationTestGVK.GroupKind()] = targetDefinition
+			r.state.stateMu.Lock()
+			err := r.state.refreshDefinitions(next, nil)
+			r.state.stateMu.Unlock()
+			Expect(err).To(Succeed())
+		}
+		By("reporting the invalid definition once, without a retry")
+		refresh(fmt.Errorf("%w %q: broken", inventory.ErrInvalidDefinition, "group-workload"))
+		drainRootLifetimeQueues(GinkgoTB(), r)
+		result := publications.Pod(pod.GetUID())
+		Expect(result.Record.Workload.UID).To(Equal(pod.GetUID()))
+		Expect(result.Error).To(Equal(store.ReasonInvalidDefinition))
+		Expect(r.reconcilePod(ctx, objectJobFor(refOf(pod)))).To(Succeed(), "an invalid definition must not retry the Pod job")
+
+		By("restoring the association when the definition is fixed")
+		refresh(nil)
+		drainRootLifetimeQueues(GinkgoTB(), r)
+		result = publications.Pod(pod.GetUID())
+		Expect(result.Record.Workload.UID).To(Equal(target.GetUID()))
+		Expect(result.Error).To(BeEmpty())
 	})
 
 	It("rejects stale publications without restoring a removed association after label failure", func(ctx SpecContext) {

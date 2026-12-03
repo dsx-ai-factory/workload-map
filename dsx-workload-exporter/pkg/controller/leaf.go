@@ -140,9 +140,11 @@ func (r *Runtime) reconcilePod(ctx context.Context, key objectJobKey) error {
 	if err := r.state.publishPod(workload.Path, rootRef, selection, podResult, hasLabelErrors, association); err != nil {
 		return err
 	}
-	// The fallback identity stays published; a transient association failure returns
-	// its error so the workqueue retries the Pod after the source recovers.
-	if errors.Is(associationErr, ErrInvalidPodAssociation) {
+	// The fallback identity stays published. Only a transient association failure
+	// returns its error, so the workqueue retries the Pod after the source recovers;
+	// a definition or object change requeues the Pod for the others.
+	switch failureReason(associationErr) {
+	case store.ReasonInvalidDefinition, store.ReasonUnresolvedOwner:
 		return nil
 	}
 	return associationErr

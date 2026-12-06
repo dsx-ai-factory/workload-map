@@ -58,7 +58,12 @@ const definition = {
   karta: { apiVersion: 'run.ai/v1alpha1', kind: 'Karta', metadata: { name: 'pytorchjob' } },
 };
 
-function item(resourceVersion = '1', uid = 'uid-1', name = 'bert', namespace: string | undefined = 'ml') {
+function item(
+  resourceVersion = '1',
+  uid = 'uid-1',
+  name = 'bert',
+  namespace: string | undefined = 'ml'
+) {
   const metadata = { name, namespace, uid, resourceVersion };
   return { metadata, jsonData: { metadata } };
 }
@@ -88,7 +93,7 @@ beforeEach(() => {
     definitions: [definition],
     loading: false,
     error: null,
-    clusterLoading: false,
+    statusPending: false,
   });
   useServedKinds.mockReturnValue({
     served: new Map([['kubeflow.org/v1/PyTorchJob', { plural: 'pytorchjobs', namespaced: true }]]),
@@ -142,7 +147,7 @@ describe('WorkloadView', () => {
       definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
       loading: false,
       error: null,
-      clusterLoading: false,
+      statusPending: false,
     });
     useServedKinds.mockReturnValue({
       served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
@@ -226,18 +231,15 @@ describe('WorkloadView', () => {
     expect(screen.getByText(/unavailable/)).toBeTruthy();
   });
 
-  it.each([401, 403])(
-    'drops the cached workload when a refresh is denied with %i',
-    status => {
-      useList.mockReturnValue(list([item()], { status, message: 'forbidden' }));
+  it.each([401, 403])('drops the cached workload when a refresh is denied with %i', status => {
+    useList.mockReturnValue(list([item()], { status, message: 'forbidden' }));
 
-      render(<WorkloadView workload={routeRef()} />);
+    render(<WorkloadView workload={routeRef()} />);
 
-      expect(screen.getByText('Access denied')).toBeTruthy();
-      expect(screen.queryByTestId('header')).toBeNull();
-      expect(screen.queryByText('Could not refresh')).toBeNull();
-    }
-  );
+    expect(screen.getByText('Access denied')).toBeTruthy();
+    expect(screen.queryByTestId('header')).toBeNull();
+    expect(screen.queryByText('Could not refresh')).toBeNull();
+  });
 
   it('shows no warning when the refresh succeeds', () => {
     render(<WorkloadView workload={routeRef()} />);
@@ -251,7 +253,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: null,
-      clusterLoading: false,
+      statusPending: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -266,7 +268,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: null,
-      clusterLoading: true,
+      statusPending: true,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -280,7 +282,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: new Error('forbidden'),
-      clusterLoading: false,
+      statusPending: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -296,7 +298,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: new Error('catalog unreadable'),
-      clusterLoading: true,
+      statusPending: true,
     });
 
     render(<WorkloadView workload={routeRef()} />);
@@ -436,7 +438,7 @@ describe('WorkloadView', () => {
       definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
       loading: false,
       error: null,
-      clusterLoading: false,
+      statusPending: false,
     });
     useServedKinds.mockReturnValue({
       served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
@@ -482,12 +484,15 @@ describe('WorkloadView', () => {
   // A namespace and a name can repeat across kinds, so the kind is part of the
   // identity too.
   it('does not carry one workload status over to another kind of the same name', async () => {
-    const tfJob = { ...definition, rootKind: { group: 'kubeflow.org', version: 'v1', kind: 'TFJob' } };
+    const tfJob = {
+      ...definition,
+      rootKind: { group: 'kubeflow.org', version: 'v1', kind: 'TFJob' },
+    };
     useKartaDefinitions.mockReturnValue({
       definitions: [definition, tfJob],
       loading: false,
       error: null,
-      clusterLoading: false,
+      statusPending: false,
     });
     useServedKinds.mockReturnValue({
       served: new Map([
@@ -541,7 +546,7 @@ describe('WorkloadView', () => {
         definitions: [],
         loading: true,
         error: null,
-        clusterLoading: true,
+        statusPending: true,
       });
 
       render(<WorkloadView workload={routeRef()} />);
@@ -615,13 +620,18 @@ describe('WorkloadView', () => {
             definitions: [],
             loading: false,
             error: null,
-            clusterLoading: false,
+            statusPending: false,
           }),
       ],
       [
         'kind not served',
         () =>
-          useServedKinds.mockReturnValue({ served: new Map(), failedGroupVersions: new Set(), loading: false, error: null }),
+          useServedKinds.mockReturnValue({
+            served: new Map(),
+            failedGroupVersions: new Set(),
+            loading: false,
+            error: null,
+          }),
       ],
       ['workload not found', () => useList.mockReturnValue(list([]))],
       ['access denied', () => useList.mockReturnValue(list(null, { status: 403, message: 'no' }))],
@@ -650,7 +660,7 @@ describe('WorkloadView', () => {
         definitions: [],
         loading: false,
         error: null,
-        clusterLoading: false,
+        statusPending: false,
       });
 
       render(<WorkloadView workload={routeRef()} />);
@@ -685,7 +695,7 @@ describe('WorkloadView', () => {
       definitions: [],
       loading: false,
       error: new Error('catalog unreadable'),
-      clusterLoading: false,
+      statusPending: false,
     });
 
     render(<WorkloadView workload={routeRef()} />);

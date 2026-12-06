@@ -81,7 +81,9 @@ describe('useKartaDefinitions', () => {
     expect(result.current.crdMissing).toBe(true);
     expect(result.current.installed).toBe(false);
     expect(result.current.error).toBeNull();
-    expect(result.current.definitions).toEqual([{ karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK }]);
+    expect(result.current.definitions).toEqual([
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
+    ]);
   });
 
   // The catalog alone describes workloads, and cluster CRs only refine it, so
@@ -115,7 +117,9 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.installed).toBe(true);
     expect(result.current.crdMissing).toBe(false);
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
   });
 
   it('keeps the cluster definitions when a refresh fails with a 5xx', async () => {
@@ -130,7 +134,9 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     // The CRs were not deleted, so the workload must not fall back to the
     // catalog definition while the API is briefly unavailable.
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
     expect(result.current.error).toEqual({ status: 503 });
   });
 
@@ -140,15 +146,14 @@ describe('useKartaDefinitions', () => {
     listCatalog.mockResolvedValue([catalogDeployment]);
     // A dropped connection rejects with a plain Error, so there is no status
     // to classify the failure by.
-    useListMock.mockReturnValue([
-      [{ jsonData: clusterDeployment }],
-      new Error('Failed to fetch'),
-    ]);
+    useListMock.mockReturnValue([[{ jsonData: clusterDeployment }], new Error('Failed to fetch')]);
 
     const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
     expect(result.current.installed).toBe(true);
   });
 
@@ -162,7 +167,11 @@ describe('useKartaDefinitions', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.crdMissing).toBe(true);
-    expect(result.current.definitions).toEqual([{ karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK }]);
+    // The stale list is still served, but it no longer proves the CRD is there.
+    expect(result.current.installed).toBe(false);
+    expect(result.current.definitions).toEqual([
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
+    ]);
   });
 
   it('surfaces a non-404 list error instead of silently swallowing it', async () => {
@@ -187,7 +196,7 @@ describe('useKartaDefinitions', () => {
     expect(result.current.definitions).toEqual([]);
   });
 
-  describe('clusterLoading', () => {
+  describe('statusPending', () => {
     it('is true while the cluster list has neither answered nor failed', async () => {
       listCatalog.mockResolvedValue([]);
       useListMock.mockReturnValue([null, null]);
@@ -195,7 +204,7 @@ describe('useKartaDefinitions', () => {
       const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      expect(result.current.clusterLoading).toBe(true);
+      expect(result.current.statusPending).toBe(true);
     });
 
     it('ends with the list', async () => {
@@ -205,7 +214,7 @@ describe('useKartaDefinitions', () => {
       const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      expect(result.current.clusterLoading).toBe(false);
+      expect(result.current.statusPending).toBe(false);
     });
 
     it.each([
@@ -218,7 +227,7 @@ describe('useKartaDefinitions', () => {
       const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      expect(result.current.clusterLoading).toBe(false);
+      expect(result.current.statusPending).toBe(false);
     });
 
     // The shared error says nothing about the cluster read, so a consumer that
@@ -230,7 +239,31 @@ describe('useKartaDefinitions', () => {
       const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
       await waitFor(() => expect(result.current.error?.message).toBe('catalog unreadable'));
 
-      expect(result.current.clusterLoading).toBe(true);
+      expect(result.current.statusPending).toBe(true);
     });
+  });
+
+  it('reads the catalog again and clears its error when the attempt changes', async () => {
+    listCatalog.mockReset();
+    listCatalog
+      .mockRejectedValueOnce(new Error('engine failed'))
+      .mockResolvedValue([karta('catalog-deployment', deploymentGVK)]);
+    useListMock.mockReturnValue([[], null]);
+
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useKartaDefinitions('cluster-a', attempt),
+      { initialProps: { attempt: 0 } }
+    );
+    await waitFor(() => expect(result.current.error?.message).toBe('engine failed'));
+
+    rerender({ attempt: 0 });
+    expect(listCatalog).toHaveBeenCalledTimes(1);
+
+    rerender({ attempt: 1 });
+    // The rows already shown stay while the catalog is read again.
+    expect(result.current.loading).toBe(false);
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(listCatalog).toHaveBeenCalledTimes(2);
+    expect(result.current.definitions).toHaveLength(1);
   });
 });

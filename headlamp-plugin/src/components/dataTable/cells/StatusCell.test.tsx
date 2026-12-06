@@ -75,6 +75,20 @@ describe('StatusCell', () => {
     expect(container.querySelectorAll('[data-icon]')).toHaveLength(2);
   });
 
+  it('shows a plain item as bare text, without the pill', () => {
+    render(<StatusCell items={[{ label: 'N/A', status: '', plain: true }]} />);
+    const text = screen.getByText('N/A');
+    expect(text.hasAttribute('data-status')).toBe(false);
+    expect(text.closest('[data-status]')).toBeNull();
+  });
+
+  it('keeps the tooltip of a plain item reachable by keyboard', () => {
+    render(<StatusCell items={[{ label: 'N/A', status: '', plain: true, tooltip: 'Built in' }]} />);
+    const stop = screen.getByRole('button', { name: 'N/A', description: 'Built in' });
+    expect(stop.getAttribute('tabindex')).toBe('0');
+    expect(stop.querySelector('[data-status]')).toBeNull();
+  });
+
   it('adds no wrapper around a pill that has no tooltip', () => {
     render(<StatusCell items={[{ label: 'Running', status: 'success' }]} />);
     const pill = screen.getByText('Running');

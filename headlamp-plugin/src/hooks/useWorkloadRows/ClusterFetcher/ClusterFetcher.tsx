@@ -106,14 +106,16 @@ export function ClusterFetcher({
     for (const definition of definitions) {
       const kind = definition.rootKind;
       const groupVersion = groupVersionOf(kind.group, kind.version);
-      if (failedGroupVersions.has(groupVersion)) {
-        failures[gvkKey(definition.rootKind)] = new Error(
-          `discovery failed for ${groupVersion}`
-        );
+      // A kind its group served before a failed refresh is still served.
+      if (
+        failedGroupVersions.has(groupVersion) &&
+        !served?.has(servedKindKey(kind.group, kind.version, kind.kind))
+      ) {
+        failures[gvkKey(definition.rootKind)] = new Error(`discovery failed for ${groupVersion}`);
       }
     }
     return failures;
-  }, [definitions, failedGroupVersions]);
+  }, [definitions, failedGroupVersions, served]);
 
   // useKartaDefinitions rebuilds its objects every render, so the derived
   // values do too. The effect keys off their content, and reads the objects

@@ -8,6 +8,7 @@ import {
 } from '@kinvolk/headlamp-plugin/lib';
 import { Settings } from './components/settings/Settings';
 import { WORKLOAD_ROUTE_NAME, WORKLOAD_ROUTE_PATH } from './components/workloadView/workloadRoute';
+import { DefinitionsPage } from './pages/definitionsPage/DefinitionsPage';
 import { WorkloadPage } from './pages/workloadPage/WorkloadPage';
 import { WorkloadsPage } from './pages/workloadsPage/WorkloadsPage';
 
@@ -41,4 +42,19 @@ registerRoute({
   name: WORKLOAD_ROUTE_NAME,
   exact: true,
   component: WorkloadPage,
+});
+
+registerSidebarEntry({
+  parent: 'karta',
+  name: 'karta-definitions',
+  label: 'Definitions',
+  url: '/karta/definitions',
+});
+
+registerRoute({
+  path: '/karta/definitions',
+  sidebar: 'karta-definitions',
+  name: 'karta-definitions',
+  exact: true,
+  component: DefinitionsPage,
 });

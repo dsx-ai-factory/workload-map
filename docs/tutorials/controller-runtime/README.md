@@ -26,7 +26,7 @@ The example is a standalone Go module. Its local `replace` directive selects the
 
 ## What the Controller Does
 
-The [example controller](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/controller-runtime/controller.go) selects the definition whose root component matches the workload's group, version, and kind. It reads status, scale, and resource requests from the workload and uses the definition to find the pod templates to label. For the sequence of reads and writes, see [How a Reconcile Loop Is Structured](../../building-on-workload-map/build-a-controller/how-a-controller-uses-workload-map.mdx#how-a-reconcile-loop-is-structured).
+The [example controller](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/controller-runtime/controller.go) selects the definition whose root component matches the workload's group, version, and kind. It reads status, scale, and resource requests from the workload and uses the definition to find the pod templates to label. For the sequence of reads and writes, see [How a Reconcile Loop Is Structured](../../building-on-workload-map/build-a-controller/how-a-controller-uses-workload-map.md#how-a-reconcile-loop-is-structured).
 
 ## Create a Cluster
 
@@ -140,7 +140,7 @@ kubectl edit karta leaderworkerset-x-k8s-io-leaderworkerset-v1
 # change something the controller reports, then save
 ```
 
-For ready-made definitions for PyTorchJob, RayCluster, JobSet, and more, refer to the [Catalog of Definitions](../../reference/catalog-of-definitions.mdx).
+For ready-made definitions for PyTorchJob, RayCluster, JobSet, and more, refer to the [Catalog of Definitions](../../reference/catalog-of-definitions.md).
 
 ## Watch Another Workload Type
 
@@ -230,5 +230,5 @@ kind delete cluster
 
 ## Next Steps
 
-- To add a workload type that has no catalog definition, see [Define a Workload Type](../../building-on-workload-map/define-a-workload-type.mdx).
-- To write your own code against the library, refer to [Use the Go Library](../../building-on-workload-map/build-a-controller/use-the-go-library.mdx).
+- To add a workload type that has no catalog definition, see [Define a Workload Type](../../building-on-workload-map/define-a-workload-type.md).
+- To write your own code against the library, refer to [Use the Go Library](../../building-on-workload-map/build-a-controller/use-the-go-library.md).

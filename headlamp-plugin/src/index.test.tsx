@@ -3,12 +3,14 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-const { registerRoute, registerSidebarEntry, registerPluginSettings, getKartaWasm } = vi.hoisted(() => ({
-  registerRoute: vi.fn(),
-  registerSidebarEntry: vi.fn(),
-  registerPluginSettings: vi.fn(),
-  getKartaWasm: vi.fn(() => Promise.resolve({})),
-}));
+const { registerRoute, registerSidebarEntry, registerPluginSettings, getKartaWasm } = vi.hoisted(
+  () => ({
+    registerRoute: vi.fn(),
+    registerSidebarEntry: vi.fn(),
+    registerPluginSettings: vi.fn(),
+    getKartaWasm: vi.fn(() => Promise.resolve({})),
+  })
+);
 
 // Node 24 exposes its own localStorage, which shadows jsdom's and throws
 // unless the process was started with a store file. The page's graph reaches
@@ -80,5 +82,14 @@ describe('plugin registration', () => {
 
   it('registers settings with Headlamp saving enabled', () => {
     expect(loadCalls.registerPluginSettings).toContainEqual(['karta', expect.any(Function), true]);
+  });
+
+  it('registers the definitions route and its sidebar entry', () => {
+    expect(loadCalls.registerRoute).toContainEqual([
+      expect.objectContaining({ path: '/karta/definitions', exact: true }),
+    ]);
+    expect(loadCalls.registerSidebarEntry).toContainEqual([
+      expect.objectContaining({ name: 'karta-definitions', url: '/karta/definitions' }),
+    ]);
   });
 });

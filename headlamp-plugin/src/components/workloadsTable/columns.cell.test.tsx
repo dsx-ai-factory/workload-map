@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   DateLabel: () => null,
 }));
-vi.mock('./WorkloadNameFilter', () => ({ WorkloadNameFilter: () => null }));
+vi.mock('../dataTable/TextFilter', () => ({ TextFilter: () => null }));
 vi.mock('../dataTable/SelectFilter', () => ({ SelectFilter: () => null }));
 vi.mock('../dataTable/cells/StatusCell', () => ({ StatusCell: () => null }));
 vi.mock('./WorkloadNameLink', () => ({
@@ -32,7 +32,9 @@ describe('workload column', () => {
 
     const { container } = render(<>{(column.Cell as any)({ row: { original: row } })}</>);
 
-    expect(JSON.parse(container.querySelector('[data-workload]')!.getAttribute('data-workload')!)).toEqual({
+    expect(
+      JSON.parse(container.querySelector('[data-workload]')!.getAttribute('data-workload')!)
+    ).toEqual({
       cluster: 'prod',
       group: 'kubeflow.org',
       version: 'v1',

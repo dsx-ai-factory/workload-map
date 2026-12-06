@@ -6,9 +6,9 @@
 A condensed field reference for authoring a Karta definition. It matches the API
 types in `karta/sdk/pkg/api/runai/v1alpha1/` and the validator in
 `karta/sdk/pkg/api/runai/v1alpha1/validation.go`. The prose reference is
-`docs/Technical Guide.md`. It also carries the why and the operator examples
-behind steps 3 to 7 of `SKILL.md`: Status mapping patterns for step 5 and
-karta-verify runs for steps 6 and 7.
+`docs/reference/workload-definition-spec.md`. For the karta-verify runs behind
+steps 6 and 7 of `SKILL.md`, see
+`docs/building-on-workload-map/define-a-workload-type.md`.
 
 ## Top-level shape
 
@@ -901,9 +901,10 @@ Where it belongs. In the CLI, as flags of `kli validate`:
 `kli validate <definition> --workload <cr> --write --strict`, next to a
 `--predict` flag for the read-side prediction, with the same exit codes as
 karta-verify (0 success, 2 mismatch, 3 warnings). `kli` is the released binary,
-so a definition author outside this repository gets the check without a
-checkout, and the skill then names one command for steps 6 and 7. The
-`karta/sdk/hack/karta-verify` harness becomes a thin wrapper or goes away.
+installed with Homebrew, so a definition author outside this repository gets
+the check without a checkout or a Go toolchain, and the skill then names one
+command for steps 6 and 7. The `karta/sdk/hack/karta-verify` harness becomes a
+thin wrapper or goes away.
 
 Order of work. The engine fix lands first; until then the identity write
 reports the engine's own defects on every definition that carries a pod

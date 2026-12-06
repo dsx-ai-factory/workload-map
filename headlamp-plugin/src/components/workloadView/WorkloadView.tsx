@@ -87,7 +87,7 @@ export function WorkloadView({
     definitions,
     loading: definitionsLoading,
     error: definitionsError,
-    clusterLoading,
+    statusPending,
   } = useKartaDefinitions(ref.cluster);
 
   const refKey = gvkKey(ref);
@@ -113,7 +113,7 @@ export function WorkloadView({
   // must not end the wait while that read is still pending.
   if (
     definitionsLoading ||
-    clusterLoading ||
+    statusPending ||
     (definition && (servedLoading || served === null) && !servedError)
   ) {
     return <Loader title="Loading workload" />;
@@ -227,7 +227,8 @@ function WorkloadDetail({
   });
   const item = items?.find(
     candidate =>
-      candidate.metadata?.name === name && (!namespaced || candidate.metadata?.namespace === namespace)
+      candidate.metadata?.name === name &&
+      (!namespaced || candidate.metadata?.namespace === namespace)
   );
 
   const workload = item?.jsonData as Workload | undefined;

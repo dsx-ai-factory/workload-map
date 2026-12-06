@@ -3,23 +3,31 @@
 
 import { useEffect, useState } from 'react';
 import { useKartaConfig } from '../../config';
-import { Definition, KartaCR, mergeDefinitions } from '../../lib/karta/definitions';
+import {
+  Definition,
+  KartaCR,
+  listDefinitions,
+  ListedDefinition,
+  mergeDefinitions,
+} from '../../lib/karta/definitions';
 import { Karta } from '../../lib/karta/karta.types';
 import { listCatalog } from '../../lib/karta/kartaUtil';
 
 export interface UseKartaDefinitionsResult {
+  // What workloads are read through: one definition per root kind.
   definitions: Definition[];
+  // Every definition with its status, including the ones `definitions` hides.
+  listed: ListedDefinition[];
   installed: boolean;
   crdMissing: boolean;
   // Whether definitions are usable at all. The catalog alone satisfies that:
   // cluster CRs refine it, so waiting on them would block what is already
   // usable, and an unreachable cluster held the table for 7.3s that way.
   loading: boolean;
-  // The cluster's Karta CRs have not been answered yet, by a list or by an
-  // error. Apart from loading, which the catalog alone satisfies, and from
-  // error, which a failed catalog also sets: a consumer that needs the cluster
-  // definitions has to wait for this one alone.
-  clusterLoading: boolean;
+  // True until the cluster's own list has answered or failed. The catalog is
+  // usable before then, but its definitions read as active only because the
+  // cluster CRs that could override them have not arrived.
+  statusPending: boolean;
   error: Error | null;
 }
 
@@ -79,10 +87,11 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
 
   return {
     definitions: mergeDefinitions(catalog, clusterDefinitions, enableExperimental),
+    listed: listDefinitions(catalog, clusterDefinitions, enableExperimental),
     installed,
     crdMissing,
     loading: catalogLoading,
-    clusterLoading: clusterKartas === null && !clusterError,
+    statusPending: clusterKartas === null && !clusterError,
     error: catalogError ?? (clusterError && !crdMissing ? clusterError : null),
   };
 }

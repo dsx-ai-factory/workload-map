@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-package workload
+package view
 
 import (
 	"context"
@@ -19,9 +19,9 @@ import (
 
 	"k8s.io/utils/ptr"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 )
 
@@ -552,6 +552,62 @@ spec:
 		Expect(request.GPUs).To(Equal(expectedGPUs.Value()))
 	})
 
+	It("breaks a pod down by container, telling init containers from sidecars", func() {
+		view := describeObject([]byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ml-team
+spec:
+  replicas: 2
+  template:
+    spec:
+      initContainers:
+        - name: fetch
+          resources: {requests: {cpu: "4", memory: 8Gi}}
+        - name: shipper
+          restartPolicy: Always
+          resources: {requests: {cpu: 500m}}
+      containers:
+        - name: server
+          resources: {limits: {nvidia.com/gpu: "1"}}
+`))
+
+		component := componentNamed(view.Components, "deployment")
+		Expect(component).NotTo(BeNil())
+		Expect(component.Containers).To(Equal([]ContainerView{
+			{Name: "fetch", Role: ContainerRoleInit, Resources: Resources{CPUMillis: 4000, MemoryBytes: 8 << 30}},
+			{Name: "shipper", Role: ContainerRoleSidecar, Resources: Resources{CPUMillis: 500}},
+			{Name: "server", Role: ContainerRoleMain, Resources: Resources{GPUs: 1}},
+		}))
+		// The containers are per pod; the component total is the scheduled
+		// request times the replicas.
+		Expect(component.Resources).To(Equal(Resources{GPUs: 2, CPUMillis: 8000, MemoryBytes: 16 << 30}))
+	})
+
+	It("lists the containers a fragmented spec names, and none for a CR-level request", func() {
+		Expect(containersOf(resource.ExtractedInstance{FragmentedPodSpec: &resource.FragmentedPodSpec{
+			Containers: []corev1.Container{{Name: "a"}},
+			Container:  &corev1.Container{Name: "b"},
+		}})).To(Equal([]ContainerView{
+			{Name: "a", Role: ContainerRoleMain},
+			{Name: "b", Role: ContainerRoleMain},
+		}))
+		Expect(containersOf(resource.ExtractedInstance{FragmentedPodSpec: &resource.FragmentedPodSpec{
+			Resources: &corev1.ResourceRequirements{Limits: corev1.ResourceList{gpuResourceName: resourceQuantity("1")}},
+		}})).To(BeEmpty())
+	})
+
+	It("gives each instance of a multi-instance component its own containers", func() {
+		view := describeFixture("pytorchjob.yaml")
+		for _, name := range []string{"master", "worker"} {
+			component := componentNamed(view.Components, name)
+			Expect(component).NotTo(BeNil(), name)
+			Expect(component.Containers).NotTo(BeEmpty(), name)
+		}
+	})
+
 	// Reading only the containers reports a pod smaller than the one placed.
 	It("prefers a pod-level request over the containers and adds the overhead", func() {
 		view := describeObject([]byte(`
@@ -640,3 +696,53 @@ func kartaNamed(name string) *v1alpha1.Karta {
 	Fail("no catalog definition named " + name)
 	return nil
 }
+
+var _ = Describe("ComponentView health and grouping", func() {
+	running := PodView{Name: "ok", Phase: "Running", Ready: true}
+	done := PodView{Name: "done", Phase: "Succeeded"}
+	stuck := PodView{Name: "stuck", Phase: "Pending", Reason: "Unschedulable"}
+
+	It("tells a pod needing attention from one that finished", func() {
+		Expect(running.Unhealthy()).To(BeFalse())
+		Expect(done.Unhealthy()).To(BeFalse())
+		Expect(stuck.Unhealthy()).To(BeTrue())
+	})
+
+	DescribeTable("ranks a component by the most urgent state under it",
+		func(component ComponentView, want Health) {
+			Expect(component.Health()).To(Equal(want))
+		},
+		Entry("all pods ready", ComponentView{
+			Replicas: Replicas{Desired: 1, Current: 1, Ready: 1}, Pods: []PodView{running},
+		}, HealthOK),
+		Entry("a finished pod", ComponentView{
+			Replicas: Replicas{Desired: 1, Current: 1}, Pods: []PodView{done},
+		}, HealthOK),
+		Entry("fewer pods than desired", ComponentView{
+			Replicas: Replicas{Desired: 2, Current: 1, Ready: 1}, Pods: []PodView{running},
+		}, HealthMissingPods),
+		Entry("an unhealthy pod in a child outranks missing pods", ComponentView{
+			Replicas: Replicas{Desired: 3, Current: 1},
+			Children: []ComponentView{{Replicas: Replicas{Desired: 1, Current: 1}, Pods: []PodView{stuck}}},
+		}, HealthUnhealthy),
+	)
+
+	It("subtracts the children's request and spots a component that only repeats them", func() {
+		child := ComponentView{Replicas: Replicas{Desired: 2}, Resources: Resources{GPUs: 2, CPUMillis: 1000}}
+		grouping := ComponentView{
+			Replicas:  Replicas{Desired: 2},
+			Resources: child.Resources,
+			Children:  []ComponentView{child},
+		}
+		Expect(grouping.OwnRequest()).To(Equal(Resources{}))
+		Expect(grouping.IsGrouping()).To(BeTrue())
+
+		owner := grouping
+		owner.Replicas.Desired = 3
+		owner.Resources.CPUMillis += 500
+		Expect(owner.OwnRequest()).To(Equal(Resources{CPUMillis: 500}))
+		Expect(owner.IsGrouping()).To(BeFalse())
+
+		Expect(child.IsGrouping()).To(BeFalse())
+	})
+})

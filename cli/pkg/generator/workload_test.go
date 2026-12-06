@@ -11,10 +11,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
-var views = []workload.View{{
+var views = []view.View{{
 	Name:      "preprocess",
 	Namespace: "ml-team",
 	Kind:      "JobSet",
@@ -62,7 +62,7 @@ var _ = Describe("RenderWorkloads", func() {
 			[]string{"NAME", "NAMESPACE", "PHASE", "AGE", "ORIGIN"},
 			[]string{"preprocess", "ml-team", "Completed", "<unknown>", "catalog"}),
 		Entry("a listing across types, which adds TYPE after the namespace",
-			Options{Output: OutputWide, TypeOf: func(v workload.View) string { return v.Kind }},
+			Options{Output: OutputWide, TypeOf: func(v view.View) string { return v.Kind }},
 			[]string{"NAME", "NAMESPACE", "TYPE", "PHASE", "AGE", "ORIGIN"},
 			[]string{"preprocess", "ml-team", "JobSet", "Completed", "<unknown>", "catalog"}),
 	)
@@ -83,7 +83,7 @@ var _ = Describe("RenderWorkloads", func() {
 			Options{Output: OutputWide},
 			[]string{"preprocess", "ml-team", "Completed", "<unknown>", "catalog"}),
 		Entry("a listing across types",
-			Options{Output: OutputWide, TypeOf: func(v workload.View) string { return v.Kind }},
+			Options{Output: OutputWide, TypeOf: func(v view.View) string { return v.Kind }},
 			[]string{"preprocess", "ml-team", "JobSet", "Completed", "<unknown>", "catalog"}),
 	)
 
@@ -109,7 +109,7 @@ var _ = Describe("RenderWorkloads", func() {
 	It("reports an unset timestamp as unknown", func() {
 		var out, errOut bytes.Buffer
 		Expect(RenderWorkloads(&out, &errOut,
-			[]workload.View{{Name: "offline"}}, Options{})).To(Succeed())
+			[]view.View{{Name: "offline"}}, Options{})).To(Succeed())
 
 		Expect(out.String()).To(ContainSubstring("<unknown>"))
 	})

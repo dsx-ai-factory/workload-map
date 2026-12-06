@@ -25,12 +25,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates
+COMPONENTS := lib kube cli operator exporter karta-wasm release-helper operator-updates
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
+GO_MODULES := karta/sdk internal/kube cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -206,6 +206,37 @@ modules-check-lib: ## Fail if the library go.mod carries a replace or exclude di
 
 .PHONY: check-lib
 check-lib: fmt-check-lib vet-lib lint-lib modules-check-lib validate verify-recordings test-lib test-replay ## Full library presubmit
+
+##@ Shared cluster reads (internal/kube module, not part of the SDK)
+
+.PHONY: fmt-kube
+fmt-kube: ## Format the internal/kube module
+	go -C internal/kube fmt ./...
+
+.PHONY: fmt-check-kube
+fmt-check-kube: ## Check internal/kube formatting without modifying files
+	@set -e; \
+	unformatted="$$(gofmt -l internal/kube)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-kube
+vet-kube: ## go vet the internal/kube module
+	go -C internal/kube vet ./...
+
+.PHONY: lint-kube
+lint-kube: golangci-lint ## Lint the internal/kube module
+	cd internal/kube && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-kube
+test-kube: ## Run the internal/kube module tests
+	go -C internal/kube test ./...
+
+.PHONY: modules-check-kube
+modules-check-kube: ## Verify the internal/kube module's requirements are tidy
+	cd internal/kube && go mod tidy -diff
+
+.PHONY: check-kube
+check-kube: fmt-check-kube vet-kube lint-kube modules-check-kube test-kube ## Full internal/kube presubmit
 
 ##@ Karta WASM (karta-wasm module)
 

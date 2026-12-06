@@ -264,6 +264,38 @@ describe('useWorkloadRows', () => {
     expect(harness.current.rows).toEqual([{ id: 'west\nblue/deployment', name: 'deployment' }]);
   });
 
+  // Cluster names are kubeconfig context names the user chose, so they can
+  // collide with Object.prototype members.
+  it('loads a cluster whose name is an Object.prototype member', async () => {
+    clustersRef.current = ['constructor', 'toString'];
+    plans['constructor'] = { kinds: ['deployment'] };
+    plans['toString'] = { kinds: [], error: new Error('toString unreachable') };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(harness.current.rows).toEqual([{ id: 'constructor/deployment', name: 'deployment' }]);
+    expect(harness.current.errorsByCluster['toString']?.message).toBe('toString unreachable');
+    expect(harness.current.errorsByCluster['constructor']).toBeUndefined();
+    expect(harness.current.warningsByCluster['constructor']).toBeUndefined();
+  });
+
+  it('reports the error of a cluster named __proto__', async () => {
+    clustersRef.current = ['__proto__'];
+    Object.defineProperty(plans, '__proto__', {
+      value: { kinds: [], error: new Error('proto unreachable') },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(Object.keys(harness.current.errorsByCluster)).toEqual(['__proto__']);
+    expect(harness.current.error?.message).toBe('proto unreachable');
+  });
+
   // useSelectedClusters is empty unless clusters are explicitly selected,
   // which is the ordinary single-cluster case.
   it('falls back to the current cluster when none are explicitly selected', async () => {

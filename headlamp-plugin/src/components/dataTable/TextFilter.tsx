@@ -6,19 +6,18 @@ import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import TextField from '@mui/material/TextField';
 import type { MRT_Column, MRT_TableInstance } from 'material-react-table';
-import { WorkloadRow } from '../../hooks/useWorkloadRows/workloadRow.types';
 
 // Replaces the table's own text filter, which applies what is typed after a
 // debounce and does not cancel it when the clear button is pressed: a pending
 // call lands after the clear and puts the old text back, leaving the rows
 // filtered and highlighted under an empty box. The rows are already in
 // memory, so this applies each keystroke at once.
-export function WorkloadNameFilter({
+export function TextFilter<RowItem extends Record<string, any>>({
   column,
   table,
 }: {
-  column: MRT_Column<WorkloadRow>;
-  table: MRT_TableInstance<WorkloadRow>;
+  column: MRT_Column<RowItem>;
+  table: MRT_TableInstance<RowItem>;
 }) {
   const value = (column.getFilterValue() as string | undefined) ?? '';
   // The table's own, translated strings, as its stock filter field uses.

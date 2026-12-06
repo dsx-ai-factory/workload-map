@@ -6,7 +6,7 @@ module github.com/dsx-ai-factory/workload-map/docs/examples/quickstart
 go 1.26.11
 
 require (
-	github.com/dsx-ai-factory/workload-map v0.0.0
+	github.com/dsx-ai-factory/workload-map v0.0.12
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
 	sigs.k8s.io/yaml v1.6.0

@@ -63,7 +63,8 @@ func NewReader(ctx context.Context, cfg config.OTLPDeliveryConfig) (sdkmetric.Re
 
 // clientTLSConfig returns nil when no files are set, keeping the system roots.
 // The client certificate is checked for each handshake, so a renewed one is used
-// on the next connection.
+// on the next connection once the receiver can verify it for client
+// authentication.
 func clientTLSConfig(files config.OTLPTLSConfig) (*tls.Config, error) {
 	if files == (config.OTLPTLSConfig{}) {
 		return nil, nil
@@ -80,7 +81,7 @@ func clientTLSConfig(files config.OTLPTLSConfig) (*tls.Config, error) {
 		}
 	}
 	if files.CertFile != "" {
-		pair, err := tlskeypair.New(files.CertFile, files.KeyFile)
+		pair, err := tlskeypair.New(files.CertFile, files.KeyFile, x509.ExtKeyUsageClientAuth)
 		if err != nil {
 			return nil, fmt.Errorf("load otlp client certificate: %w", err)
 		}

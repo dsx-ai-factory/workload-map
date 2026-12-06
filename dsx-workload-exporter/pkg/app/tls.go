@@ -5,6 +5,7 @@ package app
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/tlskeypair"
@@ -15,7 +16,7 @@ import (
 // a restart. A client that resumes a session keeps the certificate it verified.
 // valid reports whether the chain served now is valid; see Application.TLSValid.
 func ServerTLSConfig(certFile, keyFile string) (config *tls.Config, valid func() error, err error) {
-	pair, err := tlskeypair.New(certFile, keyFile)
+	pair, err := tlskeypair.New(certFile, keyFile, x509.ExtKeyUsageServerAuth)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load metrics TLS certificate: %w", err)
 	}

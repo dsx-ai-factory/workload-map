@@ -265,17 +265,22 @@ session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
 before `tls.key` does not interrupt scrapes. A renewed certificate is served
-only while it and the intermediate certificates in `tls.crt` that issue it are
-all valid. If its validity, or an intermediate's, starts later, it is served
-from that time; if one of them has expired, it is never served. Certificates in
-`tls.crt` that do not issue the server certificate are ignored. The exporter
+only while Prometheus can verify it. That needs an issuing path through the
+intermediate certificates in `tls.crt`, in any order, on which every
+certificate is valid and none rules out server authentication in its extended
+key usage. When a certificate has several issuers in `tls.crt`, such as a
+cross-signed intermediate, any one of them can complete the path. If no path is
+valid yet, the renewal is served once one is. If none can ever be, because the
+certificates have expired or are for another usage, it is never served.
+Certificates in `tls.crt` that issue nothing on a path are ignored. The exporter
 logs why it keeps the old pair.
 
-A Pod reports ready only while the certificate chain it serves is valid. The
-kubelet's HTTPS probe does not check the certificate, so without this a new Pod
-whose certificate is not valid yet, or has expired, would count as available,
-and a rollout could remove the Pod Prometheus can still scrape. `/readyz` names
-the reason, and the exporter logs it.
+A Pod reports ready only while Prometheus can verify the certificate chain it
+serves, by the same rules. The kubelet's HTTPS probe does not check the
+certificate. Without this, a new Pod whose certificate is not valid yet, has
+expired, or is for client authentication only would count as available, and a
+rollout could remove the Pod Prometheus can still scrape. `/readyz` names the
+reason, and the exporter logs it.
 
 A standalone exporter sets both file paths instead:
 

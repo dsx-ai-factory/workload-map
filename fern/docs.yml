@@ -80,6 +80,9 @@ navigation:
       - page: Build a Controller on kind
         path: ../docs/tutorials/controller-runtime/README.md
         slug: build-a-controller-on-kind
+      - page: Act on Workload Changes with Kyverno
+        path: ../docs/tutorials/act-on-workload-change/act-on-workload-changes.md
+        slug: act-on-workload-changes
   - section: Observability
     slug: observability
     contents:

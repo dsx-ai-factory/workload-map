@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { useContext, useMemo } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useClusters } from '../../hooks/useClusters/useClusters';
 import type { ClusterDiscovery } from '../../hooks/useDefinitionRows/DefinitionsFetcher';
 import { DataTable } from '../dataTable/DataTable';
+import { KartaCRDContext } from '../definitionName/KartaCRDContext';
+import { KartaCRDFetcher } from '../definitionName/KartaCRDFetcher';
 import { buildDefinitionColumns } from './columns';
 import type { DefinitionRow } from './definitionRow';
 import { DefinitionRowsContext } from './DefinitionRowsContext';
@@ -39,11 +41,31 @@ export function DefinitionsTable({
   const inheritedReport = useContext(InstancesErrorContext);
   const rowsById = useMemo(() => new Map((rows ?? []).map(row => [row.id, row])), [rows]);
 
+  const [readableCRDs, setReadableCRDs] = useState<ReadonlySet<string>>(new Set());
+  const onCRDReadable = useCallback((cluster: string, readable: boolean) => {
+    setReadableCRDs(previous => {
+      if (previous.has(cluster) === readable) {
+        return previous;
+      }
+      const next = new Set(previous);
+      if (readable) {
+        next.add(cluster);
+      } else {
+        next.delete(cluster);
+      }
+      return next;
+    });
+  }, []);
+
   return (
     <DiscoveryContext.Provider value={discoveryByCluster}>
       <DefinitionRowsContext.Provider value={rowsById}>
         <InstancesErrorContext.Provider value={onInstancesError ?? inheritedReport}>
-          <DataTable
+          <KartaCRDContext.Provider value={readableCRDs}>
+            {clusters.map(cluster => (
+              <KartaCRDFetcher key={cluster} cluster={cluster} onReadable={onCRDReadable} />
+            ))}
+            <DataTable
             id="karta-definitions"
             data={rows}
             columns={columns}
@@ -58,7 +80,8 @@ export function DefinitionsTable({
                 ? 'Select a cluster to list definitions.'
                 : 'No definitions found.'
             }
-          />
+            />
+          </KartaCRDContext.Provider>
         </InstancesErrorContext.Provider>
       </DefinitionRowsContext.Provider>
     </DiscoveryContext.Provider>

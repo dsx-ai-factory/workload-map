@@ -111,10 +111,11 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 		Expect(errors.As(err, &unknownAuthority)).To(BeTrue(), "expected an unknown authority error, got %v", err)
 	})
 
-	It("keeps a new Pod unready until its certificate is valid", func() {
-		By("writing a serving certificate that becomes valid in a minute")
-		notBefore := time.Now().Add(time.Minute).Truncate(time.Second)
-		applyTLSSecret(ca.servingPairFrom(tlsServerName, notBefore))
+	It("keeps a new Pod unready until it serves a valid certificate", func() {
+		By("writing a serving certificate that is not valid until tomorrow")
+		// Far enough ahead that 503 is the only right answer however long the
+		// replacement Pod takes; the test makes the certificate valid itself.
+		applyTLSSecret(ca.servingPairFrom(tlsServerName, time.Now().Add(24*time.Hour)))
 
 		By("replacing the exporter Pod, so the new one starts with that certificate")
 		old := exporterPod()
@@ -141,12 +142,13 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 		})
 		Expect(podReady(pod)).To(BeFalse(), "the kubelet must not count the Pod as ready")
 
-		By("waiting until the certificate is valid and the Pod is ready")
-		eventually("the replacement Pod ready", func() bool { return podReady(pod) })
-		// The Pod reads the Kind node's clock; allow it to run slightly ahead of ours.
-		Expect(time.Now()).To(BeTemporally(">=", notBefore.Add(-5*time.Second)), "the Pod became ready before its certificate was valid")
+		By("writing a valid certificate, which the running Pod reads from the updated Secret")
+		applyTLSSecret(ca.servingPair(tlsServerName))
+		// The kubelet updates a mounted Secret on its sync period, about a minute.
+		Eventually(func() bool { return podReady(pod) }, 3*time.Minute, time.Second).Should(BeTrue(),
+			"the Pod ready once it serves the valid certificate")
 		_, err := httpsGet(forwarded, "/readyz", trusted)
-		Expect(err).NotTo(HaveOccurred(), "the now valid certificate verifies against the test CA")
+		Expect(err).NotTo(HaveOccurred(), "the served certificate verifies against the test CA")
 	})
 })
 

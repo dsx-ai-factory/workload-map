@@ -58,9 +58,10 @@ curl -fsS --cacert ca.crt --noproxy dsx-workload-exporter.karta-system.svc \
 ```
 
 Readiness returns HTTP 200 with an empty body when the definition inventory and
-required watches are healthy and, with HTTPS, the served certificate chain is
-valid. A chain that is not valid yet or has expired returns HTTP 503 with the
-time it starts or ended. Inspect `dsx_exporter_observation_valid` for
+required watches are healthy and, with HTTPS, Prometheus can verify the served
+certificate chain. Otherwise it returns HTTP 503 with the reason: the time the
+chain starts or ended, or that no issuing path allows server authentication.
+Inspect `dsx_exporter_observation_valid` for
 collection and workload errors; a successful scrape alone does not establish valid observations.
 See the [metric reference](../keps/0001-metrics-exporter/README.md#metrics).
 

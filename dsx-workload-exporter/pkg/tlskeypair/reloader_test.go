@@ -30,12 +30,12 @@ func TestNewNamesTheFilesThatFailToLoad(t *testing.T) {
 	writePair(t, dir, 1)
 	writePair(t, other, 2)
 	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(other, "tls.key")
-	_, err := New(certFile, keyFile)
+	_, err := New(certFile, keyFile, x509.ExtKeyUsageServerAuth)
 	require.ErrorContains(t, err, certFile)
 	require.ErrorContains(t, err, keyFile)
 
 	missing := filepath.Join(t.TempDir(), "tls.key")
-	_, err = New(certFile, missing)
+	_, err = New(certFile, missing, x509.ExtKeyUsageServerAuth)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 	require.ErrorContains(t, err, missing)
 }
@@ -45,7 +45,7 @@ func TestCertificateKeepsLastPairUntilBothFilesChange(t *testing.T) {
 		t.Run(first+" replaced first", func(t *testing.T) {
 			dir := t.TempDir()
 			writePair(t, dir, 1)
-			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 			require.NoError(t, err)
 			var logs bytes.Buffer
 			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -70,7 +70,7 @@ func TestCertificateKeepsLastPairWhileAFileIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
 	keyFile := filepath.Join(dir, "tls.key")
-	pair, err := New(filepath.Join(dir, "tls.crt"), keyFile)
+	pair, err := New(filepath.Join(dir, "tls.crt"), keyFile, x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	pair.log = slog.New(slog.DiscardHandler)
 	served := pair.Certificate()
@@ -85,7 +85,7 @@ func TestCertificateKeepsLastPairWhileAFileIsMissing(t *testing.T) {
 func TestCertificateParsesContentsThatFailOnlyOnce(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	pair.log = slog.New(slog.DiscardHandler)
 	parses := countParses(pair)
@@ -107,7 +107,7 @@ func TestCertificateParsesContentsThatFailOnlyOnce(t *testing.T) {
 func TestCertificateServesARenewedCertificateOnceItIsValid(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -131,7 +131,7 @@ func TestCertificateServesARenewedCertificateOnceItIsValid(t *testing.T) {
 func TestNewServesAFirstCertificateThatIsNotValidYet(t *testing.T) {
 	dir := t.TempDir()
 	writePairFrom(t, dir, 1, time.Now().Add(time.Hour))
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, serial(t, pair.Certificate()), "with no earlier pair there is nothing else to serve")
 }
@@ -139,7 +139,7 @@ func TestNewServesAFirstCertificateThatIsNotValidYet(t *testing.T) {
 func TestCertificateKeepsServingWhenTheRenewedCertificateHasExpired(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -161,7 +161,7 @@ func TestCertificateNeverServesARenewedCertificateThatExpiresWhileItWaits(t *tes
 	dir := t.TempDir()
 	clock := time.Now()
 	writePairValid(t, dir, 1, clock.Add(-time.Minute), clock.Add(24*time.Hour))
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	pair.now = func() time.Time { return clock }
 	parses := countParses(pair)
@@ -178,7 +178,7 @@ func TestCertificateNeverServesARenewedCertificateThatExpiresWhileItWaits(t *tes
 func TestCertificateServesARenewedCertificateAtItsNotAfter(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	// x509 stores whole seconds, so the clock can equal NotAfter exactly.
 	notAfter := time.Now().Add(time.Hour).Truncate(time.Second)
@@ -191,7 +191,7 @@ func TestCertificateServesARenewedCertificateAtItsNotAfter(t *testing.T) {
 func TestNewServesAFirstCertificateThatHasExpired(t *testing.T) {
 	dir := t.TempDir()
 	writePairValid(t, dir, 1, time.Now().Add(-3*time.Hour), time.Now().Add(-time.Hour))
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, serial(t, pair.Certificate()), "with no earlier pair there is nothing else to serve")
 }
@@ -199,7 +199,7 @@ func TestNewServesAFirstCertificateThatHasExpired(t *testing.T) {
 func TestCertificateHoldsARenewedChainUntilItsIntermediateIsValid(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	clock := time.Now()
 	pair.now = func() time.Time { return clock }
@@ -221,7 +221,7 @@ func TestCertificateHoldsARenewedChainUntilItsIntermediateIsValid(t *testing.T) 
 func TestCertificateNeverServesARenewedChainWithAnExpiredIntermediate(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -259,7 +259,7 @@ func TestCertificateCountsOnlyTheLeafsIssuingPath(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			writePair(t, dir, 1)
-			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 			require.NoError(t, err)
 			pair.now = func() time.Time { return now }
 			writeChain(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), tc.issuer, tc.bundle...)
@@ -273,11 +273,11 @@ func TestCertificateRejectsAChainWithACertificateThatDoesNotParse(t *testing.T) 
 	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	writePair(t, dir, 1)
 	appendJunkCertificate(t, certFile)
-	_, err := New(certFile, keyFile)
+	_, err := New(certFile, keyFile, x509.ExtKeyUsageServerAuth)
 	require.ErrorContains(t, err, "parse certificate chain", "a TLS client rejects such a chain")
 
 	writePair(t, dir, 1)
-	pair, err := New(certFile, keyFile)
+	pair, err := New(certFile, keyFile, x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	parses := countParses(pair)
 	served := pair.Certificate()
@@ -295,7 +295,7 @@ func TestValidWaitsUntilAFirstChainIsValid(t *testing.T) {
 	root := newIssuer(t, "root", clock.Add(-time.Hour), clock.Add(24*time.Hour), nil)
 	intermediate := newIssuer(t, "intermediate", clock.Add(20*time.Minute), clock.Add(24*time.Hour), &root)
 	writeChain(t, dir, 1, clock.Add(-time.Minute), clock.Add(12*time.Hour), intermediate, intermediate.cert)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -314,7 +314,7 @@ func TestValidWaitsUntilAFirstChainIsValid(t *testing.T) {
 func TestValidReportsAnExpiredChainUntilARenewalIsServed(t *testing.T) {
 	dir := t.TempDir()
 	writePairValid(t, dir, 1, time.Now().Add(-3*time.Hour), time.Now().Add(-time.Hour))
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	require.ErrorContains(t, pair.Valid(), "expired at")
 
@@ -326,11 +326,123 @@ func TestValidReportsAnExpiredChainUntilARenewalIsServed(t *testing.T) {
 func TestValidFollowsTheServedPairWhileARenewalWaits(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
 	require.NoError(t, err)
 	writePairFrom(t, dir, 2, time.Now().Add(20*time.Minute))
 	require.NoError(t, pair.Valid(), "the served pair is still valid")
 	require.EqualValues(t, 1, serial(t, pair.Certificate()))
+}
+
+func TestCertificateUsesAnyValidIssuerOfTheLeaf(t *testing.T) {
+	now := time.Now()
+	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
+	valid := newIssuer(t, "intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root)
+	expiredCrossSign := crossSign(t, valid, now.Add(-3*time.Hour), now.Add(-time.Hour), &root)
+	for name, bundle := range map[string][]*x509.Certificate{
+		"expired issuer first": {expiredCrossSign.cert, valid.cert},
+		"valid issuer first":   {valid.cert, expiredCrossSign.cert},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePair(t, dir, 1)
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
+			require.NoError(t, err)
+			pair.now = func() time.Time { return now }
+			writeChain(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), valid, bundle...)
+			require.EqualValues(t, 2, serial(t, pair.Certificate()), "a peer verifies the leaf through the valid issuer")
+
+			writeChain(t, dir, 3, now.Add(-time.Minute), now.Add(12*time.Hour), valid, bundle...)
+			first, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
+			require.NoError(t, err)
+			first.now = func() time.Time { return now }
+			require.NoError(t, first.Valid(), "a new Pod with this chain is ready")
+		})
+	}
+}
+
+func TestCertificateIgnoresACertificateWithTheIssuersNameButAnotherKey(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
+	require.NoError(t, err)
+	served := pair.Certificate()
+
+	now := time.Now()
+	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
+	expiredIssuer := newIssuer(t, "intermediate", now.Add(-3*time.Hour), now.Add(-time.Hour), &root)
+	rekeyed := newIssuer(t, "intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root)
+	writeChain(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), expiredIssuer, rekeyed.cert, expiredIssuer.cert)
+	require.Same(t, served, pair.Certificate(), "the rekeyed certificate did not sign the leaf, and the one that did has expired")
+}
+
+func TestValidNamesTheEarliestStartAcrossIssuers(t *testing.T) {
+	dir := t.TempDir()
+	clock := time.Now()
+	root := newIssuer(t, "root", clock.Add(-24*time.Hour), clock.Add(24*time.Hour), nil)
+	later := newIssuer(t, "intermediate", clock.Add(20*time.Minute), clock.Add(24*time.Hour), &root)
+	expiredCrossSign := crossSign(t, later, clock.Add(-3*time.Hour), clock.Add(-time.Hour), &root)
+	writeChain(t, dir, 1, clock.Add(-time.Minute), clock.Add(12*time.Hour), later, expiredCrossSign.cert, later.cert)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
+	require.NoError(t, err)
+	pair.now = func() time.Time { return clock }
+
+	require.ErrorContains(t, pair.Valid(), "not valid until", "one issuer has expired, but the other starts later")
+	clock = clock.Add(20 * time.Minute)
+	require.NoError(t, pair.Valid())
+}
+
+func TestCertificateRequiresTheUsagePeersVerify(t *testing.T) {
+	now := time.Now()
+	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
+	plain := newIssuer(t, "intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root)
+	clientOnly := newIssuerWith(t, "client intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root, nil,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	server, client, anyUsage := x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageAny
+	for name, tc := range map[string]struct {
+		usage    x509.ExtKeyUsage
+		leaf     []x509.ExtKeyUsage
+		issuer   testIssuer
+		accepted bool
+	}{
+		"a server certificate for client authentication only": {usage: server, leaf: []x509.ExtKeyUsage{client}, issuer: plain},
+		"a server certificate for server authentication":      {usage: server, leaf: []x509.ExtKeyUsage{server, client}, issuer: plain, accepted: true},
+		"a server certificate for any usage":                  {usage: server, leaf: []x509.ExtKeyUsage{anyUsage}, issuer: plain, accepted: true},
+		"a server certificate without usages":                 {usage: server, issuer: plain, accepted: true},
+		"an intermediate for client authentication only":      {usage: server, issuer: clientOnly},
+		"a client certificate for server authentication only": {usage: client, leaf: []x509.ExtKeyUsage{server}, issuer: plain},
+		"a client certificate for client authentication":      {usage: client, leaf: []x509.ExtKeyUsage{client}, issuer: plain, accepted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePair(t, dir, 1)
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), tc.usage)
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+			parses := countParses(pair)
+			writeChainWith(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), tc.leaf, tc.issuer, tc.issuer.cert)
+			for range 3 {
+				require.Equal(t, tc.accepted, serial(t, pair.Certificate()) == 2)
+			}
+			require.Equal(t, 1, *parses, "the renewed pair is parsed once")
+			if !tc.accepted {
+				require.Equal(t, 1, strings.Count(logs.String(), "no issuing path allows"), "the reason is logged once")
+			}
+		})
+	}
+}
+
+func TestValidRejectsAFirstCertificateForAnotherUsage(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
+	writeChainWith(t, dir, 1, now.Add(-time.Minute), now.Add(12*time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, root)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), x509.ExtKeyUsageServerAuth)
+	require.NoError(t, err, "with no earlier pair, it is still served")
+	require.ErrorContains(t, pair.Valid(), "no issuing path allows server authentication")
+
+	writeChainWith(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, root)
+	require.NoError(t, pair.Valid(), "a renewal for server authentication makes it ready")
 }
 
 // countParses makes pair count the key pairs it parses.
@@ -394,8 +506,25 @@ type testIssuer struct {
 // parent signs, or that signs itself when parent is nil.
 func newIssuer(t *testing.T, name string, notBefore, notAfter time.Time, parent *testIssuer) testIssuer {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
+	return newIssuerWith(t, name, notBefore, notAfter, parent, nil, nil)
+}
+
+// crossSign returns another certificate for issuer's name and key, valid from
+// notBefore to notAfter: a second issuer of everything issuer signs.
+func crossSign(t *testing.T, issuer testIssuer, notBefore, notAfter time.Time, parent *testIssuer) testIssuer {
+	t.Helper()
+	return newIssuerWith(t, issuer.cert.Subject.CommonName, notBefore, notAfter, parent, issuer.key, nil)
+}
+
+// newIssuerWith is newIssuer for a given key, or a new one when key is nil,
+// and extended key usages, or none.
+func newIssuerWith(t *testing.T, name string, notBefore, notAfter time.Time, parent *testIssuer, key *ecdsa.PrivateKey, usages []x509.ExtKeyUsage) testIssuer {
+	t.Helper()
+	if key == nil {
+		var err error
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(time.Now().UnixNano()),
 		Subject:               pkix.Name{CommonName: name},
@@ -403,6 +532,7 @@ func newIssuer(t *testing.T, name string, notBefore, notAfter time.Time, parent 
 		NotAfter:              notAfter,
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign,
+		ExtKeyUsage:           usages,
 		BasicConstraintsValid: true,
 	}
 	signer, signerKey := template, key
@@ -420,6 +550,12 @@ func newIssuer(t *testing.T, name string, notBefore, notAfter time.Time, parent 
 // notAfter and signed by issuer, followed by bundle, and the leaf's tls.key.
 func writeChain(t *testing.T, dir string, serial int64, notBefore, notAfter time.Time, issuer testIssuer, bundle ...*x509.Certificate) {
 	t.Helper()
+	writeChainWith(t, dir, serial, notBefore, notAfter, nil, issuer, bundle...)
+}
+
+// writeChainWith is writeChain for a leaf with extended key usages, or none.
+func writeChainWith(t *testing.T, dir string, serial int64, notBefore, notAfter time.Time, usages []x509.ExtKeyUsage, issuer testIssuer, bundle ...*x509.Certificate) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	template := &x509.Certificate{
@@ -427,6 +563,7 @@ func writeChain(t *testing.T, dir string, serial int64, notBefore, notAfter time
 		Subject:      pkix.Name{CommonName: "tlskeypair test"},
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
+		ExtKeyUsage:  usages,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, issuer.cert, &key.PublicKey, issuer.key)
 	require.NoError(t, err)

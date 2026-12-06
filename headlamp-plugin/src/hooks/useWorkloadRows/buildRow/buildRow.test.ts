@@ -47,6 +47,7 @@ describe('buildWorkloadRow', () => {
       cluster: 'local',
       kind: 'PyTorchJob',
       apiGroup: 'kubeflow.org',
+      version: 'v1',
       phases: [],
       componentsCount: 3,
     });

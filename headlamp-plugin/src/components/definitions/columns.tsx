@@ -12,6 +12,7 @@ import { StatusCell } from '../dataTable/cells/StatusCell';
 import { clusterColumn, matchesAnySelected } from '../dataTable/columns';
 import { SelectFilter } from '../dataTable/SelectFilter';
 import { TextFilter } from '../dataTable/TextFilter';
+import { DefinitionNameLink } from '../definitionName/DefinitionNameLink';
 import type { DefinitionRow } from './definitionRow';
 import { DefinitionRowsContext } from './DefinitionRowsContext';
 import { DiscoveryContext } from './DiscoveryContext';
@@ -74,6 +75,13 @@ export function buildDefinitionColumns(
       header: 'Name',
       accessorFn: row => row.name,
       Filter: TextFilter,
+      // Catalog definitions are not CRs on the cluster, so there is no page to open.
+      Cell: ({ row }) =>
+        row.original.origin === 'cluster' ? (
+          <DefinitionNameLink cluster={row.original.cluster} name={row.original.name} />
+        ) : (
+          row.original.name
+        ),
       gridTemplate: 'auto',
     },
     ...(context.showCluster ? [clusterColumn<DefinitionRow>()] : []),

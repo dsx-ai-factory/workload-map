@@ -41,7 +41,10 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
     </a>
   ),
 }));
-vi.mock('../../lib/karta/definitions', () => ({ KartaCR: { useGet: kartaGet } }));
+vi.mock('../../lib/karta/definitions', () => ({
+  KARTA_CRD_NAME: 'kartas.run.ai',
+  KartaCR: { useGet: kartaGet },
+}));
 vi.mock('../dataTable/cells/StatusCell', () => ({
   StatusCell: ({ items }: any) => <span>{items.map((item: any) => item.label).join(',')}</span>,
 }));

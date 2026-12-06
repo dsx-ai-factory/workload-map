@@ -14,10 +14,11 @@ import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { type Definition, KartaCR } from '../../lib/karta/definitions';
+import type { Definition } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
+import { ClusterDefinitionName } from '../definitionName/DefinitionNameLink';
 import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
 
@@ -161,32 +162,6 @@ function NativeResourceLink({ cluster, crd, namespace, name, item }: NativeResou
       cluster={cluster}
     >
       Native resource
-    </RouteLink>
-  );
-}
-
-// Linked only once both the Karta CR and its CRD have been read: Headlamp's
-// custom resource page reads the CRD first, which is a separate permission, so
-// a user who may read the CR alone would land on its error page.
-function ClusterDefinitionName({ cluster, name }: { cluster: string; name: string }) {
-  const [karta] = KartaCR.useGet(name, undefined, { cluster });
-  const [kartaCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet(
-    'kartas.run.ai',
-    undefined,
-    {
-      cluster,
-    }
-  );
-  if (!karta || !kartaCRD) {
-    return <>{name}</>;
-  }
-  return (
-    <RouteLink
-      routeName="customresource"
-      params={{ crd: 'kartas.run.ai', namespace: '-', crName: name }}
-      cluster={cluster}
-    >
-      {name}
     </RouteLink>
   );
 }

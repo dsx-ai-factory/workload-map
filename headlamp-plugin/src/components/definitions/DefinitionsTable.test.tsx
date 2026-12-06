@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { useContext } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { clustersRef, tableProps, seenDiscovery, seenRows } = vi.hoisted(() => ({
-  clustersRef: { current: ['a'] as string[] },
-  tableProps: [] as any[],
-  seenDiscovery: [] as any[],
-  seenRows: [] as any[],
-}));
+const { clustersRef, tableProps, seenDiscovery, seenRows, seenCRDs, fetcherProps } = vi.hoisted(
+  () => ({
+    clustersRef: { current: ['a'] as string[] },
+    tableProps: [] as any[],
+    seenDiscovery: [] as any[],
+    seenRows: [] as any[],
+    seenCRDs: [] as any[],
+    fetcherProps: [] as any[],
+  })
+);
 
 vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({ DateLabel: () => null }));
@@ -26,10 +30,18 @@ vi.mock('../dataTable/DataTable', () => ({
     // What a cell inside the real table would read.
     seenDiscovery.push(useContext(DiscoveryContext));
     seenRows.push(useContext(DefinitionRowsContext));
+    seenCRDs.push(useContext(KartaCRDContext));
+    return null;
+  },
+}));
+vi.mock('../definitionName/KartaCRDFetcher', () => ({
+  KartaCRDFetcher: (props: any) => {
+    fetcherProps.push(props);
     return null;
   },
 }));
 
+import { KartaCRDContext } from '../definitionName/KartaCRDContext';
 import { DefinitionRowsContext } from './DefinitionRowsContext';
 import { DefinitionsTable } from './DefinitionsTable';
 import { DiscoveryContext } from './DiscoveryContext';
@@ -40,6 +52,8 @@ beforeEach(() => {
   tableProps.length = 0;
   seenDiscovery.length = 0;
   seenRows.length = 0;
+  seenCRDs.length = 0;
+  fetcherProps.length = 0;
   clustersRef.current = ['a'];
 });
 
@@ -107,5 +121,29 @@ describe('DefinitionsTable', () => {
       initialSortColumnId: 'name',
       initialSortDesc: false,
     });
+  });
+  // One read of the Karta CRD per cluster, however many rows the table has.
+  it('reads the Karta CRD once for each selected cluster', () => {
+    clustersRef.current = ['a', 'b'];
+
+    render(<DefinitionsTable rows={[]} discoveryByCluster={new Map()} hasKartaCRD />);
+
+    expect([...new Set(fetcherProps.map(props => props.cluster))].sort()).toEqual(['a', 'b']);
+  });
+
+  it('hands the cells the clusters whose Karta CRD was read', () => {
+    clustersRef.current = ['a', 'b'];
+    render(<DefinitionsTable rows={[]} discoveryByCluster={new Map()} hasKartaCRD />);
+    const report = fetcherProps[0].onReadable;
+    expect([...seenCRDs[seenCRDs.length - 1]]).toEqual([]);
+
+    act(() => report('a', true));
+    expect([...seenCRDs[seenCRDs.length - 1]]).toEqual(['a']);
+
+    act(() => report('b', true));
+    expect([...seenCRDs[seenCRDs.length - 1]].sort()).toEqual(['a', 'b']);
+
+    act(() => report('a', false));
+    expect([...seenCRDs[seenCRDs.length - 1]]).toEqual(['b']);
   });
 });

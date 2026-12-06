@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# KWOK fake nodes, named and labeled loadtest.karta/node so they cannot collide
+# with fake nodes of the cluster's own. Nodes accept status on create, and the
+# KWOK controller keeps them Ready. helm upgrade does not change the status of an
+# existing node; up.sh patches the Pod capacity when scale.podsPerNode changes. No kubernetes.io/os label: DaemonSets that select linux and tolerate
+# every taint (kindnet, kube-proxy, node-exporter) would otherwise add a fake Pod
+# on each node.
+{{- $scale := .Values.test.scale }}
+{{- if lt (mul (int $scale.nodes) (int $scale.podsPerNode)) (int $scale.pods) }}
+{{- fail (printf "%v nodes x %v Pods hold fewer than %v Pods" $scale.nodes $scale.podsPerNode $scale.pods) }}
+{{- end }}
+{{- range $i := until (int $scale.nodes) }}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: loadtest-kwok-{{ $i }}
+  annotations:
+    node.alpha.kubernetes.io/ttl: "0"
+    kwok.x-k8s.io/node: fake
+  labels:
+    {{- include "loadtest.labels" $ | nindent 4 }}
+    kubernetes.io/arch: amd64
+    kubernetes.io/hostname: loadtest-kwok-{{ $i }}
+    kubernetes.io/role: agent
+    node-role.kubernetes.io/agent: ""
+    type: kwok
+    loadtest.karta/node: "true"
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  allocatable: {cpu: "64", memory: 512Gi, pods: {{ $scale.podsPerNode | quote }}}
+  capacity: {cpu: "64", memory: 512Gi, pods: {{ $scale.podsPerNode | quote }}}
+{{- end }}

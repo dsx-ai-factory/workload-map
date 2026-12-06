@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loadtest-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- merge (dict "tier" (toString .Values.tier)) .Values.test | toYaml | nindent 4 }}

@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Scale test values. The defaults are the 10k tier; tiers/<tier>.yaml sets the
+# scale, the budgets and the exporter limits of the other tiers. up.sh and run.sh
+# pass the same tier file to this chart and to the karta release, so the exporter
+# keys in a tier file go to karta and the test keys come here.
+
+# Label of the run in the results directory name.
+tier: 10k
+
+# The runner image. kind mode loads it with kind load; existing mode with
+# make loadtest-image. Never pulled from a registry.
+image:
+  repository: karta-loadtest
+  tag: dev
+  pullPolicy: Never
+
+run:
+  # Set by run.sh to <tier>-<time>. Each new id is a new runner Job; helm upgrade
+  # removes the Job of the previous run. Empty installs everything but the Job.
+  id: ""
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+# Results volume. It outlives the release (helm.sh/resource-policy: keep), so a
+# run's results survive the next helm upgrade; down.sh deletes it.
+results:
+  size: 1Gi
+  storageClassName: ""
+
+# Rendered into the runner ConfigMap as is. hack/loadtest/exporter/internal/config reads it.
+test:
+  scale:
+    pods: 10000
+    nodes: 50                # KWOK nodes the chart creates
+    namespaces: 20
+    podsPerNode: 200
+  # Share of Pods for each workload type, in percent; must sum to 100.
+  mix:
+    deployment: 35           # Pod -> ReplicaSet -> Deployment
+    job: 15                  # Pod -> Job
+    jobSet: 35               # Pod -> Job -> JobSet
+    leaderWorkerSet: 10      # Pod -> StatefulSet -> (leader Pod ->) LeaderWorkerSet
+    pod: 5                   # bare Pod, the Pod is the root
+  podsPerWorkload: 4         # every type except bare Pods
+  workloadImage: registry.k8s.io/pause:3.10   # never pulled: KWOK Pods do not run
+  # Client rate of the runner while it creates and replaces roots (the load, not the exporter).
+  create:
+    qps: 50
+    burst: 100
+  phases:
+    start: create            # create, or steady / churn to reuse the workloads already there
+    steady: 10m              # no change
+    churn:
+      percent: 5             # of the roots replaced each cycle; 0 skips churn and drain
+      failPercent: 1         # of Running Pods failed each cycle
+      interval: 1m           # between cycle starts
+      duration: 15m
+      cpuProfile: 2m         # CPU profile from the start of churn
+    recover: true            # restart the exporter and measure the second sync
+    timeout: 1h              # any wait longer than this fails the run
+  exporter:
+    namespace: karta-system
+    name: dsx-workload-exporter
+    pprof:
+      enabled: true          # needs exporter.tuning.pprof.enabled in the karta release
+      port: 6060
+  prometheus:
+    url: http://prometheus-operated.loadtest-monitoring.svc:9090
+  # Phase markers on the karta-load dashboard. An empty url turns them off
+  # (GRAFANA_ENABLED=false). The runner reads the admin password from the Secret.
+  grafana:
+    url: http://loadtest-grafana.loadtest-monitoring.svc
+    secretNamespace: loadtest-monitoring
+    secretName: loadtest-grafana
+  # Pass/fail budgets. A failed budget fails the runner Job.
+  budgets:
+    sync: 2m                 # all load Pods exist -> every Pod has a row
+    memory: 512Mi            # exporter working set, max during steady
+    scrape: 5s               # scrape_duration_seconds, max during steady
+    apiRequestsPerSecond: 20 # exporter API requests, mean during steady
+    drain: 1m                # churn stops -> queues empty and rows match
+    recover: 2m              # exporter restart -> every Pod has a row again

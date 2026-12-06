@@ -350,8 +350,8 @@ or `secretKeyRef`. For mutual TLS, set `tls.clientSecret` to a
 `kubernetes.io/tls` Secret; the client certificate is read again on each full
 TLS handshake, so a renewed Secret is used without a restart. As with the
 serving certificate, handshakes keep the last pair that loaded until both files
-hold a matching one, and a renewed certificate is used only while it and the
-intermediates in `tls.crt` that issue it are valid.
+hold a matching one, and a renewed certificate is used only once the receiver
+can verify it, by the same rules but for client authentication.
 
 An export that has not finished within `timeout`, retries included, is
 abandoned and logged as `OTLP metric delivery failed`. The next interval sends

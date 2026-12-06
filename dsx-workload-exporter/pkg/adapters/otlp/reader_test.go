@@ -243,6 +243,27 @@ func TestKeepsTheClientCertificateUntilBothFilesChange(t *testing.T) {
 	g.Expect(presented()).To(Equal("renewed"))
 }
 
+func TestKeepsTheClientCertificateWhenTheRenewalIsNotForClientAuthentication(t *testing.T) {
+	g := NewWithT(t)
+	ca := newTestCA(t)
+	certFile, keyFile := ca.files(t, "exporter")
+	tlsConfig, err := clientTLSConfig(config.OTLPTLSConfig{CertFile: certFile, KeyFile: keyFile})
+	g.Expect(err).NotTo(HaveOccurred())
+	presented := func() string {
+		cert, err := tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{})
+		g.Expect(err).NotTo(HaveOccurred())
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		g.Expect(err).NotTo(HaveOccurred())
+		return leaf.Subject.CommonName
+	}
+	g.Expect(presented()).To(Equal("exporter"))
+
+	serverOnlyCert, serverOnlyKey := ca.filesFor(t, "server-only", x509.ExtKeyUsageServerAuth)
+	g.Expect(os.Rename(serverOnlyCert, certFile)).To(Succeed())
+	g.Expect(os.Rename(serverOnlyKey, keyFile)).To(Succeed())
+	g.Expect(presented()).To(Equal("exporter"), "a receiver rejects a client certificate for server authentication only")
+}
+
 var (
 	jobGVK    = schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"}
 	jobSource = store.SourceKey{Resource: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, Namespace: "ns"}
@@ -506,6 +527,12 @@ func (ca testCA) file(t *testing.T) string {
 // files writes a certificate for 127.0.0.1, usable by either side, and its key.
 func (ca testCA) files(t *testing.T, name string) (string, string) {
 	t.Helper()
+	return ca.filesFor(t, name, x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth)
+}
+
+// filesFor is files for a certificate with only the given extended key usages.
+func (ca testCA) filesFor(t *testing.T, name string, usages ...x509.ExtKeyUsage) (string, string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -521,7 +548,7 @@ func (ca testCA) files(t *testing.T, name string) (string, string) {
 		NotBefore:    time.Now().Add(-time.Minute),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		ExtKeyUsage:  usages,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {

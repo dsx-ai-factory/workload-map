@@ -138,18 +138,21 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
+| `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
 
 Only Prometheus pull is wired into the current runtime. `/metrics`, `/healthz`
 and `/readyz` share the listener. Native OTLP push is unsupported. A separately
 configured OTel Collector can scrape `/metrics` and forward to an OTLP backend.
-The endpoint has no built-in authentication. The chart does not provide a
-NetworkPolicy; configure network access for your monitoring system.
+The endpoint has no client authentication. HTTPS lets Prometheus verify the
+exporter, not the reverse. The chart does not provide a NetworkPolicy; configure
+network access for your monitoring system.
 
 The Service publishes unready addresses so diagnostics remain reachable during
-watch failures. Readiness still requires healthy inventory and synchronized
-required watches. Scrape each exporter endpoint separately rather than a single
+watch failures. Readiness still requires healthy inventory, synchronized
+required watches and, with HTTPS, a valid certificate chain. Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
 [observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
@@ -184,6 +187,106 @@ exporter:
 Use the label required by your Prometheus installation. Creating a ServiceMonitor
 does not configure a standalone Prometheus server. See
 [Prometheus Operator discovery](https://prometheus-operator.dev/docs/platform/troubleshooting/#troubleshooting-servicemonitor-changes).
+
+#### HTTPS
+
+The listener serves plain HTTP by default. To serve HTTPS, create a
+`kubernetes.io/tls` Secret with `tls.crt` and `tls.key` in the exporter's
+namespace and set `exporter.metrics.delivery.prometheus.tls.existingSecret`.
+The certificate must be valid for the name Prometheus verifies. The chart
+mounts the Secret, switches the probes to HTTPS and sets `scheme: https` on the
+ServiceMonitor. Prometheus only needs the CA. For an exporter in `karta-system`,
+with the CA in the `dsx-exporter-ca` ConfigMap:
+
+```yaml
+exporter:
+  enabled: true
+  metrics:
+    delivery:
+      prometheus:
+        tls:
+          existingSecret: dsx-exporter-tls
+  serviceMonitor:
+    enabled: true
+    tlsConfig:
+      ca:
+        configMap: {name: dsx-exporter-ca, key: ca.crt}
+      serverName: dsx-workload-exporter.karta-system.svc
+```
+
+Switching a running release from HTTP to HTTPS changes the ServiceMonitor and
+the Pods in one upgrade. Prometheus scrapes every Pod behind the Service over
+HTTPS as soon as the ServiceMonitor changes, but the old Pod serves plain HTTP
+until the rollout replaces it. Its target is down meanwhile, and if the new Pod
+cannot start, for example because it stays `Pending`, Prometheus collects
+nothing even though the old Pod is healthy. To keep collecting, apply a second
+ServiceMonitor that scrapes over HTTP before the upgrade, and delete it once the
+new Pod is ready. For the `dsx-workload` release in `karta-system`, with the
+label your Prometheus selects:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dsx-workload-exporter-http
+  namespace: karta-system
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dsx-workload-exporter
+      app.kubernetes.io/instance: dsx-workload
+  endpoints:
+    - port: metrics
+      path: /metrics
+      honorLabels: true
+      relabelings:
+        - targetLabel: job
+          replacement: dsx-workload-exporter-http
+```
+
+While both exist, each Pod is up on one of the two targets and down on the
+other: the old Pod on the HTTP target, the new Pod on the HTTPS one. Expect
+`up == 0` for the scheme a Pod does not serve, and silence alerts on it for the
+switch. The `job` label keeps the two targets' series apart.
+
+The exporter reads the certificate again on each full TLS handshake. A renewed
+Secret, for example from cert-manager, is served once the kubelet updates the
+mounted files, without restarting the Pod. A client that resumes an earlier TLS
+session skips the certificate exchange, so it keeps the certificate it verified
+until it starts a new session. Until both files hold a matching pair,
+handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
+before `tls.key` does not interrupt scrapes. A renewed certificate is served
+only while it and the intermediate certificates in `tls.crt` that issue it are
+all valid. If its validity, or an intermediate's, starts later, it is served
+from that time; if one of them has expired, it is never served. Certificates in
+`tls.crt` that do not issue the server certificate are ignored. The exporter
+logs why it keeps the old pair.
+
+A Pod reports ready only while the certificate chain it serves is valid. The
+kubelet's HTTPS probe does not check the certificate, so without this a new Pod
+whose certificate is not valid yet, or has expired, would count as available,
+and a rollout could remove the Pod Prometheus can still scrape. `/readyz` names
+the reason, and the exporter logs it.
+
+A standalone exporter sets both file paths instead:
+
+```yaml
+metrics:
+  delivery:
+    prometheus:
+      tls:
+        certFile: /etc/dsx-workload-exporter/tls.crt
+        keyFile: /etc/dsx-workload-exporter/tls.key
+```
+
+A writer that keeps the private key and replaces only `tls.crt` should write
+the complete chain, the server certificate followed by its intermediates, to a
+temporary file in the same directory, then rename it over `tls.crt` in one
+step. Otherwise a handshake can meet the new server certificate before its
+intermediates follow, and a client that trusts only the root CA rejects it. A
+Secret mounted by the kubelet is replaced in one step already.
 
 ### Status phases
 

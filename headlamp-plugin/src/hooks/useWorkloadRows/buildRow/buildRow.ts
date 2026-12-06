@@ -25,6 +25,7 @@ export function buildWorkloadRow(definition: Definition, workload: Workload, clu
     cluster,
     kind: workload.kind,
     apiGroup: definition.rootKind.group,
+    version: definition.rootKind.version,
     creationTimestamp: workload.metadata.creationTimestamp ?? '',
     phases: [],
     componentsCount: componentsCount(karta),

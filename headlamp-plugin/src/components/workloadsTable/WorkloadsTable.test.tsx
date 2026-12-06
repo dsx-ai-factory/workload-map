@@ -10,6 +10,8 @@ const { dataTableProps, clustersRef } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
+// The name cell pulls in the detail page, which this test does not exercise.
+vi.mock('./WorkloadNameLink', () => ({ WorkloadNameLink: () => null }));
 vi.mock('../dataTable/DataTable', () => ({
   DataTable: (props: any) => {
     dataTableProps.push(props);

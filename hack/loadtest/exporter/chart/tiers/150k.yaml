@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Tier 150k: passed to both the karta release (exporter) and the loadtest chart
+# (tier, test). The tier counts Pods, not workloads. The exporter limits and the
+# budgets are first values: set them again after the first runs.
+exporter:
+  tuning:
+    workers:
+      default: 16
+    apiClient:
+      qps: 100
+      burst: 200
+    # 90% of the memory budget, so the GC runs as in a Pod sized to the budget even
+    # when the container limit leaves room.
+    goMemoryLimit: 3686.4Mi
+  resources:
+    limits:
+      memory: 8Gi
+
+tier: 150k
+test:
+  scale:
+    pods: 150000
+    nodes: 750
+    namespaces: 300
+  budgets:
+    sync: 15m
+    memory: 4096Mi
+    scrape: 20s
+    apiRequestsPerSecond: 50
+    drain: 5m
+    recover: 15m

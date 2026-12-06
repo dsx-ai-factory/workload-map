@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# One Job per run: the id is in the name, so helm upgrade replaces the Job of the
+# previous run instead of patching its immutable Pod template.
+{{- with .Values.run.id }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .)) }}
+{{- fail (printf "run.id %q must be a lower-case DNS label" .) }}
+{{- end }}
+{{- /* The Job name adds "loadtest-" (9 characters) and must stay a 63-character label. */}}
+{{- if gt (len (toString .)) 54 }}
+{{- fail (printf "run.id %q is longer than 54 characters" .) }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest-{{ toString . }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "loadtest.labels" $ | nindent 4 }}
+    loadtest.karta/run: {{ . | toString | quote }}
+spec:
+  # A failed budget fails the Job; a rerun must be a new run, not a retry.
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "loadtest.labels" $ | nindent 8 }}
+        loadtest.karta/run: {{ . | toString | quote }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: loadtest-runner
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      # Never on a KWOK node: they are tainted, and nothing runs there.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: type, operator: NotIn, values: [kwok]}
+      containers:
+        - name: runner
+          image: {{ printf "%s:%s" $.Values.image.repository $.Values.image.tag | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [run, --config=/etc/loadtest/config.yaml, --results=/results, {{ printf "--run-name=%s" (toString .) | quote }}]
+          resources:
+            {{- toYaml $.Values.run.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/loadtest, readOnly: true}
+            - {name: results, mountPath: /results}
+      volumes:
+        - name: config
+          configMap: {name: loadtest-config}
+        - name: results
+          persistentVolumeClaim: {claimName: loadtest-results}
+{{- end }}

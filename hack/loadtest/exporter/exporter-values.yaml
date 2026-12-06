@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Values of the karta release, shared by every tier. up.sh adds the tier file
+# (chart/tiers/<tier>.yaml: workers, API client limits, GOMEMLIMIT, memory limit),
+# the image, and the ServiceMonitor label of the monitoring release.
+operator:
+  enabled: false
+crdUpgrader:
+  enabled: false   # the CRD comes from crds/ on install; no upgrade on a fresh cluster
+exporter:
+  enabled: true
+  image:
+    pullPolicy: Never   # loaded into the nodes by up.sh or make loadtest-image
+  kartaDefinitionSource:
+    catalog:
+      enabled: true
+      include:
+        - apps-deployment-v1
+        - batch-job-v1
+        - core-pod-v1
+        - jobset-x-k8s-io-jobset-v1alpha2
+        - leaderworkerset-x-k8s-io-leaderworkerset-v1
+    cluster:
+      enabled: false
+  selection:
+    namespaceSelector:
+      matchLabels:
+        loadtest.karta/target: "true"
+      matchExpressions: []
+  # The scale test Prometheus selects ServiceMonitors labeled release=<monitoring
+  # release>; up.sh sets that label. The job label is the Service name, so queries
+  # use job="dsx-workload-exporter".
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    scrapeTimeout: 25s
+  # Small requests so the 10k tier fits Docker Desktop defaults (4 CPU); the chart
+  # limit (2 CPU) still lets the exporter burst.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+  tuning:
+    # The runner saves heap, allocs, goroutine and CPU profiles per phase.
+    pprof:
+      enabled: true

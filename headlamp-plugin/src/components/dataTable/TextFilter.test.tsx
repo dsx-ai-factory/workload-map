@@ -21,18 +21,18 @@ vi.hoisted(() => {
   });
 });
 
-import { buildWorkloadColumns } from './columns';
+import { TextFilter } from './TextFilter';
 
 const names = ['gpu-operator', 'kwok-gpu-device-plugin', 'zzz'];
-const rows = names.map(name => ({
-  name,
-  namespace: 'default',
-  cluster: 'local',
-  kind: 'Deployment',
-  phases: ['Running'],
-  creationTimestamp: '2026-01-01T00:00:00Z',
-  componentsCount: 2,
-}));
+const rows = names.map(name => ({ name }));
+const columns = [
+  {
+    id: 'name',
+    header: 'Name',
+    accessorFn: (row: { name: string }) => row.name,
+    Filter: TextFilter,
+  },
+];
 
 let currentTable: any;
 
@@ -40,7 +40,7 @@ function Table({ localization }: { localization?: Record<string, string> }) {
   const table = useMaterialReactTable({
     localization: localization as any,
     data: rows,
-    columns: buildWorkloadColumns(false) as any,
+    columns: columns as any,
     initialState: { showColumnFilters: true },
   });
   currentTable = table;
@@ -52,11 +52,11 @@ const shownNames = (container: HTMLElement) =>
     row => row.querySelector('td')?.textContent
   );
 
-describe('WorkloadNameFilter', () => {
+describe('TextFilter', () => {
   it('filters by what is typed', () => {
     const { container } = render(<Table />);
 
-    fireEvent.change(screen.getByPlaceholderText('Filter by Workload'), {
+    fireEvent.change(screen.getByPlaceholderText('Filter by Name'), {
       target: { value: 'kwok' },
     });
 
@@ -69,7 +69,7 @@ describe('WorkloadNameFilter', () => {
     vi.useFakeTimers();
     try {
       const { container } = render(<Table />);
-      const input = screen.getByPlaceholderText('Filter by Workload') as HTMLInputElement;
+      const input = screen.getByPlaceholderText('Filter by Name') as HTMLInputElement;
 
       fireEvent.change(input, { target: { value: 'p' } });
       // Within the header cell: the toolbar has a clear-all control of its own.
@@ -90,18 +90,20 @@ describe('WorkloadNameFilter', () => {
   it('is labelled from the table strings and registered for the header icon', () => {
     render(<Table />);
 
-    const input = screen.getByRole('textbox', { name: 'Filter by Workload' });
+    const input = screen.getByRole('textbox', { name: 'Filter by Name' });
 
-    expect(currentTable.refs.filterInputRefs.current['workload-0']).toBe(input);
+    expect(currentTable.refs.filterInputRefs.current['name-0']).toBe(input);
   });
 
   it('takes its labels from the table localization', () => {
-    render(<Table localization={{ filterByColumn: 'Filtrar por {column}', clearFilter: 'Borrar' }} />);
+    render(
+      <Table localization={{ filterByColumn: 'Filtrar por {column}', clearFilter: 'Borrar' }} />
+    );
 
-    const input = screen.getByRole('textbox', { name: 'Filtrar por Workload' });
+    const input = screen.getByRole('textbox', { name: 'Filtrar por Name' });
     fireEvent.change(input, { target: { value: 'kwok' } });
 
-    expect(input.getAttribute('placeholder')).toBe('Filtrar por Workload');
+    expect(input.getAttribute('placeholder')).toBe('Filtrar por Name');
     expect(screen.getAllByLabelText('Borrar').length).toBeGreaterThan(0);
   });
 });

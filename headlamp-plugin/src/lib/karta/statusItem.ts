@@ -8,4 +8,7 @@ export interface StatusItem {
   label: string;
   status: 'success' | 'warning' | 'error' | '';
   tooltip?: string;
+  // Shown as bare text, without the coloured pill, for a value that is not a
+  // verdict.
+  plain?: boolean;
 }

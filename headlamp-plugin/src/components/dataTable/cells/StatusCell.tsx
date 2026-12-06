@@ -16,8 +16,10 @@ export interface StatusCellProps {
 export function StatusCell({ items }: StatusCellProps) {
   return (
     <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
-      {items.map(({ label, status, tooltip }) => {
-        const pill = (
+      {items.map(({ label, status, tooltip, plain }) => {
+        const pill = plain ? (
+          <span key={label}>{label}</span>
+        ) : (
           <StatusLabel key={label} status={status}>
             {(status === 'warning' || status === 'error') && (
               <Icon aria-hidden icon="mdi:alert-outline" width="1.2rem" height="1.2rem" />

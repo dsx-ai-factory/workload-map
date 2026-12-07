@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  hasEnded,
   KARTA_PHASES,
   phaseItems,
   STATUS_UNAVAILABLE_LABEL,
@@ -103,5 +104,17 @@ describe('worstPhaseSeverity', () => {
     expect(worstPhaseSeverity(['Running', 'Failed'])).toBe(1);
     expect(worstPhaseSeverity(['SomeFuturePhase'])).toBe(Number.MAX_SAFE_INTEGER);
     expect(worstPhaseSeverity([])).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe('hasEnded', () => {
+  it('is true for Completed and Failed, alone or beside another phase', () => {
+    expect(hasEnded(['Completed'])).toBe(true);
+    expect(hasEnded(['Degraded', 'Failed'])).toBe(true);
+  });
+
+  it('is false for any other phase, and for none', () => {
+    expect(hasEnded(['Running', 'Degraded'])).toBe(false);
+    expect(hasEnded([])).toBe(false);
   });
 });

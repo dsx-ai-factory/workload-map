@@ -11,10 +11,13 @@ export interface WorkloadPhases {
   // Set when the status could not be evaluated, in which case phases is empty
   // rather than holding the last known result.
   error?: string;
+  // True until the workload's own status has been evaluated. A settled status
+  // can hold no phases at all, so an empty list does not tell the two apart.
+  pending?: boolean;
 }
 
-const NONE = { uid: '', phases: [] as string[] };
-const NO_PHASES: WorkloadPhases = { phases: [] };
+const NONE = { uid: '', phases: [] as string[], settled: false };
+const NO_PHASES: WorkloadPhases = { phases: [], pending: true };
 
 // The status of one workload through its definition. The engine is a WASM
 // call, so it reruns only for a new version of the workload or of the
@@ -27,7 +30,7 @@ export function useWorkloadPhases(
   definition: Definition,
   workload: Workload | undefined
 ): WorkloadPhases {
-  const [status, setStatus] = useState<WorkloadPhases & { uid: string }>(NONE);
+  const [status, setStatus] = useState<WorkloadPhases & { uid: string; settled: boolean }>(NONE);
   // Read through a ref: the definition is rebuilt every render, so as a
   // dependency it would rerun the effect, and its setStatus, forever.
   const latest = useRef({ definition, workload });
@@ -45,11 +48,12 @@ export function useWorkloadPhases(
     }
     let cancelled = false;
     evaluatePhases(currentDefinition.karta, current).then(
-      phases => !cancelled && setStatus({ uid, phases }),
+      phases => !cancelled && setStatus({ uid, phases, settled: true }),
       (evaluationError: unknown) =>
         !cancelled &&
         setStatus({
           uid,
+          settled: true,
           phases: [],
           error:
             evaluationError instanceof Error ? evaluationError.message : String(evaluationError),
@@ -61,7 +65,10 @@ export function useWorkloadPhases(
   }, [uid, resourceVersion, definitionVersion, hasWorkload]);
 
   return useMemo(
-    () => (status.uid === uid ? { phases: status.phases, error: status.error } : NO_PHASES),
+    () =>
+      status.settled && status.uid === uid
+        ? { phases: status.phases, error: status.error }
+        : NO_PHASES,
     [status, uid]
   );
 }

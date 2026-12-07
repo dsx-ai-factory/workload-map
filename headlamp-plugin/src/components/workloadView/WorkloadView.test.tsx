@@ -11,6 +11,8 @@ const {
   useList,
   makeWorkloadClass,
   evaluatePhases,
+  buildTree,
+  mapProps,
   headerProps,
   routeParams,
 } = vi.hoisted(() => ({
@@ -20,6 +22,8 @@ const {
   useList: vi.fn(),
   makeWorkloadClass: vi.fn(),
   evaluatePhases: vi.fn(),
+  buildTree: vi.fn(),
+  mapProps: [] as any[],
   headerProps: [] as any[],
   routeParams: { current: {} as Record<string, string> },
 }));
@@ -41,7 +45,13 @@ vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
   groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
 }));
 vi.mock('../../lib/karta/workloads', () => ({ makeWorkloadClass }));
-vi.mock('../../lib/karta/kartaUtil', () => ({ evaluatePhases }));
+vi.mock('../../lib/karta/kartaUtil', () => ({ evaluatePhases, buildTree }));
+vi.mock('../workloadMap/WorkloadMap', () => ({
+  WorkloadMap: (props: any) => {
+    mapProps.push(props);
+    return <div data-testid="map" />;
+  },
+}));
 vi.mock('../workloadHeader/WorkloadHeader', () => ({
   WorkloadHeader: (props: any) => {
     headerProps.push(props);
@@ -125,6 +135,8 @@ beforeEach(() => {
     list([item('1', 'uid-1', fieldSelector.replace('metadata.name=', ''), namespace)])
   );
   evaluatePhases.mockResolvedValue(['Running']);
+  buildTree.mockResolvedValue({ Status: { Phases: ['Running'] }, Children: [] });
+  mapProps.length = 0;
 });
 
 // What the page hands the view: the reference decoded from the address.
@@ -400,6 +412,37 @@ describe('WorkloadView', () => {
     render(<WorkloadView workload={routeRef()} />);
 
     await waitFor(() => expect(headerProps.slice(-1)[0].statusError).toBe('wasm down'));
+  });
+
+  it('shows the structure of the workload under the header', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() =>
+      expect(mapProps.slice(-1)[0].tree).toEqual({ Status: { Phases: ['Running'] }, Children: [] })
+    );
+    expect(mapProps.slice(-1)[0].root).toMatchObject({
+      name: 'bert',
+      kind: 'PyTorchJob',
+      phases: ['Running'],
+    });
+    expect(screen.getByTestId('map')).toBeTruthy();
+  });
+
+  it('reports a tree that could not be built without hiding the header', async () => {
+    buildTree.mockRejectedValue(new Error('tree down'));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() => expect(mapProps.slice(-1)[0].treeError).toBe('tree down'));
+    expect(screen.getByTestId('header')).toBeTruthy();
+  });
+
+  it('does not show the structure of a workload that is not there', () => {
+    useList.mockReturnValue(list([]));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.queryByTestId('map')).toBeNull();
   });
 
   it('evaluates again only for a new version of the workload', async () => {

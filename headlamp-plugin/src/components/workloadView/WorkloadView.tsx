@@ -14,11 +14,13 @@ import {
   useServedKinds,
 } from '../../hooks/useServedKinds/useServedKinds';
 import { useWorkloadPhases } from '../../hooks/useWorkloadPhases/useWorkloadPhases';
+import { useWorkloadTree } from '../../hooks/useWorkloadTree/useWorkloadTree';
 import type { Definition } from '../../lib/karta/definitions';
 import { gvkKey } from '../../lib/karta/gvkKey';
 import type { Workload } from '../../lib/karta/karta.types';
 import { makeWorkloadClass } from '../../lib/karta/workloads';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
+import { WorkloadMap } from '../workloadMap/WorkloadMap';
 import { WorkloadVitals } from '../workloadVitals/WorkloadVitals';
 import { workloadKey, type WorkloadRef } from './workloadRoute';
 
@@ -234,6 +236,17 @@ function WorkloadDetail({
 
   const workload = item?.jsonData as Workload | undefined;
   const status = useWorkloadPhases(definition, workload);
+  const { tree, error: treeError } = useWorkloadTree(definition, workload);
+  const mapRoot = useMemo(
+    () => ({
+      name,
+      kind,
+      namespace: namespaced ? namespace : undefined,
+      phases: status.phases,
+      statusError: status.error,
+    }),
+    [name, kind, namespaced, namespace, status.phases, status.error]
+  );
 
   // Not the hook's isLoading: Headlamp's list query has a placeholder, so that
   // flag is false for the whole first fetch. The items stay null until the list
@@ -291,6 +304,7 @@ function WorkloadDetail({
         statusError={status.error}
         statusPending={status.pending}
       />
+      <WorkloadMap tree={tree} treeError={treeError} root={mapRoot} />
     </>
   );
 }

@@ -13,8 +13,8 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | Value | Default | Description |
 | --- | --- | --- |
 | `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode: `off`, `on`, or `only`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
-| `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. Each one uses it only when its own `affinity` is empty. A parent chart that embeds this chart can set it once for all of its components. |
-| `global.tolerations` | `[]` | The tolerations for the same pods. Each one uses it only when its own `tolerations` is empty. |
+| `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. The operator and the job use it only when `affinity` is empty. The exporter uses it only when `exporter.affinity` is empty. For the exporter values, refer to [DSX workload exporter configuration](../dsx-workload-exporter/configuration.md#deployment-and-permissions). A parent chart that embeds this chart can set it once for all of its components. |
+| `global.tolerations` | `[]` | The tolerations for the same pods. The operator and the job use them only when `tolerations` is empty. The exporter uses them only when `exporter.tolerations` is empty. |
 | `operator.enabled` | `true` | Set it to `false` to skip the Karta Operator workload. The webhook resources also depend on it. |
 | `fullnameOverride` | `""` | Overrides the names of the resources. You rarely need it. |
 | `replicaCount` | `1` | The number of Karta Operator replicas. Keep it at `1` unless `leaderElection.enabled` is `true`. Without leader election, multiple replicas would reconcile concurrently, and the chart fails to render if you set a value above `1` without leader election. |

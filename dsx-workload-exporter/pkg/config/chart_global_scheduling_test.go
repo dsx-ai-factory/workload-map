@@ -48,7 +48,9 @@ func poolAffinity(pool string) *corev1.Affinity {
 
 // chartPodSpecs renders the chart with the exporter enabled and returns the Pod
 // spec of the operator Deployment, the exporter Deployment, and the CRD
-// upgrader hook Job, keyed by "operator", "exporter", and "crd-upgrader".
+// upgrader hook Job, keyed by "operator", "exporter", and "crd-upgrader". It
+// fails when the chart renders a second workload for one of the keys, so a new
+// Deployment or Job cannot silently replace one of the three.
 func chartPodSpecs(t *testing.T, values []byte, extra ...string) map[string]corev1.PodSpec {
 	t.Helper()
 	specs := map[string]corev1.PodSpec{}
@@ -61,14 +63,21 @@ func chartPodSpecs(t *testing.T, values []byte, extra ...string) map[string]core
 		if err := sigsyaml.Unmarshal(raw, &obj); err != nil {
 			t.Fatal(err)
 		}
+		var workload string
 		switch {
 		case obj.Kind == "Deployment" && obj.Metadata.Name == "dsx-workload-exporter":
-			specs["exporter"] = obj.Spec.Template.Spec
+			workload = "exporter"
 		case obj.Kind == "Deployment":
-			specs["operator"] = obj.Spec.Template.Spec
+			workload = "operator"
 		case obj.Kind == "Job":
-			specs["crd-upgrader"] = obj.Spec.Template.Spec
+			workload = "crd-upgrader"
+		default:
+			continue
 		}
+		if _, ok := specs[workload]; ok {
+			t.Fatalf("the chart renders a second %s workload (%s %q); map it to its own key", workload, obj.Kind, obj.Metadata.Name)
+		}
+		specs[workload] = obj.Spec.Template.Spec
 	}
 	return specs
 }

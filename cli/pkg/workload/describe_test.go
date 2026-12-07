@@ -584,6 +584,162 @@ spec:
 		Expect(view.Resources.MemoryBytes).To(Equal(int64(2 * (4*1024*1024*1024 + 128*1024*1024))))
 		Expect(view.Resources.GPUs).To(Equal(int64(2)), "a pod-level request cannot name an extended resource")
 	})
+
+	// A MIG slice is a fraction of a GPU, so it is counted per profile and never
+	// added to the whole-GPU total.
+	Context("MIG slices", func() {
+		It("counts slice requests per profile, apart from whole GPUs", func() {
+			view := describeObject([]byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slice-svc
+  namespace: ml-team
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: server
+          resources:
+            limits:
+              nvidia.com/mig-1g.10gb: "2"
+              nvidia.com/mig-3g.20gb: "1"
+              cpu: "500m"
+`))
+
+			Expect(view.Resources.GPUs).To(BeZero())
+			Expect(view.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 4, "3g.20gb": 2}))
+
+			deployment := componentNamed(view.Components, "deployment")
+			Expect(deployment).NotTo(BeNil())
+			Expect(deployment.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 4, "3g.20gb": 2}))
+		})
+
+		It("keeps whole GPUs and slices apart when a workload asks for both", func() {
+			request := podRequest(corev1.PodSpec{Containers: []corev1.Container{
+				gpuContainer("1"),
+				migContainer(migRequests("1g.10gb", "3")),
+			}})
+
+			Expect(request.GPUs).To(Equal(int64(1)))
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 3}))
+		})
+
+		It("reads a limit when no request is set, and a request before a limit", func() {
+			limitOnly := podRequest(corev1.PodSpec{Containers: []corev1.Container{
+				migContainer(migLimits("1g.10gb", "2")),
+			}})
+			Expect(limitOnly.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+
+			both := podRequest(corev1.PodSpec{Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{migResourceName("1g.10gb"): resourceQuantity("1")},
+					Limits:   corev1.ResourceList{migResourceName("1g.10gb"): resourceQuantity("5")},
+				},
+			}}})
+			Expect(both.MIG).To(Equal(map[string]int64{"1g.10gb": 1}), "the request is not added to its own limit")
+		})
+
+		It("sums the same profile across containers", func() {
+			request := podRequest(corev1.PodSpec{Containers: []corev1.Container{
+				migContainer(migRequests("1g.10gb", "1")),
+				migContainer(migRequests("1g.10gb", "2")),
+				migContainer(migRequests("3g.20gb", "1")),
+			}})
+
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 3, "3g.20gb": 1}))
+		})
+
+		It("leaves a declared zero out of the view", func() {
+			request := podRequest(corev1.PodSpec{Containers: []corev1.Container{
+				migContainer(migRequests("1g.10gb", "0")),
+			}})
+
+			Expect(request.MIG).To(BeEmpty())
+			Expect(request.IsEmpty()).To(BeTrue())
+		})
+
+		It("ignores an extended resource that only resembles a slice", func() {
+			request := podRequest(corev1.PodSpec{Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					"example.com/mig-1g.10gb": resourceQuantity("1"),
+					"nvidia.com/mig-":         resourceQuantity("1"),
+				}},
+			}}})
+
+			Expect(request.MIG).To(BeEmpty())
+		})
+
+		It("takes the per-profile peak across init containers and sidecars", func() {
+			sidecar := migContainer(migRequests("1g.10gb", "1"))
+			sidecar.RestartPolicy = ptr.To(corev1.ContainerRestartPolicyAlways)
+
+			request := podRequest(corev1.PodSpec{
+				InitContainers: []corev1.Container{
+					sidecar,
+					migContainer(migRequests("3g.20gb", "1")),
+				},
+				Containers: []corev1.Container{migContainer(migRequests("1g.10gb", "1"))},
+			})
+
+			// The setup container runs beside the sidecar: one 1g.10gb and one
+			// 3g.20gb at once. The app container needs one 1g.10gb, plus the
+			// sidecar's, which keeps running.
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2, "3g.20gb": 1}))
+		})
+
+		It("scales by replicas without touching the request it scaled", func() {
+			request := Resources{MIG: map[string]int64{"1g.10gb": 2}}
+
+			scaled := request.scaled(3)
+			scaled.MIG["1g.10gb"]++
+
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+			Expect(request.scaled(0).MIG).To(BeEmpty(), "no replicas request no slices")
+		})
+
+		It("adds without sharing the map it added", func() {
+			slices := Resources{MIG: map[string]int64{"1g.10gb": 1}}
+
+			var total Resources
+			total.add(slices)
+			total.add(slices)
+
+			Expect(total.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+			Expect(slices.MIG).To(Equal(map[string]int64{"1g.10gb": 1}), "the operand is left as it was")
+		})
+
+		It("subtracts a child's slices from its parent without touching either", func() {
+			parent := Resources{GPUs: 2, MIG: map[string]int64{"1g.10gb": 5, "3g.20gb": 1}}
+			child := Resources{GPUs: 1, MIG: map[string]int64{"1g.10gb": 3, "3g.20gb": 1}}
+
+			own := parent.Minus(child)
+
+			Expect(own.GPUs).To(Equal(int64(1)))
+			Expect(own.MIG).To(Equal(map[string]int64{"1g.10gb": 2}), "a profile that nets to zero drops out")
+			Expect(parent.MIG).To(Equal(map[string]int64{"1g.10gb": 5, "3g.20gb": 1}))
+			Expect(child.MIG).To(Equal(map[string]int64{"1g.10gb": 3, "3g.20gb": 1}))
+			Expect(parent.Minus(parent).IsEmpty()).To(BeTrue())
+		})
+
+		It("reports the slices a live pod holds", func() {
+			pod := livePod("slice-0", "node-01", map[string]string{"app": "slice"}, "0")
+			pod.Spec.Containers = []corev1.Container{migContainer(migRequests("1g.10gb", "2"))}
+
+			var view ComponentView
+			view.attach([]corev1.Pod{pod})
+
+			Expect(view.Pods).To(HaveLen(1))
+			Expect(view.Pods[0].Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+		})
+
+		It("leaves a workload without slices with no MIG entry at all", func() {
+			Expect(describeFixture("deployment.yaml").Resources.MIG).To(BeNil())
+		})
+	})
 })
 
 // describeObject resolves an inline manifest through the built-in catalog.
@@ -619,6 +775,31 @@ func gpuContainer(gpus string) corev1.Container {
 			Requests: corev1.ResourceList{gpuResourceName: resourceQuantity(gpus)},
 		},
 	}
+}
+
+// migResourceName spells the resource the device plugin advertises for one
+// MIG profile in the mixed strategy.
+func migResourceName(profile string) corev1.ResourceName {
+	return corev1.ResourceName("nvidia.com/mig-" + profile)
+}
+
+// migRequests declares count slices of one profile as a request.
+func migRequests(profile, count string) corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{migResourceName(profile): resourceQuantity(count)},
+	}
+}
+
+// migLimits declares count slices of one profile as a limit only.
+func migLimits(profile, count string) corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Limits: corev1.ResourceList{migResourceName(profile): resourceQuantity(count)},
+	}
+}
+
+// migContainer is a container whose only declared resources are slices.
+func migContainer(resources corev1.ResourceRequirements) corev1.Container {
+	return corev1.Container{Name: "main", Resources: resources}
 }
 
 // resourceQuantity parses a quantity a fixture spells as a string.

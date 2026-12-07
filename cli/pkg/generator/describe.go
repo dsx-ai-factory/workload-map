@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -322,15 +323,23 @@ func writeResources(out io.Writer, view *workload.DescribeView) error {
 		return fmt.Errorf("write resources: %w", err)
 	}
 
+	// MIG slices are a fraction of a GPU, so they get a column of their own,
+	// and only when the workload requests any: the table is otherwise unchanged.
+	withMIG := len(view.Resources.MIG) > 0
+
 	writer := printers.GetNewTabWriter(out)
-	fmt.Fprintln(writer, "COMPONENT\tREPLICAS\tGPU\tCPU\tMEMORY")
+	header := []string{"COMPONENT", "REPLICAS", "GPU", "CPU", "MEMORY"}
+	if withMIG {
+		header = slices.Insert(header, 3, "MIG")
+	}
+	fmt.Fprintln(writer, strings.Join(header, "\t"))
 
 	var replicas int32
 	for _, row := range resourceRows(view.Components) {
 		replicas += row.replicas
-		writeResourceRow(writer, row.name, row.replicas, row.request)
+		writeResourceRow(writer, row.name, row.replicas, row.request, withMIG)
 	}
-	writeResourceRow(writer, "TOTAL", replicas, view.Resources)
+	writeResourceRow(writer, "TOTAL", replicas, view.Resources, withMIG)
 
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("write resources: %w", err)
@@ -338,9 +347,14 @@ func writeResources(out io.Writer, view *workload.DescribeView) error {
 	return nil
 }
 
-func writeResourceRow(out io.Writer, name string, replicas int32, request workload.Resources) {
-	fmt.Fprintf(out, "%s\t%d\t%d\t%s\t%s\n",
-		name, replicas, request.GPUs, cpu(request.CPUMillis), memory(request.MemoryBytes))
+func writeResourceRow(out io.Writer, name string, replicas int32, request workload.Resources, withMIG bool) {
+	row := []string{
+		name, fmt.Sprint(replicas), fmt.Sprint(request.GPUs), cpu(request.CPUMillis), memory(request.MemoryBytes),
+	}
+	if withMIG {
+		row = slices.Insert(row, 3, orNone(migList(request.MIG)))
+	}
+	fmt.Fprintln(out, strings.Join(row, "\t"))
 }
 
 type resourceRow struct {
@@ -372,7 +386,7 @@ func isGrouping(component workload.ComponentView) bool {
 	for _, child := range component.Children {
 		replicas += child.Replicas.Desired
 	}
-	return ownRequest(component) == (workload.Resources{}) && component.Replicas.Desired == replicas
+	return ownRequest(component).IsEmpty() && component.Replicas.Desired == replicas
 }
 
 // ownRequest subtracts the children a component already rolled up. Replicas
@@ -380,9 +394,7 @@ func isGrouping(component workload.ComponentView) bool {
 func ownRequest(component workload.ComponentView) workload.Resources {
 	request := component.Resources
 	for _, child := range component.Children {
-		request.GPUs -= child.Resources.GPUs
-		request.CPUMillis -= child.Resources.CPUMillis
-		request.MemoryBytes -= child.Resources.MemoryBytes
+		request = request.Minus(child.Resources)
 	}
 	return request
 }
@@ -418,10 +430,25 @@ func podStatus(pod workload.PodView) string {
 }
 
 func resourceCell(request workload.Resources) string {
-	if request.GPUs == 0 {
-		return ""
+	var cell []string
+	if request.GPUs != 0 {
+		cell = append(cell, fmt.Sprintf("gpu: %d", request.GPUs))
 	}
-	return fmt.Sprintf("gpu: %d", request.GPUs)
+	if mig := migList(request.MIG); mig != "" {
+		cell = append(cell, "mig: "+mig)
+	}
+	return strings.Join(cell, ", ")
+}
+
+// migList names the slices by profile, in profile order so a re-run reads the
+// same: "1g.10gb=2,3g.20gb=1". It holds no space, as a table cell must not.
+func migList(slicesByProfile map[string]int64) string {
+	profiles := slices.Sorted(maps.Keys(slicesByProfile))
+	list := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		list = append(list, fmt.Sprintf("%s=%d", profile, slicesByProfile[profile]))
+	}
+	return strings.Join(list, ",")
 }
 
 // cpu renders millicores the way a request is written, so 20000m reads as 20.

@@ -440,7 +440,7 @@ func resourceCell(request workload.Resources) string {
 	return strings.Join(cell, ", ")
 }
 
-// migList names the slices by profile, in profile order so a re-run reads the
+// migList names the slices by profile, in name order so a re-run reads the
 // same: "1g.10gb=2,3g.20gb=1". It holds no space, as a table cell must not.
 func migList(slicesByProfile map[string]int64) string {
 	profiles := slices.Sorted(maps.Keys(slicesByProfile))

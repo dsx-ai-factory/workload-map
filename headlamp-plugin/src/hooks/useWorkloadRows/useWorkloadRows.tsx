@@ -33,6 +33,12 @@ export interface UseWorkloadRowsResult {
   fetchers: ReactNode;
 }
 
+// Cluster names are kubeconfig context names, so one can be "constructor" or
+// "toString". A plain lookup would return the inherited member as its state.
+function stateOf(states: Record<string, ClusterState>, cluster: string) {
+  return Object.prototype.hasOwnProperty.call(states, cluster) ? states[cluster] : undefined;
+}
+
 // Merges the definitions (cluster CRs plus embedded catalog) with a live
 // per-kind instance list and projects each instance into a row, across every
 // selected cluster.
@@ -147,7 +153,7 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   // Every selected cluster has to have reported its definitions, and every
   // kind it expects has to have reported rows or an error.
   const stillFetching = clusters.some(cluster => {
-    const state = clusterStates[cluster];
+    const state = stateOf(clusterStates, cluster);
     if (!state || state.loading) {
       return true;
     }
@@ -169,9 +175,9 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   // Kept apart: a cluster that still produced rows explains nothing about a
   // kind that failed under it, so folding the two would hide real kind errors.
   const errorsByCluster = useMemo(() => {
-    const scoped: Record<string, Error> = {};
+    const scoped: Record<string, Error> = Object.create(null);
     for (const cluster of clusters) {
-      const clusterError = clusterStates[cluster]?.error;
+      const clusterError = stateOf(clusterStates, cluster)?.error;
       if (clusterError && !causedByEngine(clusterError)) {
         scoped[cluster] = clusterError;
       }
@@ -180,9 +186,9 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   }, [clusters, clusterStates, causedByEngine]);
 
   const warningsByCluster = useMemo(() => {
-    const scoped: Record<string, Error> = {};
+    const scoped: Record<string, Error> = Object.create(null);
     for (const cluster of clusters) {
-      const warning = clusterStates[cluster]?.warning;
+      const warning = stateOf(clusterStates, cluster)?.warning;
       if (warning && !causedByEngine(warning)) {
         scoped[cluster] = warning;
       }
@@ -193,7 +199,7 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   const errorsByKind = useMemo(() => {
     const scoped: Record<string, Error> = {};
     for (const cluster of clusters) {
-      const state = clusterStates[cluster];
+      const state = stateOf(clusterStates, cluster);
       if (!state) {
         continue;
       }
@@ -214,15 +220,15 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   // Fatal only when nothing is left: one cluster failing among several is
   // partial, and reported through errorsByCluster instead.
   const everyClusterFailed =
-    clusters.length > 0 && clusters.every(cluster => !!clusterStates[cluster]?.error);
+    clusters.length > 0 && clusters.every(cluster => !!stateOf(clusterStates, cluster)?.error);
   const error = everyClusterFailed
-    ? clusters.map(cluster => clusterStates[cluster]?.error).find(Boolean) ?? null
+    ? clusters.map(cluster => stateOf(clusterStates, cluster)?.error).find(Boolean) ?? null
     : null;
 
   const rows = loading
     ? null
     : clusters.flatMap(cluster =>
-        (clusterStates[cluster]?.expectedKinds ?? []).flatMap(
+        (stateOf(clusterStates, cluster)?.expectedKinds ?? []).flatMap(
           name => rowsByKey[scopedKey(cluster, name)] ?? []
         )
       );

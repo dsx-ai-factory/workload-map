@@ -15,12 +15,17 @@ import (
 )
 
 func TestDescribeStandardInferenceService(t *testing.T) {
-	for _, withTransformer := range []bool{false, true} {
-		name := "predictor only"
-		if withTransformer {
-			name = "predictor and transformer"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		configuredTransformer bool
+		transformerPod        bool
+		desiredTransformer    int32
+	}{
+		{name: "predictor only"},
+		{name: "predictor and transformer", configuredTransformer: true, transformerPod: true, desiredTransformer: 1},
+		{name: "predictor with retiring transformer pod", transformerPod: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			spec := map[string]any{
 				"predictor": map[string]any{
 					"minReplicas": int64(1),
@@ -34,11 +39,13 @@ func TestDescribeStandardInferenceService(t *testing.T) {
 			pods := []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{
 				Name: "predictor-pod", Labels: map[string]string{"component": "predictor"},
 			}}}
-			if withTransformer {
+			if tc.configuredTransformer {
 				spec["transformer"] = map[string]any{
 					"containers":  []any{map[string]any{"name": "transformer"}},
 					"minReplicas": int64(1),
 				}
+			}
+			if tc.transformerPod {
 				pods = append(pods, corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 					Name: "transformer-pod", Labels: map[string]string{"component": "transformer"},
 				}})
@@ -73,10 +80,11 @@ func TestDescribeStandardInferenceService(t *testing.T) {
 				t.Errorf("unexpected predictor: %+v", predictor)
 			}
 			transformer := componentNamed(view.Components, "transformer")
-			if withTransformer {
-				if transformer == nil || transformer.Replicas.Desired != 1 || len(transformer.Pods) != 1 ||
+			if tc.transformerPod {
+				if transformer == nil || transformer.Replicas != (Replicas{Desired: tc.desiredTransformer, Current: 1}) ||
+					len(transformer.Pods) != 1 ||
 					transformer.Pods[0].Name != "transformer-pod" {
-					t.Errorf("expected the configured transformer and its pod, got %+v", transformer)
+					t.Errorf("expected a transformer row with its live pod, got %+v", transformer)
 				}
 			} else if transformer != nil {
 				t.Errorf("unexpected transformer: %+v", transformer)

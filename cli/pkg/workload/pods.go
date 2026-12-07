@@ -17,8 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/metadata"
-
-	"github.com/dsx-ai-factory/workload-map/internal/kube"
 )
 
 // podsGVR is the fixed core/v1 Pod resource, which discovery does not need to map.
@@ -42,7 +40,7 @@ func (a *PodAttributor) Filter(
 ) ([]corev1.Pod, []string, error) {
 	var (
 		matched  []corev1.Pod
-		failures kube.WalkFailures
+		failures WalkFailures
 	)
 	for i := range pods {
 		owned, err := a.owners.climb(ctx, pods[i].GetOwnerReferences(), pods[i].GetNamespace(),

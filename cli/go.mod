@@ -3,7 +3,6 @@ module github.com/dsx-ai-factory/workload-map/cli
 go 1.27.4
 
 require (
-	github.com/dsx-ai-factory/workload-map/internal/kube v0.0.0
 	github.com/dsx-ai-factory/workload-map/karta/sdk v0.0.0
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
@@ -92,7 +91,5 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
-
-replace github.com/dsx-ai-factory/workload-map/internal/kube => ../internal/kube
 
 replace github.com/dsx-ai-factory/workload-map/karta/sdk => ../karta/sdk

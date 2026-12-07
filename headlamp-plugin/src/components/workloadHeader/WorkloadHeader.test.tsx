@@ -41,7 +41,10 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
     </a>
   ),
 }));
-vi.mock('../../lib/karta/definitions', () => ({ KartaCR: { useGet: kartaGet } }));
+vi.mock('../../lib/karta/definitions', () => ({
+  KARTA_CRD_NAME: 'kartas.run.ai',
+  KartaCR: { useGet: kartaGet },
+}));
 vi.mock('../dataTable/cells/StatusCell', () => ({
   StatusCell: ({ items }: any) => <span>{items.map((item: any) => item.label).join(',')}</span>,
 }));
@@ -122,6 +125,21 @@ beforeEach(() => {
 });
 
 describe('WorkloadHeader', () => {
+  // A Stack's margin-based spacing indents an item that wraps; a flex gap does not.
+  it('spaces the items of its rows with a gap, so none is indented when it wraps', () => {
+    renderHeader();
+
+    const title = screen.getByRole('heading', { name: 'bert-training' }).parentElement!;
+    const meta = screen.getByLabelText('Workload details');
+
+    [title, meta].forEach(row => {
+      expect(getComputedStyle(row).gap).not.toBe('');
+      [...row.children].forEach(item => {
+        expect(getComputedStyle(item).marginLeft).not.toMatch(/^[1-9]/);
+      });
+    });
+  });
+
   it('shows the name, namespace, status and age in the title line', () => {
     renderHeader('cluster', ['Running', 'Degraded']);
 

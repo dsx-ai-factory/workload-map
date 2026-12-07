@@ -498,4 +498,92 @@ describe('useDefinitionRows', () => {
       { cluster: 'a', scope: 'definitions', error: new Error('denied') },
     ]);
   });
+
+  describe('the Karta CRD read', () => {
+    const fault = new Error('HTTP 503');
+
+    it('reports a failed read of the CRD as a failure of the links, per cluster', async () => {
+      clustersRef.current = ['a', 'b'];
+      plans.a = { names: ['Pod'] };
+      plans.b = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+
+      await act(async () => out.current.reportCRDError('b', fault));
+
+      expect(out.current.failures).toEqual([{ cluster: 'b', scope: 'links', error: fault }]);
+      await act(async () => out.current.reportCRDError('b', null));
+      expect(out.current.failures).toEqual([]);
+    });
+
+    it('ignores a failure reported for a cluster that is not selected', async () => {
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+
+      await act(async () => out.current.reportCRDError('gone', fault));
+
+      expect(out.current.failures).toEqual([]);
+    });
+
+    it('restarts only the CRD read of a cluster whose only failure is the CRD', async () => {
+      clustersRef.current = ['a', 'b'];
+      plans.a = { names: ['Pod'] };
+      plans.b = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+      await act(async () => out.current.reportCRDError('b', fault));
+
+      await act(async () => out.current.retry());
+
+      expect(out.current.crdAttempts.get('b')).toBe(1);
+      expect(out.current.crdAttempts.has('a')).toBe(false);
+      expect(mounts).toMatchObject({ a: 1, b: 1 });
+      expect(out.current.loading).toBe(false);
+      expect(out.current.rows).toHaveLength(2);
+    });
+
+    it('restarts the definitions and the CRD read of a cluster where both failed', async () => {
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'], error: new Error('503') };
+      const out = mount();
+      await act(async () => {});
+      await act(async () => out.current.reportCRDError('a', fault));
+      expect(out.current.failures.map(failure => failure.scope)).toEqual(['definitions', 'links']);
+
+      plans.a = { names: ['Pod'] };
+      await act(async () => out.current.retry());
+
+      expect(mounts).toMatchObject({ a: 2 });
+      expect(out.current.crdAttempts.get('a')).toBe(1);
+    });
+
+    it('leaves the CRD read of a healthy cluster alone when another one is retried', async () => {
+      clustersRef.current = ['a', 'b'];
+      plans.a = { names: ['Pod'] };
+      plans.b = { names: ['Pod'], error: new Error('503') };
+      const out = mount();
+      await act(async () => {});
+
+      await act(async () => out.current.retry());
+
+      expect(out.current.crdAttempts.size).toBe(0);
+    });
+
+    it('reports failed access checks as a failure of the links, and retry asks them again', async () => {
+      clustersRef.current = ['a'];
+      plans.a = { names: ['Pod'] };
+      const out = mount();
+      await act(async () => {});
+      await act(async () => out.current.reportAccessError('a', fault));
+      expect(out.current.failures).toEqual([{ cluster: 'a', scope: 'links', error: fault }]);
+
+      await act(async () => out.current.retry());
+
+      expect(out.current.crdAttempts.get('a')).toBe(1);
+      await act(async () => out.current.reportAccessError('a', null));
+      expect(out.current.failures).toEqual([]);
+    });
+  });
 });

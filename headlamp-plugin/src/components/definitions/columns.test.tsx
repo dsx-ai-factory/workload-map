@@ -34,6 +34,10 @@ vi.mock('../dataTable/cells/StatusCell', () => ({
   },
 }));
 vi.mock('../dataTable/SelectFilter', () => ({ SelectFilter: () => null }));
+vi.mock('../definitionName/DefinitionNameLink', () => ({
+  DefinitionNameLink: ({ cluster, name }: any) =>
+    createElement('a', { 'data-cluster': cluster }, name),
+}));
 
 import { servedKindKey } from '../../hooks/useServedKinds/useServedKinds';
 import { TextFilter } from '../dataTable/TextFilter';
@@ -70,6 +74,37 @@ describe('buildDefinitionColumns', () => {
     expect(ids(false, true)).not.toContain('ready');
     expect(ids(false, false)).not.toContain('ready');
     expect(ids(true, false)).toContain('ready');
+  });
+});
+
+describe('name column', () => {
+  const nameColumn = () =>
+    buildDefinitionColumns({ hasKartaCRD: true, showCluster: false }).find(c => c.id === 'name')!;
+  const renderName = (original: any) => {
+    const column = nameColumn();
+    return render(createElement('div', null, column.Cell!({ row: { original } } as any) as any))
+      .container;
+  };
+
+  // The cell only changes how the name is shown: sorting and filtering still
+  // work on the plain name, so a link in the cell cannot change them.
+  it('still sorts and filters on the plain name', () => {
+    const column = nameColumn();
+    expect(column.accessorFn!({ name: 'alpha', origin: 'cluster' } as any)).toBe('alpha');
+    expect(column.Filter).toBe(TextFilter);
+  });
+
+  it('links a cluster definition to its Karta CR', () => {
+    const link = renderName({ origin: 'cluster', cluster: 'c1', name: 'alpha' }).querySelector('a');
+    expect(link?.textContent).toBe('alpha');
+    expect(link?.getAttribute('data-cluster')).toBe('c1');
+  });
+
+  // Catalog definitions are not CRs on the cluster, so there is no page to open.
+  it('leaves a catalog definition as plain text', () => {
+    const container = renderName({ origin: 'catalog', cluster: 'c1', name: 'alpha' });
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).toBe('alpha');
   });
 });
 

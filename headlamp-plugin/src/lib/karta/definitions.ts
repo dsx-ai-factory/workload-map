@@ -16,6 +16,8 @@ export interface Definition {
   rootKind: GroupVersionKind;
 }
 
+export const KARTA_CRD_NAME = 'kartas.run.ai';
+
 // KartaCR is the kartas.run.ai CRD, cluster-scoped per
 // charts/karta/crds/run.ai_kartas.yaml.
 export const KartaCR = K8s.crd.makeCustomResourceClass({

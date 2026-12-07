@@ -268,4 +268,21 @@ describe('buildWorkloadMap', () => {
     expect(after.small).toBe(before.small);
     expect(after.large).toBe(before.large);
   });
+
+  it('gives a unique id to a card whose key holds the separators of an id', () => {
+    const child = component('c', [instance()]);
+    const tree: WorkloadTree = {
+      Status: null,
+      Children: [
+        component('group', [
+          instance({ InstanceKey: 'a', Children: [child] }),
+          instance({ InstanceKey: 'a/0:c' }),
+        ]),
+      ],
+    };
+
+    const ids = buildWorkloadMap(tree, root).nodes.map(node => node.id);
+
+    expect(new Set(ids).size).toBe(ids.length);
+  });
 });

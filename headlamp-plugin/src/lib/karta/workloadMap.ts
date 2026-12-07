@@ -100,7 +100,7 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
   // The engine's nil slices arrive as null.
   const addComponents = (parentId: string, components: ComponentNode[] | null) => {
     (components ?? []).forEach((component, componentIndex) => {
-      const componentId = `${parentId}/${componentIndex}:${component.Name}`;
+      const componentId = `${parentId}/${componentIndex}:${encodeURIComponent(component.Name)}`;
       const instances = component.Instances ?? [];
       const [only] = instances;
       const folded = instances.length === 1 && !only.InstanceKey && !only.ReplicaKey;
@@ -124,13 +124,17 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
         return;
       }
       // Keyed by the instance and replica keys, so a card keeps its id (and the
-      // focus on it) when another instance appears before it.
+      // focus on it) when another instance appears before it. The keys are
+      // encoded: a raw one could hold the separators of an id.
       const taken = new Set<string>();
       instances.forEach((instance, instanceIndex) => {
-        const key = instanceLabel(instance.InstanceKey, instance.ReplicaKey);
+        const key = [instance.InstanceKey, instance.ReplicaKey]
+          .filter(Boolean)
+          .map(part => encodeURIComponent(part as string))
+          .join('/');
         let instanceId = `${componentId}#${key || instanceIndex}`;
         if (taken.has(instanceId)) {
-          instanceId = `${instanceId}~${instanceIndex}`;
+          instanceId = `${instanceId}#${instanceIndex}`;
         }
         taken.add(instanceId);
         nodes.push({

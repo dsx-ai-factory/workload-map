@@ -14,6 +14,7 @@ import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type CheckState, reviewState } from '../../lib/karta/accessReview';
 import type { Definition } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
@@ -61,7 +62,6 @@ interface NativeResourceLinkProps {
 // A denial is an answer and is kept. A check that failed is not an answer: it is
 // asked again once a refresh brings a new workload object, which is a sign the
 // cluster is reachable, and not on a timer of its own.
-type CheckState = 'allowed' | 'denied' | 'failed';
 
 function useCanGet(
   item: KubeObject,
@@ -114,18 +114,7 @@ function useCanGet(
     pending.current = key;
     Promise.resolve()
       .then(() => itemRef.current.getAuthorization('get'))
-      .then((review): CheckState => {
-        const status = review?.status;
-        if (typeof status?.allowed !== 'boolean') {
-          return 'failed';
-        }
-        if (status.allowed) {
-          return 'allowed';
-        }
-        // An authorizer that could not decide, such as a webhook that timed out,
-        // also says not allowed, with an evaluation error, unless it denied.
-        return status.evaluationError && status.denied !== true ? 'failed' : 'denied';
-      })
+      .then(reviewState)
       .catch((): CheckState => 'failed')
       .then(state => {
         if (pending.current === key) {
@@ -206,7 +195,7 @@ export function WorkloadHeader({
     // The drawer has the table behind it and closes instead.
     <SectionBox backLink={!onClose}>
       <Stack spacing={1}>
-        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+        <Stack direction="row" spacing={1.5} useFlexGap alignItems="center" flexWrap="wrap">
           <Icon aria-hidden icon="mdi:cube-outline" width="1.75rem" height="1.75rem" />
           <Typography variant="h1" component="h1" sx={{ fontSize: '1.5rem', fontWeight: 600 }}>
             {name}
@@ -221,6 +210,7 @@ export function WorkloadHeader({
         <Stack
           direction="row"
           spacing={2}
+          useFlexGap
           alignItems="center"
           flexWrap="wrap"
           role="group"

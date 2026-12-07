@@ -49,7 +49,12 @@ install_kwok() {
     return
   fi
   log "KWOK ${KWOK_VERSION}"
-  kubectl apply --server-side -f "${base}/kwok.yaml" >/dev/null
+  # Without --node-ip the fake nodes get no InternalIP. With it, every fake node has
+  # the controller Pod IP, and kindnet on each other node routes the fake node's
+  # podCIDR through that Pod IP, fails with "network is unreachable" and crashes.
+  curl -fsSL "${base}/kwok.yaml" |
+    perl -pe 's/^(\s+- --node-ip=).*$/$1/' |
+    kubectl apply --server-side -f - >/dev/null
   kubectl -n kube-system label deploy/kwok-controller loadtest.karta/installed=true --overwrite >/dev/null
   # Job Pods must stay Running, so pod-complete never gets applied: applying it and
   # deleting it afterwards completes every Job Pod in between on a rerun.

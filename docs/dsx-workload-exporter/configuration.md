@@ -159,7 +159,8 @@ NetworkPolicy; configure network access for your monitoring system.
 
 The Service publishes unready addresses so diagnostics remain reachable during
 watch failures. Readiness still requires healthy inventory, synchronized
-required watches and, with HTTPS, a valid certificate chain. Scrape each exporter endpoint separately rather than a single
+required watches and, with HTTPS, a certificate that passes the
+[certificate check](#https). Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
 [observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
@@ -227,9 +228,9 @@ HTTPS as soon as the ServiceMonitor changes, but the old Pod serves plain HTTP
 until the rollout replaces it. Its target is down meanwhile, and if the new Pod
 cannot start, for example because it stays `Pending`, Prometheus collects
 nothing even though the old Pod is healthy. To keep collecting, apply a second
-ServiceMonitor that scrapes over HTTP before the upgrade, and delete it once the
-new Pod is ready. For the `dsx-workload` release in `karta-system`, with the
-label your Prometheus selects:
+ServiceMonitor that scrapes over HTTP before the upgrade, and delete it after the
+switch. For the `dsx-workload` release in `karta-system`, with the label your
+Prometheus selects:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -249,14 +250,31 @@ spec:
       path: /metrics
       honorLabels: true
       relabelings:
-        - targetLabel: job
-          replacement: dsx-workload-exporter-http
+        - targetLabel: karta_http_bridge
+          replacement: temporary
 ```
 
-While both exist, each Pod is up on one of the two targets and down on the
-other: the old Pod on the HTTP target, the new Pod on the HTTPS one. Expect
-`up == 0` for the scheme a Pod does not serve, and silence alerts on it for the
-switch. The `job` label keeps the two targets' series apart.
+The `karta_http_bridge` label keeps the two monitors' series apart. With
+`honorLabels: true`, a label the exporter sets wins over the target's, so a
+label rule that sets `job` would give both monitors the same series, and a
+failed scrape on one would mark the other's samples stale. The exporter never
+sets `karta_http_bridge`. While both monitors exist, each Pod is up on one target
+and down on the other: the old Pod on the HTTP target, the new Pod on the HTTPS
+one. Expect `up == 0` for the scheme a Pod does not serve, and silence alerts on
+it for the switch.
+
+Check each step in Prometheus, on the **Status > Targets** page or with the
+queries below:
+
+1. After applying the temporary monitor, wait until its target for the old Pod,
+   in the `serviceMonitor/karta-system/dsx-workload-exporter-http/0` pool, shows
+   a successful scrape: `up{namespace="karta-system", karta_http_bridge="temporary"} == 1`.
+   Then upgrade.
+2. After the upgrade, wait until the chart's monitor has scraped the new Pod
+   over HTTPS, in the `serviceMonitor/karta-system/dsx-workload-exporter/0`
+   pool: `up{namespace="karta-system", pod="<new Pod>", karta_http_bridge=""} == 1`.
+   A Ready Pod is not enough, because Prometheus discovers it later. Then
+   delete the temporary monitor.
 
 The exporter reads the certificate again on each full TLS handshake. A renewed
 Secret, for example from cert-manager, is served once the kubelet updates the
@@ -264,23 +282,34 @@ mounted files, without restarting the Pod. A client that resumes an earlier TLS
 session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
-before `tls.key` does not interrupt scrapes. A renewed certificate is served
-only while Prometheus can verify it. That needs an issuing path through the
-intermediate certificates in `tls.crt`, in any order, on which every
-certificate is valid and none rules out server authentication in its extended
-key usage. When a certificate has several issuers in `tls.crt`, such as a
-cross-signed intermediate, any one of them can complete the path. If no path is
-valid yet, the renewal is served once one is. If none can ever be, because the
-certificates have expired or are for another usage, it is never served.
-Certificates in `tls.crt` that issue nothing on a path are ignored. The exporter
-logs why it keeps the old pair.
+before `tls.key` does not interrupt scrapes.
 
-A Pod reports ready only while Prometheus can verify the certificate chain it
-serves, by the same rules. The kubelet's HTTPS probe does not check the
-certificate. Without this, a new Pod whose certificate is not valid yet, has
-expired, or is for client authentication only would count as available, and a
-rollout could remove the Pod Prometheus can still scrape. `/readyz` names the
-reason, and the exporter logs it.
+A renewed certificate is served only once it passes the check Prometheus makes,
+as far as the exporter can see it. The exporter verifies the server certificate
+with Go's certificate verifier, which Prometheus also uses, against each
+certificate in `tls.crt` that issued it. That covers their dates, server
+authentication in their extended key usage, name constraints and the other
+restrictions they carry. If the issuer is not valid yet, the renewal is served
+once it is. A renewal that can never pass is never served, for example one that
+has expired, is for client authentication only, or names a host its issuer may
+not sign for. The exporter logs why it keeps the old pair. Certificates in
+`tls.crt` that did not issue the server certificate are ignored.
+
+The exporter cannot see which CA Prometheus trusts, so it does not check the
+certificates above the issuer: Prometheus stops at the CA it trusts, which can
+be any of them. It also skips an issuer that has expired, as the verifier does.
+If Prometheus verifies such a chain, it trusts that key through another
+certificate, for example the root itself when `tls.crt` carries an expired
+cross-signed copy of it. With no issuer left in `tls.crt`, only the server
+certificate is checked. So a restriction or an expired certificate above the
+issuer is not caught, and neither is an expired issuer that Prometheus needs.
+
+A Pod reports ready only while the certificate it serves passes the same check.
+The kubelet's HTTPS probe does not check the certificate. Without this, a new
+Pod whose certificate is not valid yet, has expired, or is for client
+authentication only would count as available, and a rollout could remove the
+Pod Prometheus can still scrape. `/readyz` names the reason, and the exporter
+logs it.
 
 A standalone exporter sets both file paths instead:
 
@@ -350,8 +379,8 @@ or `secretKeyRef`. For mutual TLS, set `tls.clientSecret` to a
 `kubernetes.io/tls` Secret; the client certificate is read again on each full
 TLS handshake, so a renewed Secret is used without a restart. As with the
 serving certificate, handshakes keep the last pair that loaded until both files
-hold a matching one, and a renewed certificate is used only once the receiver
-can verify it, by the same rules but for client authentication.
+hold a matching one, and a renewed certificate is used only once it passes the
+same [certificate check](#https), for client authentication.
 
 An export that has not finished within `timeout`, retries included, is
 abandoned and logged as `OTLP metric delivery failed`. The next interval sends

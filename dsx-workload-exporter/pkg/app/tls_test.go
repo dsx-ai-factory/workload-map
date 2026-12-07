@@ -115,6 +115,76 @@ func TestReadinessRequiresAValidServingCertificate(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, "a valid renewed pair makes the Pod ready")
 }
 
+func TestReadinessAgreesWithAClientThatVerifiesTheChain(t *testing.T) {
+	now := time.Now()
+	root := issueCA(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil, nil)
+	oldRoot := issueCA(t, "old root", now.Add(-30*24*time.Hour), now.Add(-2*time.Hour), nil, nil)
+	expiredCopyOfRoot := issueCA(t, "root", now.Add(-20*24*time.Hour), now.Add(-3*time.Hour), &oldRoot, root.key)
+	notYetValid := issueCA(t, "intermediate", now.Add(20*time.Minute), now.Add(24*time.Hour), &root, nil)
+	apps := issueCA(t, "apps intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root, nil, ".apps.example.test")
+	server := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	for name, tc := range map[string]struct {
+		issuer   testCA
+		dnsName  string
+		usages   []x509.ExtKeyUsage
+		bundle   []*x509.Certificate
+		verified bool
+	}{
+		"a certificate the trusted root issued": {issuer: root, usages: server, verified: true},
+		"an expired cross-signed copy of the trusted root": {
+			issuer: root, usages: server, bundle: []*x509.Certificate{expiredCopyOfRoot.cert}, verified: true,
+		},
+		"an intermediate that is not valid yet": {issuer: notYetValid, usages: server, bundle: []*x509.Certificate{notYetValid.cert}},
+		"a name the intermediate may sign for": {
+			issuer: apps, dnsName: "exporter.apps.example.test", usages: server, bundle: []*x509.Certificate{apps.cert}, verified: true,
+		},
+		"a name the intermediate may not sign for": {
+			issuer: apps, dnsName: "exporter.test", usages: server, bundle: []*x509.Certificate{apps.cert},
+		},
+		"a certificate for client authentication only": {issuer: root, usages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			template := &x509.Certificate{
+				SerialNumber: big.NewInt(2),
+				Subject:      pkix.Name{CommonName: "dsx-workload-exporter"},
+				IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+				NotBefore:    now.Add(-time.Minute),
+				NotAfter:     now.Add(time.Hour),
+				KeyUsage:     x509.KeyUsageDigitalSignature,
+				ExtKeyUsage:  tc.usages,
+			}
+			if tc.dnsName != "" {
+				template.DNSNames = []string{tc.dnsName}
+			}
+			certFile, keyFile := tc.issuer.writeLeaf(t, t.TempDir(), template, tc.bundle...)
+			tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile)
+			require.NoError(t, err)
+			address := startTLSApplication(t, tlsConfig, tlsValid)
+
+			// Like the kubelet's HTTPS probe, this client does not verify the
+			// certificate. Like Prometheus, the other one trusts only the root.
+			probe := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // as the kubelet probes
+				DisableKeepAlives: true,
+			}}
+			resp, err := probe.Get("https://" + address + "/readyz")
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			scraper := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+				TLSClientConfig:   &tls.Config{RootCAs: root.pool, MinVersion: tls.VersionTLS12},
+				DisableKeepAlives: true,
+			}}
+			scrape, scrapeErr := scraper.Get("https://" + address + "/healthz")
+			if scrapeErr == nil {
+				require.NoError(t, scrape.Body.Close())
+			}
+
+			require.Equal(t, tc.verified, scrapeErr == nil, "the verifying client: %v", scrapeErr)
+			require.Equal(t, tc.verified, resp.StatusCode == http.StatusOK, "readiness must agree with the verifying client")
+		})
+	}
+}
+
 // startTLSApplication serves an application over HTTPS whose runtime is ready,
 // and stops it when t ends.
 func startTLSApplication(t *testing.T, tlsConfig *tls.Config, tlsValid func() error) string {
@@ -194,6 +264,59 @@ func (ca testCA) writeServingPairValid(t *testing.T, dir string, serial int64, n
 	require.NoError(t, err)
 	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
+	return certFile, keyFile
+}
+
+// issueCA returns a CA named name, valid from notBefore to notAfter, that
+// parent signs, or that signs itself when parent is nil. It uses key, or a new
+// one when key is nil, and may sign only for names under permitted, if any.
+func issueCA(t *testing.T, name string, notBefore, notAfter time.Time, parent *testCA, key *ecdsa.PrivateKey, permitted ...string) testCA {
+	t.Helper()
+	if key == nil {
+		var err error
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: name},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		PermittedDNSDomains:   permitted,
+	}
+	signer, signerKey := template, key
+	if parent != nil {
+		signer, signerKey = parent.cert, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, signer, &key.PublicKey, signerKey)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return testCA{cert: cert, key: key, pool: pool}
+}
+
+// writeLeaf writes into dir a tls.crt holding a certificate from template that
+// ca signs, followed by bundle, and its tls.key.
+func (ca testCA) writeLeaf(t *testing.T, dir string, template *x509.Certificate, bundle ...*x509.Certificate) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
+	require.NoError(t, err)
+	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	for _, cert := range bundle {
+		chain = append(chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})...)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	require.NoError(t, os.WriteFile(certFile, chain, 0o600))
 	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
 	return certFile, keyFile
 }

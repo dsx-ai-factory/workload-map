@@ -10,6 +10,7 @@ export interface WorkloadRow {
   cluster: string;
   kind: string;
   apiGroup: string;
+  version: string;
   creationTimestamp: string;
 
   // Karta-normalized phases, in no guaranteed order.

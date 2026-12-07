@@ -2,19 +2,19 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { act, render } from '@testing-library/react';
-import { useContext } from 'react';
+import { useContext, useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { clustersRef, tableProps, seenDiscovery, seenRows, seenCRDs, fetcherProps } = vi.hoisted(
-  () => ({
+const { clustersRef, tableProps, seenDiscovery, seenRows, seenCRDs, fetcherProps, fetcherMounts } =
+  vi.hoisted(() => ({
     clustersRef: { current: ['a'] as string[] },
     tableProps: [] as any[],
     seenDiscovery: [] as any[],
     seenRows: [] as any[],
     seenCRDs: [] as any[],
     fetcherProps: [] as any[],
-  })
-);
+    fetcherMounts: [] as string[],
+  }));
 
 vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({ DateLabel: () => null }));
@@ -37,6 +37,9 @@ vi.mock('../dataTable/DataTable', () => ({
 vi.mock('../definitionName/KartaCRDFetcher', () => ({
   KartaCRDFetcher: (props: any) => {
     fetcherProps.push(props);
+    useEffect(() => {
+      fetcherMounts.push(props.cluster);
+    }, []);
     return null;
   },
 }));
@@ -54,6 +57,7 @@ beforeEach(() => {
   seenRows.length = 0;
   seenCRDs.length = 0;
   fetcherProps.length = 0;
+  fetcherMounts.length = 0;
   clustersRef.current = ['a'];
 });
 
@@ -145,5 +149,37 @@ describe('DefinitionsTable', () => {
 
     act(() => report('a', false));
     expect([...seenCRDs[seenCRDs.length - 1]]).toEqual(['b']);
+  });
+
+  it('reads the CRD of a cluster again, and only that one, when its attempt changes', () => {
+    clustersRef.current = ['a', 'b'];
+    const table = (attempts: Map<string, number>) => (
+      <DefinitionsTable
+        rows={[]}
+        discoveryByCluster={new Map()}
+        hasKartaCRD
+        crdAttempts={attempts}
+      />
+    );
+    const { rerender } = render(table(new Map()));
+    expect(fetcherMounts.sort()).toEqual(['a', 'b']);
+
+    rerender(table(new Map([['b', 1]])));
+
+    expect(fetcherMounts.sort()).toEqual(['a', 'b', 'b']);
+  });
+
+  it('hands each fetcher the reporter of CRD faults', () => {
+    const onCRDError = vi.fn();
+    render(
+      <DefinitionsTable
+        rows={[]}
+        discoveryByCluster={new Map()}
+        hasKartaCRD
+        onCRDError={onCRDError}
+      />
+    );
+
+    expect(fetcherProps[0].onError).toBe(onCRDError);
   });
 });

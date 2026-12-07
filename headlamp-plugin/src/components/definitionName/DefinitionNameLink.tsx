@@ -2,9 +2,10 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
-import { useContext } from 'react';
+import { useContext, useEffect } from 'react';
 import { KARTA_CRD_NAME, KartaCR } from '../../lib/karta/definitions';
 import { RouteLink } from '../routeLink/RouteLink';
+import { accessKey, KartaAccessContext } from './KartaAccessContext';
 import { KartaCRDContext } from './KartaCRDContext';
 
 interface DefinitionNameProps {
@@ -30,11 +31,21 @@ function DefinitionName({ cluster, name, linked }: DefinitionNameProps & { linke
   );
 }
 
-// For a table row, which was listed from the cluster's Karta CRs and so already
-// proves the CR was read. The CRD answer comes from the table, once per cluster.
+// A name links only once the CRD was read and the user may get this Karta; otherwise it is text.
 export function DefinitionNameLink({ cluster, name }: DefinitionNameProps) {
   const readableCRDs = useContext(KartaCRDContext);
-  return <DefinitionName cluster={cluster} name={name} linked={readableCRDs.has(cluster)} />;
+  const { states, request } = useContext(KartaAccessContext);
+  const readable = readableCRDs.has(cluster);
+  const state = states.get(accessKey(cluster, name));
+
+  // The state is a dependency so a check dropped for a retry is asked again.
+  useEffect(() => {
+    if (readable) {
+      request(cluster, name);
+    }
+  }, [readable, state, cluster, name, request]);
+
+  return <DefinitionName cluster={cluster} name={name} linked={readable && state === 'allowed'} />;
 }
 
 // For a name that was not listed with its CR, such as the header of a workload.

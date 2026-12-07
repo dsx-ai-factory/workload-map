@@ -68,4 +68,63 @@ describe('KartaCRDFetcher', () => {
 
     expect(onReadable).toHaveBeenLastCalledWith('prod', true);
   });
+
+  describe('reporting a fault', () => {
+    const fault = Object.assign(new Error('HTTP 503'), { status: 503 });
+
+    it('reports a read that failed for a reason asking again may fix', () => {
+      crdGet.mockReturnValue([null, fault]);
+      const onError = vi.fn();
+
+      render(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />);
+
+      expect(onError).toHaveBeenLastCalledWith('prod', fault);
+    });
+
+    it.each([
+      ['is denied', [null, { status: 403, message: 'forbidden' }]],
+      ['is not found', [null, { status: 404, message: 'not found' }]],
+      ['has not loaded', [null, null]],
+      ['is read', loaded],
+    ])('reports no fault while the CRD %s', (_case, result) => {
+      crdGet.mockReturnValue(result);
+      const onError = vi.fn();
+
+      render(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />);
+
+      expect(onError).toHaveBeenLastCalledWith('prod', null);
+    });
+
+    it('reports no fault when a refresh failed behind a CRD that was read', () => {
+      crdGet.mockReturnValue([{ metadata: { name: 'kartas.run.ai' } }, fault]);
+      const onError = vi.fn();
+
+      render(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />);
+
+      expect(onError).toHaveBeenLastCalledWith('prod', null);
+    });
+
+    it('clears the fault when the read recovers, and when it unmounts', () => {
+      crdGet.mockReturnValue([null, fault]);
+      const onError = vi.fn();
+      const view = render(
+        <KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />
+      );
+
+      crdGet.mockReturnValue(loaded);
+      view.rerender(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />);
+      expect(onError).toHaveBeenLastCalledWith('prod', null);
+
+      crdGet.mockReturnValue([null, fault]);
+      view.rerender(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} onError={onError} />);
+      view.unmount();
+      expect(onError).toHaveBeenLastCalledWith('prod', null);
+    });
+
+    it('does not need a reporter', () => {
+      crdGet.mockReturnValue([null, fault]);
+
+      expect(() => render(<KartaCRDFetcher cluster="prod" onReadable={vi.fn()} />)).not.toThrow();
+    });
+  });
 });

@@ -37,7 +37,7 @@ describe('scaleRangeLabel', () => {
   it('shows the bounds, open on the side that has none', () => {
     expect(scaleRangeLabel({ replicas: 2, minReplicas: 8, maxReplicas: 32 })).toBe('scale 8..32');
     expect(scaleRangeLabel({ minReplicas: 1 })).toBe('scale 1..');
-    expect(scaleRangeLabel({ maxReplicas: 5 })).toBe('scale 0..5');
+    expect(scaleRangeLabel({ maxReplicas: 5 })).toBe('max 5');
   });
 });
 
@@ -199,7 +199,7 @@ describe('buildWorkloadMap', () => {
       ['instance', 'a'],
       ['instance', 'b / r1'],
     ]);
-    expect(map.nodes[2].data).toMatchObject({ detail: 'instance', count: 2 });
+    expect(map.nodes[2].data).toMatchObject({ detail: 'instance · Pod · v1', count: 2 });
     expect(map.nodes[3].data.count).toBeUndefined();
     expect(map.nodes[1].data.count).toBeUndefined();
     expect(map.nodes[1].data.resources).toBeUndefined();
@@ -260,5 +260,27 @@ describe('buildWorkloadMap', () => {
 
     expect(new Set(map.nodes.map(node => node.id)).size).toBe(map.nodes.length);
     expect(new Set(map.edges.map(edge => edge.id)).size).toBe(map.edges.length);
+  });
+
+  it('keeps the id of an instance when another one appears before it', () => {
+    const idsOf = (keys: string[]) =>
+      buildWorkloadMap(
+        {
+          Status: null,
+          Children: [
+            component(
+              'worker',
+              keys.map(key => instance({ InstanceKey: key }))
+            ),
+          ],
+        },
+        root
+      ).nodes.map(node => [node.data.label, node.id]);
+
+    const before = Object.fromEntries(idsOf(['small', 'large']));
+    const after = Object.fromEntries(idsOf(['alpha', 'small', 'large']));
+
+    expect(after.small).toBe(before.small);
+    expect(after.large).toBe(before.large);
   });
 });

@@ -6,14 +6,24 @@ import { Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponent
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import { useTheme } from '@mui/material/styles';
-import { Background, Controls, type Edge, Panel, ReactFlow } from '@xyflow/react';
-import { useMemo } from 'react';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {
+  Background,
+  Controls,
+  type Edge,
+  Panel,
+  ReactFlow,
+  useReactFlow,
+  useStore,
+} from '@xyflow/react';
+import { useEffect, useMemo } from 'react';
 import type { WorkloadTree } from '../../lib/karta/karta.types';
 import { buildWorkloadMap, type WorkloadMapRoot } from '../../lib/karta/workloadMap';
 import { layoutWorkloadMap } from '../../lib/karta/workloadMapLayout';
 import { accentColor, type MapFlowNode, MapNode } from './MapNode';
 
 const MAP_HEIGHT = 480;
+const FIT_OPTIONS = { padding: 0.15, maxZoom: 1 };
 
 // Defined once: a new object each render makes the renderer rebuild every node.
 const NODE_TYPES = { workloadMap: MapNode };
@@ -31,8 +41,37 @@ export interface WorkloadMapProps {
   root: WorkloadMapRoot;
 }
 
+// A live update can move every card out of the view, such as scaling sixteen
+// groups down to one. The view is refitted then, and left alone otherwise so a
+// zoom the user chose survives an ordinary refresh.
+function RefitWhenLost({ nodes }: { nodes: MapFlowNode[] }) {
+  const { getNodes, getViewport, fitView } = useReactFlow();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const { x, y, zoom } = getViewport();
+      const anyVisible = getNodes().some(node => {
+        const left = node.position.x * zoom + x;
+        const top = node.position.y * zoom + y;
+        const right = left + (node.measured?.width ?? 0) * zoom;
+        const bottom = top + (node.measured?.height ?? 0) * zoom;
+        return right > 0 && left < width && bottom > 0 && top < height;
+      });
+      if (!anyVisible) {
+        fitView(FIT_OPTIONS);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [nodes, width, height, getNodes, getViewport, fitView]);
+
+  return null;
+}
+
 export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
   const theme = useTheme();
+  const touch = useMediaQuery('(pointer: coarse)');
 
   const { nodes, edges } = useMemo(() => {
     if (!tree) {
@@ -81,9 +120,11 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
           data-testid="workload-map"
           sx={{
             height: MAP_HEIGHT,
-            // A vertical swipe that starts on the map scrolls the page; a
-            // horizontal one still pans the map.
-            '@media (pointer: coarse)': { '& .react-flow__pane': { touchAction: 'pan-y' } },
+            // On a touch screen the map does not take the swipe: it scrolls the
+            // page, and the buttons zoom and refit the map.
+            '@media (pointer: coarse)': {
+              '& .react-flow__pane': { touchAction: 'pan-y !important' },
+            },
           }}
         >
           <ReactFlow
@@ -95,7 +136,8 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
             nodesConnectable={false}
             elementsSelectable={false}
             fitView
-            fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+            fitViewOptions={FIT_OPTIONS}
+            panOnDrag={!touch}
             minZoom={0.2}
             aria-label="Workload structure map"
             ariaLabelConfig={{
@@ -108,9 +150,8 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
             zoomOnScroll={false}
             zoomActivationKeyCode={['Meta', 'Control']}
             preventScrolling={false}
-            // A workload with many instances has more cards than fit the view.
-            onlyRenderVisibleElements
           >
+            <RefitWhenLost nodes={nodes} />
             <Background />
             <Controls position="bottom-right" showInteractive={false} />
             <Panel position="bottom-left">

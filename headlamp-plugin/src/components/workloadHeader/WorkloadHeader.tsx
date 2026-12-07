@@ -10,6 +10,7 @@ import {
   ViewButton,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
+import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
@@ -203,11 +204,28 @@ export function WorkloadHeader({
             {name}
           </Typography>
           {namespace && <Chip size="small" variant="outlined" label={namespace} />}
-          {phases === undefined && statusError === undefined ? (
-            <Skeleton variant="rounded" width={72} height={24} data-testid="status-loading" />
-          ) : (
-            <StatusCell items={statusItems(phases ?? [], statusError)} />
-          )}
+          <Box role="status">
+            {phases === undefined && statusError === undefined ? (
+              <>
+                <Skeleton variant="rounded" width={72} height={24} data-testid="status-loading" />
+                <Box
+                  component="span"
+                  sx={{
+                    position: 'absolute',
+                    width: 1,
+                    height: 1,
+                    overflow: 'hidden',
+                    clip: 'rect(0 0 0 0)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Loading status
+                </Box>
+              </>
+            ) : (
+              <StatusCell items={statusItems(phases ?? [], statusError)} />
+            )}
+          </Box>
           <Typography variant="body2" color="text.secondary" component="span">
             <DateLabel date={workload.metadata.creationTimestamp} format="mini" />
           </Typography>

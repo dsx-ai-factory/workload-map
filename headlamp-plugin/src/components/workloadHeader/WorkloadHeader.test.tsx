@@ -151,6 +151,7 @@ describe('WorkloadHeader', () => {
     );
 
     expect(screen.getByTestId('status-loading')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Loading status');
   });
 
   it('shows the name, namespace, status and age in the title line', () => {

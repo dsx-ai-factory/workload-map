@@ -55,7 +55,12 @@ export function scaleRangeLabel(scale: Scale | null | undefined): string | undef
   if (scale?.minReplicas === undefined && scale?.maxReplicas === undefined) {
     return undefined;
   }
-  return `scale ${scale.minReplicas ?? 0}..${scale.maxReplicas ?? ''}`;
+  // A bound that is not declared is not invented: the workload's own default
+  // for it is not known here.
+  if (scale.minReplicas === undefined) {
+    return `max ${scale.maxReplicas}`;
+  }
+  return `scale ${scale.minReplicas}..${scale.maxReplicas ?? ''}`;
 }
 
 function kindLabel(kind: GroupVersionKind | null): string | undefined {
@@ -122,8 +127,16 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
         addComponents(componentId, only.Children);
         return;
       }
+      // Keyed by the instance and replica keys, so a card keeps its id (and the
+      // focus on it) when another instance appears before it.
+      const taken = new Set<string>();
       instances.forEach((instance, instanceIndex) => {
-        const instanceId = `${componentId}#${instanceIndex}`;
+        const key = instanceLabel(instance.InstanceKey, instance.ReplicaKey);
+        let instanceId = `${componentId}#${key || instanceIndex}`;
+        if (taken.has(instanceId)) {
+          instanceId = `${instanceId}~${instanceIndex}`;
+        }
+        taken.add(instanceId);
         nodes.push({
           id: instanceId,
           data: {
@@ -131,7 +144,11 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
             label:
               instanceLabel(instance.InstanceKey, instance.ReplicaKey) ||
               `instance ${instanceIndex + 1}`,
-            detail: joinLines('instance', scaleRangeLabel(instance.Scale)),
+            detail: joinLines(
+              'instance',
+              kindLabel(component.Kind),
+              scaleRangeLabel(instance.Scale)
+            ),
             count: instance.Scale?.replicas,
             resources: podResourcesLabel(instance.ExtractedInstance),
           },

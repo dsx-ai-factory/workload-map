@@ -70,6 +70,11 @@ describe('useWorkloadTree', () => {
   it.each([
     ['a new workload version', workload('2'), definition()],
     ['a new definition version', workload(), definition('2')],
+    [
+      'another catalog entry for the same kind',
+      workload(),
+      { ...definition(''), origin: 'catalog' as const },
+    ],
   ])('builds again for %s', async (_case, nextWorkload, nextDefinition) => {
     const { result, rerender } = renderHook(({ def, wl }) => useWorkloadTree(def, wl), {
       initialProps: { def: definition(), wl: workload() },

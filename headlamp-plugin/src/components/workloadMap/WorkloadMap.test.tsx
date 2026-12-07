@@ -5,7 +5,14 @@ import { createTheme, hexToRgb, ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { flowProps } = vi.hoisted(() => ({ flowProps: [] as any[] }));
+const { flowProps, flowApi } = vi.hoisted(() => ({
+  flowProps: [] as any[],
+  flowApi: {
+    getNodes: vi.fn(() => [] as any[]),
+    getViewport: vi.fn(() => ({ x: 0, y: 0, zoom: 1 })),
+    fitView: vi.fn(),
+  },
+}));
 
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   SectionBox: ({ title, children }: any) => (
@@ -32,6 +39,8 @@ vi.mock('@xyflow/react', () => ({
       data-position={position}
     />
   ),
+  useReactFlow: () => flowApi,
+  useStore: (select: any) => select({ width: 600, height: 400 }),
   Panel: ({ children }: any) => <div data-testid="panel">{children}</div>,
   ReactFlow: (props: any) => {
     flowProps.push(props);
@@ -90,6 +99,8 @@ const tree: WorkloadTree = {
 
 beforeEach(() => {
   flowProps.length = 0;
+  flowApi.fitView.mockClear();
+  flowApi.getNodes.mockReturnValue([]);
 });
 
 describe('WorkloadMap', () => {
@@ -216,6 +227,7 @@ describe('WorkloadMap', () => {
   it('is read-only', () => {
     render(<WorkloadMap tree={tree} root={root} />);
 
+    expect(flowProps.slice(-1)[0].onlyRenderVisibleElements).toBeUndefined();
     expect(flowProps.slice(-1)[0]).toMatchObject({
       nodesDraggable: false,
       nodesConnectable: false,
@@ -224,14 +236,37 @@ describe('WorkloadMap', () => {
   });
 
   // The map sits in a scrolling page: the wheel must scroll the page.
-  it('leaves the wheel to the page and renders only the cards in view', () => {
+  it('leaves the wheel to the page and renders every card, so Tab reaches all', () => {
     render(<WorkloadMap tree={tree} root={root} />);
 
     expect(flowProps.slice(-1)[0]).toMatchObject({
       zoomOnScroll: false,
       zoomActivationKeyCode: ['Meta', 'Control'],
       preventScrolling: false,
-      onlyRenderVisibleElements: true,
+      panOnDrag: true,
+    });
+  });
+
+  describe('refitting the view', () => {
+    const tree: WorkloadTree = {
+      Status: null,
+      Children: [{ Name: 'worker', Kind: null, HasPodDefinition: true, Instances: [] } as any],
+    };
+    const node = (x: number) => ({ position: { x, y: 0 }, measured: { width: 100, height: 50 } });
+
+    it('refits when every card is outside the view', async () => {
+      flowApi.getNodes.mockReturnValue([node(5000), node(6000)]);
+      render(<WorkloadMap tree={tree} root={root} />);
+
+      await vi.waitFor(() => expect(flowApi.fitView).toHaveBeenCalled());
+    });
+
+    it('keeps the view when a card is still in it', async () => {
+      flowApi.getNodes.mockReturnValue([node(5000), node(100)]);
+      render(<WorkloadMap tree={tree} root={root} />);
+
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(flowApi.fitView).not.toHaveBeenCalled();
     });
   });
 

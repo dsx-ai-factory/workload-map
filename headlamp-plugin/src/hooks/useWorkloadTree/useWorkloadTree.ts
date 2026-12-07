@@ -33,7 +33,13 @@ export function useWorkloadTree(
   const hasWorkload = !!workload;
   const uid = workload?.metadata?.uid ?? '';
   const resourceVersion = workload?.metadata?.resourceVersion ?? '';
-  const definitionVersion = definition.karta.metadata.resourceVersion ?? '';
+  // A catalog definition has no resourceVersion, so the origin and name tell
+  // which entry won for the kind.
+  const definitionVersion = [
+    definition.origin,
+    definition.karta.metadata.name,
+    definition.karta.metadata.resourceVersion ?? '',
+  ].join('/');
 
   useEffect(() => {
     const { definition: currentDefinition, workload: current } = latest.current;

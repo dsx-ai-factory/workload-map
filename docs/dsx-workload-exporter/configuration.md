@@ -221,9 +221,9 @@ HTTPS as soon as the ServiceMonitor changes, but the old Pod serves plain HTTP
 until the rollout replaces it. Its target is down meanwhile, and if the new Pod
 cannot start, for example because it stays `Pending`, Prometheus collects
 nothing even though the old Pod is healthy. To keep collecting, apply a second
-ServiceMonitor that scrapes over HTTP before the upgrade, and delete it once the
-new Pod is ready. For the `dsx-workload` release in `karta-system`, with the
-label your Prometheus selects:
+ServiceMonitor that scrapes over HTTP before the upgrade, and delete it after the
+switch. For the `dsx-workload` release in `karta-system`, with the label your
+Prometheus selects:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -243,14 +243,31 @@ spec:
       path: /metrics
       honorLabels: true
       relabelings:
-        - targetLabel: job
-          replacement: dsx-workload-exporter-http
+        - targetLabel: karta_http_bridge
+          replacement: temporary
 ```
 
-While both exist, each Pod is up on one of the two targets and down on the
-other: the old Pod on the HTTP target, the new Pod on the HTTPS one. Expect
-`up == 0` for the scheme a Pod does not serve, and silence alerts on it for the
-switch. The `job` label keeps the two targets' series apart.
+The `karta_http_bridge` label keeps the two monitors' series apart. With
+`honorLabels: true`, a label the exporter sets wins over the target's, so a
+label rule that sets `job` would give both monitors the same series, and a
+failed scrape on one would mark the other's samples stale. The exporter never
+sets `karta_http_bridge`. While both monitors exist, each Pod is up on one target
+and down on the other: the old Pod on the HTTP target, the new Pod on the HTTPS
+one. Expect `up == 0` for the scheme a Pod does not serve, and silence alerts on
+it for the switch.
+
+Check each step in Prometheus, on the **Status > Targets** page or with the
+queries below:
+
+1. After applying the temporary monitor, wait until its target for the old Pod,
+   in the `serviceMonitor/karta-system/dsx-workload-exporter-http/0` pool, shows
+   a successful scrape: `up{namespace="karta-system", karta_http_bridge="temporary"} == 1`.
+   Then upgrade.
+2. After the upgrade, wait until the chart's monitor has scraped the new Pod
+   over HTTPS, in the `serviceMonitor/karta-system/dsx-workload-exporter/0`
+   pool: `up{namespace="karta-system", pod="<new Pod>", karta_http_bridge=""} == 1`.
+   A Ready Pod is not enough, because Prometheus discovers it later. Then
+   delete the temporary monitor.
 
 The exporter reads the certificate again on each full TLS handshake. A renewed
 Secret, for example from cert-manager, is served once the kubelet updates the

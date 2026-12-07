@@ -76,6 +76,8 @@ The type match is lenient, as for `kli get`. `kli` places a pod by its ownership
 
 With `-f`, `kli` builds the same view from a manifest alone, with no cluster and no pods. The structure and the desired scale are real, and everything live is absent. It looks up the definition in the built-in catalog and in the cluster, if it can reach one. It does not read a definition from a local file.
 
+The `GPU` column of the resources table counts whole GPUs, requested as `nvidia.com/gpu`. A MIG slice is a fraction of a GPU, so it is not added to that count. When a workload requests MIG slices, such as `nvidia.com/mig-1g.10gb`, the table gains a `MIG` column, and the tree rows gain a `mig:` cell. Both list the slices as `profile=count` pairs in profile order, for example `1g.10gb=2,3g.20gb=1`. With `-o json` or `-o yaml`, every `resources` object carries the same counts in a `mig` field, a map from profile to count. The field is absent when no slice is requested.
+
 | Option | Description |
 | --- | --- |
 | `--component-limit <n>` | The maximum number of components shown under each parent in the tree. The default shows every component. When you set it, components with an unhealthy pod, and then components with missing pods, come first. It applies to the table output only. |

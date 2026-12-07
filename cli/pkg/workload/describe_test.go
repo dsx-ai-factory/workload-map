@@ -691,14 +691,16 @@ spec:
 			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2, "3g.20gb": 1}))
 		})
 
-		It("scales by replicas without touching the request it scaled", func() {
+		It("scales by replicas without sharing the map it scaled", func() {
 			request := Resources{MIG: map[string]int64{"1g.10gb": 2}}
 
-			scaled := request.scaled(3)
-			scaled.MIG["1g.10gb"]++
-
-			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+			Expect(request.scaled(3).MIG).To(Equal(map[string]int64{"1g.10gb": 6}))
 			Expect(request.scaled(0).MIG).To(BeEmpty(), "no replicas request no slices")
+
+			// One replica returns the same counts, and still a map of its own.
+			one := request.scaled(1)
+			one.MIG["1g.10gb"] = 99
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
 		})
 
 		It("adds without sharing the map it added", func() {
@@ -706,8 +708,12 @@ spec:
 
 			var total Resources
 			total.add(slices)
-			total.add(slices)
+			total.MIG["1g.10gb"] = 99
+			Expect(slices.MIG).To(Equal(map[string]int64{"1g.10gb": 1}), "the first add copies into an empty total")
 
+			total = Resources{}
+			total.add(slices)
+			total.add(slices)
 			Expect(total.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
 			Expect(slices.MIG).To(Equal(map[string]int64{"1g.10gb": 1}), "the operand is left as it was")
 		})
@@ -723,6 +729,11 @@ spec:
 			Expect(parent.MIG).To(Equal(map[string]int64{"1g.10gb": 5, "3g.20gb": 1}))
 			Expect(child.MIG).To(Equal(map[string]int64{"1g.10gb": 3, "3g.20gb": 1}))
 			Expect(parent.Minus(parent).IsEmpty()).To(BeTrue())
+
+			// Taking nothing away still returns a map of its own.
+			same := parent.Minus(Resources{})
+			same.MIG["1g.10gb"] = 99
+			Expect(parent.MIG).To(Equal(map[string]int64{"1g.10gb": 5, "3g.20gb": 1}))
 		})
 
 		It("reports the slices a live pod holds", func() {

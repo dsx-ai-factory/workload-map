@@ -152,7 +152,8 @@ network access for your monitoring system.
 
 The Service publishes unready addresses so diagnostics remain reachable during
 watch failures. Readiness still requires healthy inventory, synchronized
-required watches and, with HTTPS, a valid certificate chain. Scrape each exporter endpoint separately rather than a single
+required watches and, with HTTPS, a certificate that passes the
+[certificate check](#https). Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
 [observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
@@ -257,23 +258,34 @@ mounted files, without restarting the Pod. A client that resumes an earlier TLS
 session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
-before `tls.key` does not interrupt scrapes. A renewed certificate is served
-only while Prometheus can verify it. That needs an issuing path through the
-intermediate certificates in `tls.crt`, in any order, on which every
-certificate is valid and none rules out server authentication in its extended
-key usage. When a certificate has several issuers in `tls.crt`, such as a
-cross-signed intermediate, any one of them can complete the path. If no path is
-valid yet, the renewal is served once one is. If none can ever be, because the
-certificates have expired or are for another usage, it is never served.
-Certificates in `tls.crt` that issue nothing on a path are ignored. The exporter
-logs why it keeps the old pair.
+before `tls.key` does not interrupt scrapes.
 
-A Pod reports ready only while Prometheus can verify the certificate chain it
-serves, by the same rules. The kubelet's HTTPS probe does not check the
-certificate. Without this, a new Pod whose certificate is not valid yet, has
-expired, or is for client authentication only would count as available, and a
-rollout could remove the Pod Prometheus can still scrape. `/readyz` names the
-reason, and the exporter logs it.
+A renewed certificate is served only once it passes the check Prometheus makes,
+as far as the exporter can see it. The exporter verifies the server certificate
+with Go's certificate verifier, which Prometheus also uses, against each
+certificate in `tls.crt` that issued it. That covers their dates, server
+authentication in their extended key usage, name constraints and the other
+restrictions they carry. If the issuer is not valid yet, the renewal is served
+once it is. A renewal that can never pass is never served, for example one that
+has expired, is for client authentication only, or names a host its issuer may
+not sign for. The exporter logs why it keeps the old pair. Certificates in
+`tls.crt` that did not issue the server certificate are ignored.
+
+The exporter cannot see which CA Prometheus trusts, so it does not check the
+certificates above the issuer: Prometheus stops at the CA it trusts, which can
+be any of them. It also skips an issuer that has expired, as the verifier does.
+If Prometheus verifies such a chain, it trusts that key through another
+certificate, for example the root itself when `tls.crt` carries an expired
+cross-signed copy of it. With no issuer left in `tls.crt`, only the server
+certificate is checked. So a restriction or an expired certificate above the
+issuer is not caught, and neither is an expired issuer that Prometheus needs.
+
+A Pod reports ready only while the certificate it serves passes the same check.
+The kubelet's HTTPS probe does not check the certificate. Without this, a new
+Pod whose certificate is not valid yet, has expired, or is for client
+authentication only would count as available, and a rollout could remove the
+Pod Prometheus can still scrape. `/readyz` names the reason, and the exporter
+logs it.
 
 A standalone exporter sets both file paths instead:
 

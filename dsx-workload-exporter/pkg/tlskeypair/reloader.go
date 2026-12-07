@@ -22,9 +22,11 @@ import (
 
 // Reloader rereads its certificate and key files on every Certificate call.
 // It switches to a new pair only once both files hold it and a peer can verify
-// its chain, so a writer that replaces one file before the other, installs a
-// certificate or intermediate ahead of its start time, installs one that has
-// expired, or installs one for another key usage, never breaks a handshake.
+// it (see chainUsability), so a writer that replaces one file before the
+// other, installs a certificate or its issuer ahead of its start time,
+// installs one that has expired, or installs one that its issuer's
+// restrictions rule out, such as for another key usage or name, never breaks
+// a handshake.
 type Reloader struct {
 	certFile string
 	keyFile  string
@@ -191,22 +193,20 @@ func (r *Reloader) note(level slog.Level, msg string, args ...any) {
 	r.log.Log(context.Background(), level, msg, append([]any{"certFile", r.certFile, "keyFile", r.keyFile}, args...)...)
 }
 
-// chainUse says when a peer can verify a chain: within any one of windows,
-// each the validity of one issuing path whose certificates allow the usage.
-// err says why there is no window.
+// chainUse says when a peer can verify a chain: within any one of windows.
+// When there is none, err says why.
 type chainUse struct {
 	windows []window
 	err     error
 }
 
-// window is the range, both ends inclusive as x509 verification checks them,
-// in which every certificate on one issuing path is valid. It is empty, with
-// from after until, when they are never valid at the same time.
+// window is a range, both ends inclusive as x509 verification checks them, in
+// which a peer can verify the chain.
 type window struct {
 	from, until time.Time
 }
 
-var errNeverValid = errors.New("the certificates on every issuing path are never valid at the same time")
+var errNeverValid = errors.New("the certificate is never valid while an issuer of it is")
 
 type usability int
 
@@ -221,22 +221,16 @@ const (
 // earliest time a later window starts, or else the latest time one ended, or
 // else why the chain is never usable.
 func (u chainUse) at(t time.Time) (usability, time.Time, error) {
-	if u.err != nil {
-		return unusable, time.Time{}, u.err
-	}
 	var next, last time.Time
 	for _, w := range u.windows {
 		switch {
-		case t.After(w.until):
-			// An empty window that ended counts as expired: its earliest
-			// expiring certificate is the reason it is not usable.
-			if w.until.After(last) {
-				last = w.until
-			}
-		case w.from.After(w.until):
 		case t.Before(w.from):
 			if next.IsZero() || w.from.Before(next) {
 				next = w.from
+			}
+		case t.After(w.until):
+			if w.until.After(last) {
+				last = w.until
 			}
 		default:
 			return usable, time.Time{}, nil
@@ -248,16 +242,22 @@ func (u chainUse) at(t time.Time) (usability, time.Time, error) {
 	case !last.IsZero():
 		return expired, last, nil
 	}
-	return unusable, time.Time{}, errNeverValid
+	return unusable, time.Time{}, u.err
 }
 
-// chainUsability finds every issuing path from the leaf through the other
-// certificates in cert, in any order, as a verifying peer can build one. A path
-// ends at a certificate that no other one in cert issued; the peer's roots
-// cover the rest. Each path whose certificates all allow usage contributes the
-// window in which they are all valid, so an expired issuer does not hide a
-// valid one that signed the same certificate. Every certificate must parse,
-// because a TLS peer rejects a chain with one that does not.
+// chainUsability says when a peer can verify the leaf of cert, judging it
+// with the other certificates in cert that issued it, by x509 verification as
+// the peer does: their dates, the usage, name constraints and the rest.
+//
+// A peer's chain ends at a CA it trusts: one of those issuers, or one above
+// them. Which one cannot be seen here, so certificates above the issuers are
+// not judged, and an issuer that has expired is skipped, as verification
+// skips it. A peer that still verifies the leaf trusts that key through
+// another certificate, such as a root that cert holds an expired
+// cross-signed copy of. With no issuer left, only the leaf is judged. An
+// issuer that is not valid yet is waited for, since the wait ends on its own.
+// Every certificate must parse, because a TLS peer rejects a chain with one
+// that does not.
 func chainUsability(cert *tls.Certificate, usage x509.ExtKeyUsage) (chainUse, error) {
 	certs := make([]*x509.Certificate, len(cert.Certificate))
 	for i, der := range cert.Certificate {
@@ -270,57 +270,72 @@ func chainUsability(cert *tls.Certificate, usage x509.ExtKeyUsage) (chainUse, er
 			return chainUse{}, err
 		}
 	}
-	// issuers[i] lists the certificates that issued certs[i].
-	issuers := make([][]int, len(certs))
-	for i, issued := range certs {
-		for j, issuer := range certs {
-			if i != j && bytes.Equal(issued.RawIssuer, issuer.RawSubject) && issued.CheckSignatureFrom(issuer) == nil {
-				issuers[i] = append(issuers[i], j)
-			}
+	leaf := certs[0]
+	var issuers []*x509.Certificate
+	for _, c := range certs[1:] {
+		// Only the name and the key: verification judges the rest, such as
+		// whether c may sign.
+		if bytes.Equal(leaf.RawIssuer, c.RawSubject) && c.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+			issuers = append(issuers, c)
 		}
 	}
+	// The verdict can change only where the leaf or an issuer starts or ends,
+	// so judging the start of each range between those times judges all of
+	// it. After the last one the leaf has expired.
+	edges := []time.Time{leaf.NotBefore, leaf.NotAfter.Add(time.Nanosecond)}
+	for _, c := range issuers {
+		edges = append(edges, c.NotBefore, c.NotAfter.Add(time.Nanosecond))
+	}
+	slices.SortFunc(edges, time.Time.Compare)
+	edges = slices.CompactFunc(edges, time.Time.Equal)
 	var use chainUse
-	onPath := make([]bool, len(certs))
-	var walk func(i int, w window)
-	walk = func(i int, w window) {
-		c := certs[i]
-		if !allowsUsage(c, usage) {
-			return
+	for i, from := range edges[:len(edges)-1] {
+		ok, err := verifiesAt(leaf, issuers, usage, from)
+		if err != nil && use.err == nil {
+			use.err = err
 		}
-		if c.NotBefore.After(w.from) {
-			w.from = c.NotBefore
+		if !ok {
+			continue
 		}
-		if c.NotAfter.Before(w.until) {
-			w.until = c.NotAfter
-		}
-		onPath[i] = true
-		defer func() { onPath[i] = false }()
-		top := true
-		for _, j := range issuers[i] {
-			if !onPath[j] {
-				top = false
-				walk(j, w)
-			}
-		}
-		if top {
-			use.windows = append(use.windows, w)
-		}
+		use.windows = append(use.windows, window{from: from, until: edges[i+1].Add(-time.Nanosecond)})
 	}
-	walk(0, window{from: certs[0].NotBefore, until: certs[0].NotAfter})
-	if len(use.windows) == 0 {
-		use.err = fmt.Errorf("no issuing path allows %s", usageName(usage))
+	if len(use.windows) == 0 && use.err == nil {
+		use.err = errNeverValid
 	}
 	return use, nil
 }
 
-// allowsUsage reports whether c allows usage as x509 verification checks each
-// certificate in a chain: one without extended key usages, or with the any
-// usage, allows every usage.
-func allowsUsage(c *x509.Certificate, usage x509.ExtKeyUsage) bool {
-	if len(c.ExtKeyUsage) == 0 && len(c.UnknownExtKeyUsage) == 0 {
-		return true
+// verifiesAt reports whether a peer can verify leaf at t through one of
+// issuers that is valid then, or through none once every one has expired. err
+// says why not, unless the reason is the time.
+func verifiesAt(leaf *x509.Certificate, issuers []*x509.Certificate, usage x509.ExtKeyUsage, t time.Time) (bool, error) {
+	if t.Before(leaf.NotBefore) || t.After(leaf.NotAfter) {
+		return false, nil
 	}
-	return slices.Contains(c.ExtKeyUsage, x509.ExtKeyUsageAny) || slices.Contains(c.ExtKeyUsage, usage)
+	roots := x509.NewCertPool()
+	valid, waiting := 0, false
+	for _, c := range issuers {
+		switch {
+		case t.After(c.NotAfter):
+		case t.Before(c.NotBefore):
+			waiting = true
+		default:
+			roots.AddCert(c)
+			valid++
+		}
+	}
+	if valid == 0 {
+		if waiting {
+			return false, nil
+		}
+		// A leaf among the roots ends its own chain, so only its dates
+		// and usage are judged.
+		roots.AddCert(leaf)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: t, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
+		return false, fmt.Errorf("verify for %s: %w", usageName(usage), err)
+	}
+	return true, nil
 }
 
 func usageName(usage x509.ExtKeyUsage) string {

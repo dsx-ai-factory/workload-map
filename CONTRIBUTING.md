@@ -82,7 +82,7 @@ For more information about the DCO, please visit: https://developercertificate.o
    1. Comment on the issue and ask a maintainer to assign it to you.
    2. After the assignment, put a closing keyword with the issue number in the pull request description, for example `Fixes #123`.
 
-   The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Maintainers and bots are exempt.
+   The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Maintainers and bots are exempt. During the initial rollout, the workflow only reports the result.
 5. For major changes, please open an issue first to discuss the proposed changes
 
 ### Design Proposals

@@ -13,12 +13,11 @@ import { StatusCell } from '../dataTable/cells/StatusCell';
 
 export type MapFlowNode = Node<WorkloadMapNodeData & Record<string, unknown>, 'workloadMap'>;
 
-// The bar on the left of a card says what it is, and for a pod how it is doing.
-// A pod's colours are the theme's own verdict colours. The three kinds of card
-// are not verdicts, and the theme has no colour for them: Headlamp sets its
-// secondary colour to a near-black neutral in the dark themes, which vanishes
-// on a dark card. They take colours that read on both light and dark cards.
-export function accentColor(theme: Theme, kind: WorkloadMapNodeKind, podPhase?: string): string {
+// The bar on the left of a card says what it is. The kinds of card are not
+// verdicts, and the theme has no colour for them: Headlamp sets its secondary
+// colour to a near-black neutral in the dark themes, which vanishes on a dark
+// card. They take colours that read on both light and dark cards.
+export function accentColor(theme: Theme, kind: WorkloadMapNodeKind): string {
   switch (kind) {
     case 'root':
       return theme.palette.info.main;
@@ -26,20 +25,6 @@ export function accentColor(theme: Theme, kind: WorkloadMapNodeKind, podPhase?: 
       return deepPurple[theme.palette.mode === 'dark' ? 200 : 500];
     case 'instance':
       return theme.palette.success.main;
-    case 'pod':
-      switch (podPhase) {
-        case 'Running':
-        case 'Succeeded':
-          return theme.palette.success.main;
-        case 'Pending':
-          return theme.palette.warning.main;
-        case 'Failed':
-          return theme.palette.error.main;
-        default:
-          return theme.palette.text.disabled;
-      }
-    default:
-      return theme.palette.divider;
   }
 }
 
@@ -50,8 +35,7 @@ const HANDLE_STYLE = { opacity: 0, pointerEvents: 'none' } as const;
 export function MapNode({ data }: NodeProps<MapFlowNode>) {
   const theme = useTheme();
   const { width, height } = nodeSize(data);
-  const accent = accentColor(theme, data.kind, data.podPhase);
-  const summary = data.kind === 'morePods';
+  const accent = accentColor(theme, data.kind);
 
   return (
     <Box
@@ -67,7 +51,7 @@ export function MapNode({ data }: NodeProps<MapFlowNode>) {
         borderColor: theme.palette.divider,
         borderLeftWidth: 4,
         borderLeftColor: accent,
-        borderStyle: summary ? 'dashed' : 'solid',
+        borderStyle: 'solid',
         backgroundColor: theme.palette.background.paper,
         color: theme.palette.text.primary,
         overflow: 'hidden',
@@ -99,19 +83,17 @@ export function MapNode({ data }: NodeProps<MapFlowNode>) {
           </Box>
         )}
       </Box>
-      {!summary && (
-        // Kept when there is nothing to say, so the cards line up whether or
-        // not their definition names a kind.
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          component="div"
-          noWrap
-          data-testid="map-node-detail"
-        >
-          {data.detail ?? '\u00a0'}
-        </Typography>
-      )}
+      {/* Kept when there is nothing to say, so the cards line up whether or not
+          their definition names a kind. */}
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        component="div"
+        noWrap
+        data-testid="map-node-detail"
+      >
+        {data.detail ?? '\u00a0'}
+      </Typography>
       {data.kind === 'root' && data.phases && (
         <Box sx={{ mt: 0.5 }}>
           <StatusCell items={statusItems(data.phases, data.statusError)} />

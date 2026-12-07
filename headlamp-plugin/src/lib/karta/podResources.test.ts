@@ -91,6 +91,31 @@ describe('podResourcesLabel', () => {
     expect(podResourcesLabel(instance({ requests: { memory: '512' } }))).toBe('512 B /pod');
   });
 
+  it('reads the containers of a fragmented pod spec, and its single container', () => {
+    const resources = (cpu: string) => ({ resources: { requests: { cpu } } });
+
+    expect(
+      podResourcesLabel({ fragmentedPodSpec: { containers: [resources('2'), resources('1')] } })
+    ).toBe('3 cpu /pod');
+    expect(podResourcesLabel({ fragmentedPodSpec: { container: resources('4') } })).toBe(
+      '4 cpu /pod'
+    );
+  });
+
+  it('reads the resources of the pod as a whole from a fragmented pod spec', () => {
+    expect(
+      podResourcesLabel({
+        fragmentedPodSpec: { resources: { requests: { cpu: '2', memory: '4Gi' } } },
+      })
+    ).toBe('2 cpu · 4 Gi /pod');
+  });
+
+  it('rolls a rounded value up to the next unit', () => {
+    expect(podResourcesLabel(instance({ requests: { memory: '1023.6' } }))).toBe('1 Ki /pod');
+    expect(podResourcesLabel(instance({ requests: { cpu: '999.6m' } }))).toBe('1 cpu /pod');
+    expect(podResourcesLabel(instance({ requests: { memory: '1073699000' } }))).toBe('1 Gi /pod');
+  });
+
   it('reads a bare pod spec as well as a template', () => {
     expect(
       podResourcesLabel({ podSpec: { containers: [{ resources: { requests: { cpu: '3' } } }] } })

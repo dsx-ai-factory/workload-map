@@ -13,7 +13,6 @@ import {
   servedKindKey,
   useServedKinds,
 } from '../../hooks/useServedKinds/useServedKinds';
-import { useWorkloadPhases } from '../../hooks/useWorkloadPhases/useWorkloadPhases';
 import { useWorkloadTree } from '../../hooks/useWorkloadTree/useWorkloadTree';
 import type { Definition } from '../../lib/karta/definitions';
 import { gvkKey } from '../../lib/karta/gvkKey';
@@ -235,8 +234,11 @@ function WorkloadDetail({
   );
 
   const workload = item?.jsonData as Workload | undefined;
-  const status = useWorkloadPhases(definition, workload);
   const { tree, error: treeError } = useWorkloadTree(definition, workload);
+  const status = useMemo(
+    () => ({ phases: tree?.Status?.Phases ?? [], error: treeError }),
+    [tree, treeError]
+  );
   const mapRoot = useMemo(
     () => ({
       name,
@@ -295,7 +297,7 @@ function WorkloadDetail({
         onClose={onBack}
         definition={definition}
         plural={plural}
-        phases={status.phases}
+        phases={tree || treeError ? status.phases : undefined}
         statusError={status.error}
       />
       <WorkloadVitals

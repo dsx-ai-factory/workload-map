@@ -3,13 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode, InstanceNode, WorkloadTree } from './karta.types';
-import {
-  buildWorkloadMap,
-  MAX_PODS_PER_INSTANCE,
-  ROOT_NODE_ID,
-  scaleRangeLabel,
-  type WorkloadMapPod,
-} from './workloadMap';
+import { buildWorkloadMap, ROOT_NODE_ID, scaleRangeLabel } from './workloadMap';
 
 const root = { name: 'train', kind: 'PyTorchJob', phases: ['Running'] };
 
@@ -33,10 +27,6 @@ function component(name: string, instances: InstanceNode[], kind = 'Pod'): Compo
   };
 }
 
-function podsNamed(count: number): WorkloadMapPod[] {
-  return Array.from({ length: count }, (_, index) => ({ name: `pod-${index}`, phase: 'Running' }));
-}
-
 describe('scaleRangeLabel', () => {
   it('is undefined without a scale or without bounds', () => {
     expect(scaleRangeLabel(null)).toBeUndefined();
@@ -52,6 +42,42 @@ describe('scaleRangeLabel', () => {
 });
 
 describe('buildWorkloadMap', () => {
+  it('names a component that came without a name by its position', () => {
+    const map = buildWorkloadMap(
+      { Status: null, Children: [{ ...component('', [instance()]), Name: '' }] },
+      root
+    );
+
+    expect(map.nodes[1].data.label).toBe('component 1');
+  });
+
+  // The engine serializes its nil slices as null.
+  it('reads the null children and instances of the engine as none', () => {
+    expect(() =>
+      buildWorkloadMap({ Status: null, Children: null } as unknown as WorkloadTree, root)
+    ).not.toThrow();
+
+    const map = buildWorkloadMap(
+      {
+        Status: null,
+        Children: [
+          { ...component('empty', []), Instances: null },
+          component('keyed', [
+            instance({ InstanceKey: 'a', Children: null } as unknown as Partial<InstanceNode>),
+          ]),
+        ],
+      } as unknown as WorkloadTree,
+      root
+    );
+
+    expect(map.nodes.map(node => node.data.label)).toEqual([
+      'PyTorchJob · train',
+      'empty',
+      'keyed',
+      'a',
+    ]);
+  });
+
   it('holds only the root for a tree without components', () => {
     const map = buildWorkloadMap({ Status: null, Children: [] }, root);
 
@@ -234,92 +260,5 @@ describe('buildWorkloadMap', () => {
 
     expect(new Set(map.nodes.map(node => node.id)).size).toBe(map.nodes.length);
     expect(new Set(map.edges.map(edge => edge.id)).size).toBe(map.edges.length);
-  });
-
-  it('draws no pods unless given', () => {
-    const tree: WorkloadTree = { Status: null, Children: [component('master', [instance()])] };
-
-    expect(buildWorkloadMap(tree, root).nodes.some(node => node.data.kind === 'pod')).toBe(false);
-  });
-
-  describe('pods', () => {
-    const tree: WorkloadTree = {
-      Status: null,
-      Children: [
-        component('worker', [instance({ InstanceKey: 'a' }), instance({ InstanceKey: 'b' })]),
-      ],
-    };
-    const instanceId = (index: number) => buildWorkloadMap(tree, root).nodes[2 + index].id;
-
-    it('shows every pod up to the cap, with no summary node', () => {
-      const pods = new Map([[instanceId(0), podsNamed(MAX_PODS_PER_INSTANCE)]]);
-
-      const map = buildWorkloadMap(tree, root, pods);
-
-      expect(map.nodes.filter(node => node.data.kind === 'pod')).toHaveLength(
-        MAX_PODS_PER_INSTANCE
-      );
-      expect(map.nodes.some(node => node.data.kind === 'morePods')).toBe(false);
-    });
-
-    it('shows the first pods and a +N more node past the cap', () => {
-      const pods = new Map([[instanceId(0), podsNamed(MAX_PODS_PER_INSTANCE + 3)]]);
-
-      const map = buildWorkloadMap(tree, root, pods);
-      const shown = map.nodes.filter(node => node.data.kind === 'pod');
-      const more = map.nodes.filter(node => node.data.kind === 'morePods');
-
-      expect(shown.map(node => node.data.label)).toEqual(
-        podsNamed(MAX_PODS_PER_INSTANCE).map(pod => pod.name)
-      );
-      expect(more.map(node => node.data.label)).toEqual(['+3 more pods']);
-      expect(map.edges.filter(edge => edge.source === instanceId(0))).toHaveLength(
-        MAX_PODS_PER_INSTANCE + 1
-      );
-    });
-
-    it('caps each instance on its own', () => {
-      const pods = new Map([
-        [instanceId(0), podsNamed(MAX_PODS_PER_INSTANCE + 1)],
-        [instanceId(1), podsNamed(2)],
-      ]);
-
-      const map = buildWorkloadMap(tree, root, pods);
-
-      expect(map.nodes.filter(node => node.data.kind === 'pod')).toHaveLength(
-        MAX_PODS_PER_INSTANCE + 2
-      );
-      expect(map.nodes.filter(node => node.data.kind === 'morePods')).toHaveLength(1);
-    });
-
-    it('puts the pods of a folded component under the component', () => {
-      const folded: WorkloadTree = { Status: null, Children: [component('master', [instance()])] };
-      const componentId = buildWorkloadMap(folded, root).nodes[1].id;
-
-      const map = buildWorkloadMap(folded, root, new Map([[componentId, podsNamed(1)]]));
-
-      expect(map.edges.at(-1)).toMatchObject({ source: componentId });
-      expect(map.nodes.at(-1)?.data).toMatchObject({
-        kind: 'pod',
-        detail: 'Running · unscheduled',
-        podPhase: 'Running',
-      });
-    });
-
-    it('shows where a pod runs, and that one the scheduler has not placed is unscheduled', () => {
-      const folded: WorkloadTree = { Status: null, Children: [component('master', [instance()])] };
-      const componentId = buildWorkloadMap(folded, root).nodes[1].id;
-      const placed = [
-        { name: 'a', phase: 'Running', node: 'node-a17' },
-        { name: 'b', phase: 'Pending' },
-      ];
-
-      const map = buildWorkloadMap(folded, root, new Map([[componentId, placed]]));
-
-      expect(map.nodes.slice(-2).map(node => [node.data.detail, node.data.podPhase])).toEqual([
-        ['Running · node-a17', 'Running'],
-        ['Pending · unscheduled', 'Pending'],
-      ]);
-    });
   });
 });

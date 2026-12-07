@@ -4,18 +4,16 @@
 import type { ComponentNode, GroupVersionKind, Scale, WorkloadTree } from './karta.types';
 import { podResourcesLabel } from './podResources';
 
-// Pods shown under one instance before the rest collapse into a "+N more pods" node.
-export const MAX_PODS_PER_INSTANCE = 8;
-
 export const ROOT_NODE_ID = 'root';
 
-export type WorkloadMapNodeKind = 'root' | 'component' | 'instance' | 'pod' | 'morePods';
+export type WorkloadMapNodeKind = 'root' | 'component' | 'instance';
 
-export interface WorkloadMapNodeData {
+// A type alias and not an interface: the renderer asks node data for an index signature.
+export type WorkloadMapNodeData = {
   kind: WorkloadMapNodeKind;
   label: string;
-  // The second line: the namespace of the workload, what a component or an
-  // instance is, or where a pod runs.
+  // The second line: the namespace of the workload, or what a component or an
+  // instance is.
   detail?: string;
   // The replica count, shown as a badge next to the label.
   count?: number;
@@ -24,9 +22,7 @@ export interface WorkloadMapNodeData {
   // Set on the root only: the phases of the whole workload.
   phases?: string[];
   statusError?: string;
-  // Set on a pod only, and what colours it.
-  podPhase?: string;
-}
+};
 
 export interface WorkloadMapNode {
   id: string;
@@ -44,13 +40,6 @@ export interface WorkloadMap {
   edges: WorkloadMapEdge[];
 }
 
-export interface WorkloadMapPod {
-  name: string;
-  phase: string;
-  // Absent for a pod the scheduler has not placed.
-  node?: string;
-}
-
 export interface WorkloadMapRoot {
   name: string;
   kind: string;
@@ -59,12 +48,6 @@ export interface WorkloadMapRoot {
   phases: string[];
   statusError?: string;
 }
-
-// Pods are keyed by the id of the node they sit under: an instance node, or
-// the component node of a component with a single unkeyed instance. The ids
-// come from this module, so a caller that attributes pods reads them off the
-// nodes it was given.
-export type WorkloadMapPods = ReadonlyMap<string, readonly WorkloadMapPod[]>;
 
 // The bounds a workload can scale between, such as "scale 8..32". Absent when
 // it declares none: a fixed replica count is the badge's to show.
@@ -89,16 +72,12 @@ function instanceLabel(key: string | null, replicaKey: string | null): string {
 const joinLines = (...parts: (string | undefined)[]) =>
   parts.filter(Boolean).join(' · ') || undefined;
 
-// The component, instance and pod structure of a workload as a graph, top
+// The component and instance structure of a workload as a graph, top
 // down: the workload, its components, their instances, then the child
 // components of each instance. A component with one instance and no key to tell
 // it by has nothing to show on the instance level, so the instance is folded
 // into the component and the component takes its scale and resources.
-export function buildWorkloadMap(
-  tree: WorkloadTree,
-  root: WorkloadMapRoot,
-  pods?: WorkloadMapPods
-): WorkloadMap {
+export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): WorkloadMap {
   const nodes: WorkloadMapNode[] = [
     {
       id: ROOT_NODE_ID,
@@ -116,40 +95,19 @@ export function buildWorkloadMap(
   const link = (source: string, target: string) =>
     edges.push({ id: `${source}->${target}`, source, target });
 
-  const addPods = (parentId: string) => {
-    const attributed = pods?.get(parentId) ?? [];
-    attributed.slice(0, MAX_PODS_PER_INSTANCE).forEach((pod, index) => {
-      const id = `${parentId}/pod:${index}`;
-      nodes.push({
-        id,
-        data: {
-          kind: 'pod',
-          label: pod.name,
-          detail: `${pod.phase} · ${pod.node ?? 'unscheduled'}`,
-          podPhase: pod.phase,
-        },
-      });
-      link(parentId, id);
-    });
-    const hidden = attributed.length - MAX_PODS_PER_INSTANCE;
-    if (hidden > 0) {
-      const id = `${parentId}/more`;
-      nodes.push({ id, data: { kind: 'morePods', label: `+${hidden} more pods` } });
-      link(parentId, id);
-    }
-  };
-
-  const addComponents = (parentId: string, components: ComponentNode[]) => {
-    components.forEach((component, componentIndex) => {
+  // The engine's nil slices arrive as null.
+  const addComponents = (parentId: string, components: ComponentNode[] | null) => {
+    (components ?? []).forEach((component, componentIndex) => {
       const componentId = `${parentId}/${componentIndex}:${component.Name}`;
-      const [only] = component.Instances;
-      const folded = component.Instances.length === 1 && !only.InstanceKey && !only.ReplicaKey;
+      const instances = component.Instances ?? [];
+      const [only] = instances;
+      const folded = instances.length === 1 && !only.InstanceKey && !only.ReplicaKey;
 
       nodes.push({
         id: componentId,
         data: {
           kind: 'component',
-          label: component.Name,
+          label: component.Name || `component ${componentIndex + 1}`,
           detail: joinLines(
             kindLabel(component.Kind),
             folded ? scaleRangeLabel(only.Scale) : undefined
@@ -161,11 +119,10 @@ export function buildWorkloadMap(
       link(parentId, componentId);
 
       if (folded) {
-        addPods(componentId);
         addComponents(componentId, only.Children);
         return;
       }
-      component.Instances.forEach((instance, instanceIndex) => {
+      instances.forEach((instance, instanceIndex) => {
         const instanceId = `${componentId}#${instanceIndex}`;
         nodes.push({
           id: instanceId,
@@ -180,7 +137,6 @@ export function buildWorkloadMap(
           },
         });
         link(componentId, instanceId);
-        addPods(instanceId);
         addComponents(instanceId, instance.Children);
       });
     });

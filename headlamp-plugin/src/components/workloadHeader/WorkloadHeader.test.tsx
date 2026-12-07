@@ -140,6 +140,19 @@ describe('WorkloadHeader', () => {
     });
   });
 
+  it('shows a placeholder while the status is being evaluated', () => {
+    render(
+      <WorkloadHeader
+        workload={workload}
+        cluster="prod"
+        definition={definition('cluster')}
+        plural="pytorchjobs"
+      />
+    );
+
+    expect(screen.getByTestId('status-loading')).toBeTruthy();
+  });
+
   it('shows the name, namespace, status and age in the title line', () => {
     renderHeader('cluster', ['Running', 'Degraded']);
 

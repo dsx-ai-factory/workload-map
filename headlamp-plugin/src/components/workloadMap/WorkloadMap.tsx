@@ -9,11 +9,7 @@ import { useTheme } from '@mui/material/styles';
 import { Background, Controls, type Edge, Panel, ReactFlow } from '@xyflow/react';
 import { useMemo } from 'react';
 import type { WorkloadTree } from '../../lib/karta/karta.types';
-import {
-  buildWorkloadMap,
-  type WorkloadMapPods,
-  type WorkloadMapRoot,
-} from '../../lib/karta/workloadMap';
+import { buildWorkloadMap, type WorkloadMapRoot } from '../../lib/karta/workloadMap';
 import { layoutWorkloadMap } from '../../lib/karta/workloadMapLayout';
 import { accentColor, type MapFlowNode, MapNode } from './MapNode';
 
@@ -26,9 +22,6 @@ const LEGEND = [
   { label: 'workload', kind: 'root' },
   { label: 'component', kind: 'component' },
   { label: 'instance', kind: 'instance' },
-  { label: 'pod running', kind: 'pod', podPhase: 'Running' },
-  { label: 'pod pending', kind: 'pod', podPhase: 'Pending' },
-  { label: 'pod failed', kind: 'pod', podPhase: 'Failed' },
 ] as const;
 
 export interface WorkloadMapProps {
@@ -36,30 +29,40 @@ export interface WorkloadMapProps {
   tree: WorkloadTree | null;
   treeError?: string;
   root: WorkloadMapRoot;
-  pods?: WorkloadMapPods;
 }
 
-export function WorkloadMap({ tree, treeError, root, pods }: WorkloadMapProps) {
+export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
   const theme = useTheme();
 
   const { nodes, edges } = useMemo(() => {
     if (!tree) {
       return { nodes: [] as MapFlowNode[], edges: [] as Edge[] };
     }
-    const map = buildWorkloadMap(tree, root, pods);
-    const positions = new Map(layoutWorkloadMap(map).map(position => [position.id, position]));
+    const map = buildWorkloadMap(tree, root);
+    const positions = layoutWorkloadMap(map);
     return {
-      nodes: map.nodes.map<MapFlowNode>(node => ({
+      // Nodes come back in order. The wrapper of a node is what takes focus, so it
+      // carries the name a screen reader reads out.
+      nodes: map.nodes.map<MapFlowNode>((node, index) => ({
         id: node.id,
         type: 'workloadMap',
-        position: { x: positions.get(node.id)?.x ?? 0, y: positions.get(node.id)?.y ?? 0 },
-        data: { ...node.data },
+        position: { x: positions[index].x, y: positions[index].y },
+        ariaLabel: [
+          node.data.kind,
+          node.data.label,
+          node.data.count === undefined ? undefined : `x${node.data.count}`,
+          node.data.detail,
+          node.data.resources,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        data: node.data,
       })),
-      edges: map.edges.map<Edge>(edge => ({ ...edge })),
+      edges: map.edges as Edge[],
     };
-  }, [tree, root, pods]);
+  }, [tree, root]);
 
-  const hasPods = nodes.some(node => node.data.kind === 'pod');
+  const noComponents = !!tree && (tree.Children ?? []).length === 0;
 
   let body;
   if (treeError) {
@@ -68,58 +71,84 @@ export function WorkloadMap({ tree, treeError, root, pods }: WorkloadMapProps) {
     body = <Loader title="Loading structure" />;
   } else {
     body = (
-      <Box sx={{ height: MAP_HEIGHT }} data-testid="workload-map">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={NODE_TYPES}
-          colorMode={theme.palette.mode}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable={false}
-          fitView
-          minZoom={0.2}
+      <>
+        {noComponents && (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            This definition declares no components.
+          </Alert>
+        )}
+        <Box
+          data-testid="workload-map"
+          sx={{
+            height: MAP_HEIGHT,
+            // A vertical swipe that starts on the map scrolls the page; a
+            // horizontal one still pans the map.
+            '@media (pointer: coarse)': { '& .react-flow__pane': { touchAction: 'pan-y' } },
+          }}
         >
-          <Background />
-          <Controls showInteractive={false} />
-          <Panel position="bottom-left">
-            <Box
-              data-testid="map-legend"
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 1.5,
-                px: 1.5,
-                py: 0.75,
-                borderRadius: 1,
-                border: 1,
-                borderColor: 'divider',
-                backgroundColor: theme.palette.background.paper,
-                fontSize: 12,
-              }}
-            >
-              {LEGEND.filter(entry => entry.kind !== 'pod' || hasPods).map(entry => (
-                <Box key={entry.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <Box
-                    component="span"
-                    sx={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 0.5,
-                      backgroundColor: accentColor(
-                        theme,
-                        entry.kind,
-                        'podPhase' in entry ? entry.podPhase : undefined
-                      ),
-                    }}
-                  />
-                  {entry.label}
-                </Box>
-              ))}
-            </Box>
-          </Panel>
-        </ReactFlow>
-      </Box>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            colorMode={theme.palette.mode}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable={false}
+            fitView
+            fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+            minZoom={0.2}
+            aria-label="Workload structure map"
+            ariaLabelConfig={{
+              'node.a11yDescription.default':
+                'Read-only workload structure. Use Tab to move between cards.',
+              'node.a11yDescription.keyboardDisabled': '',
+            }}
+            // The map sits in a scrolling page: the wheel scrolls the page, and the
+            // buttons and pinch zoom the map.
+            zoomOnScroll={false}
+            zoomActivationKeyCode={['Meta', 'Control']}
+            preventScrolling={false}
+            // A workload with many instances has more cards than fit the view.
+            onlyRenderVisibleElements
+          >
+            <Background />
+            <Controls position="bottom-right" showInteractive={false} />
+            <Panel position="bottom-left">
+              <Box
+                data-testid="map-legend"
+                sx={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 1.5,
+                  px: 1.5,
+                  py: 0.75,
+                  borderRadius: 1,
+                  border: 1,
+                  borderColor: 'divider',
+                  backgroundColor: theme.palette.background.paper,
+                  fontSize: 12,
+                }}
+              >
+                {LEGEND.map(entry => (
+                  <Box key={entry.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Box
+                      component="span"
+                      data-testid={`legend-swatch-${entry.kind}`}
+                      sx={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 0.5,
+                        backgroundColor: accentColor(theme, entry.kind),
+                      }}
+                    />
+                    {entry.label}
+                  </Box>
+                ))}
+              </Box>
+            </Panel>
+          </ReactFlow>
+        </Box>
+      </>
     );
   }
 

@@ -11,6 +11,7 @@ import {
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
 import Chip from '@mui/material/Chip';
+import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,7 +39,8 @@ export interface WorkloadHeaderProps {
   definition: Definition;
   // The plural that discovery reported, which names the workload's CRD.
   plural: string;
-  phases: string[];
+  // Undefined while the status is still being evaluated.
+  phases?: string[];
   statusError?: string;
   // Set where the view is a drawer: closes it. A link that leaves for another
   // page would otherwise leave the drawer open over that page.
@@ -201,7 +203,11 @@ export function WorkloadHeader({
             {name}
           </Typography>
           {namespace && <Chip size="small" variant="outlined" label={namespace} />}
-          <StatusCell items={statusItems(phases, statusError)} />
+          {phases === undefined && statusError === undefined ? (
+            <Skeleton variant="rounded" width={72} height={24} data-testid="status-loading" />
+          ) : (
+            <StatusCell items={statusItems(phases ?? [], statusError)} />
+          )}
           <Typography variant="body2" color="text.secondary" component="span">
             <DateLabel date={workload.metadata.creationTimestamp} format="mini" />
           </Typography>

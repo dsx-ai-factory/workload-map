@@ -17,20 +17,13 @@ const themes = {
   }),
 };
 
-const KINDS: [WorkloadMapNodeKind, string?][] = [
-  ['root'],
-  ['component'],
-  ['instance'],
-  ['pod', 'Running'],
-  ['pod', 'Pending'],
-  ['pod', 'Failed'],
-];
+const KINDS: WorkloadMapNodeKind[] = ['root', 'component', 'instance'];
 
 describe('accentColor', () => {
   describe.each(Object.entries(themes))('in the %s theme', (_mode, theme) => {
-    it.each(KINDS)('stands out from the card for %s %s', (kind, phase) => {
+    it.each(KINDS)('stands out from the card for %s', kind => {
       expect(
-        getContrastRatio(accentColor(theme, kind, phase), theme.palette.background.paper)
+        getContrastRatio(accentColor(theme, kind), theme.palette.background.paper)
       ).toBeGreaterThanOrEqual(3);
     });
 
@@ -46,15 +39,5 @@ describe('accentColor', () => {
       );
       expect(new Set(colours).size).toBe(3);
     });
-  });
-
-  it('colours a pod by how it is doing', () => {
-    const theme = themes.dark;
-
-    expect(accentColor(theme, 'pod', 'Running')).toBe(theme.palette.success.main);
-    expect(accentColor(theme, 'pod', 'Succeeded')).toBe(theme.palette.success.main);
-    expect(accentColor(theme, 'pod', 'Pending')).toBe(theme.palette.warning.main);
-    expect(accentColor(theme, 'pod', 'Failed')).toBe(theme.palette.error.main);
-    expect(accentColor(theme, 'pod', 'Unknown')).toBe(theme.palette.text.disabled);
   });
 });

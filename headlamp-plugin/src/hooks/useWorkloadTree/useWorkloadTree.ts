@@ -15,11 +15,11 @@ export interface WorkloadTreeResult {
 const NONE = { uid: '', tree: null as WorkloadTree | null, error: undefined as string | undefined };
 const NO_TREE: WorkloadTreeResult = { tree: null };
 
-// The tree of one workload through its definition. It follows the rules of
-// useWorkloadPhases: the engine is a WASM call, so it reruns only for a new
-// version of the workload or of the definition, and the result belongs to the
-// object told by its UID, so a re-created workload never shows the tree of the
-// one it replaced.
+// The tree of one workload through its definition. The engine is a WASM call,
+// so it reruns only for a new version of the workload or of the definition, and
+// the result belongs to the object told by its UID, so a re-created workload
+// never shows the tree of the one it replaced. The status of the workload is the
+// phases of this tree.
 export function useWorkloadTree(
   definition: Definition,
   workload: Workload | undefined

@@ -35,22 +35,39 @@ export function parseQuantity(quantity: string | undefined): number | undefined 
 
 const trim = (value: number, decimals: number) => String(Number(value.toFixed(decimals)));
 
+// The unit is chosen after rounding, so 999.6m reads 1 cpu and not 1000m.
 function formatCpu(cores: number): string {
-  return cores < 1 ? `${trim(cores * 1000, 0)}m` : trim(cores, 2);
+  const millicores = Math.round(cores * 1000);
+  return millicores < 1000 ? `${millicores}m` : trim(cores, 2);
 }
 
 function formatMemory(bytes: number): string {
-  const unit = (['Ti', 'Gi', 'Mi', 'Ki'] as const).find(name => bytes >= MULTIPLIERS[name]);
-  return unit ? `${trim(bytes / MULTIPLIERS[unit], 1)} ${unit}` : `${trim(bytes, 0)} B`;
+  const units = ['Ti', 'Gi', 'Mi', 'Ki'] as const;
+  const rounded = Math.round(bytes);
+  let index = units.findIndex(name => rounded >= MULTIPLIERS[name]);
+  if (index === -1) {
+    return `${rounded} B`;
+  }
+  if (index > 0 && Number((bytes / MULTIPLIERS[units[index]]).toFixed(1)) >= 1024) {
+    index--;
+  }
+  return `${trim(bytes / MULTIPLIERS[units[index]], 1)} ${units[index]}`;
 }
 
-// What one pod of an instance asks for, such as "48 cpu · 192 Gi · 8 gpu /pod".
+// What one pod of an instance asks for, such as "48 cpu | 192 Gi | 8 gpu /pod".
 // A container that sets a limit and no request is scheduled by the limit, so
 // the limit stands in for the missing request. Init containers are left out:
 // they run before the others and do not add to what the pod holds.
 // Undefined when the pod asks for none of the three.
 export function podResourcesLabel(instance: ExtractedInstance | null): string | undefined {
-  const containers = (instance?.podTemplateSpec?.spec ?? instance?.podSpec)?.containers ?? [];
+  const fragmented = instance?.fragmentedPodSpec;
+  const named =
+    (instance?.podTemplateSpec?.spec ?? instance?.podSpec)?.containers ??
+    fragmented?.containers ??
+    (fragmented?.container ? [fragmented.container] : []);
+  // A fragmented spec may carry the resources of the pod as a whole instead.
+  const containers =
+    named.length === 0 && fragmented?.resources ? [{ resources: fragmented.resources }] : named;
   const sum = (resource: string) => {
     const amounts = containers.map(container => {
       const { requests, limits } = container.resources ?? {};

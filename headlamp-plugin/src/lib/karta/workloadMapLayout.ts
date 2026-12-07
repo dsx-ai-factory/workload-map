@@ -8,8 +8,8 @@ export interface NodeSize {
   height: number;
 }
 
-const WIDTHS = { root: 250, component: 230, instance: 230, pod: 200, morePods: 140 } as const;
-const HEIGHTS = { root: 88, component: 60, instance: 60, pod: 52, morePods: 40 } as const;
+const WIDTHS = { root: 250, component: 230, instance: 230 } as const;
+const HEIGHTS = { root: 88, component: 60, instance: 60 } as const;
 // A line for what one pod asks for, under a divider.
 const RESOURCES_LINE_HEIGHT = 28;
 
@@ -45,12 +45,18 @@ export function layoutWorkloadMap(map: WorkloadMap): PositionedNode[] {
   const children = new Map<string, string[]>();
   const childIds = new Set<string>();
   map.edges.forEach(edge => {
-    children.set(edge.source, [...(children.get(edge.source) ?? []), edge.target]);
+    const siblings = children.get(edge.source);
+    if (siblings) {
+      siblings.push(edge.target);
+    } else {
+      children.set(edge.source, [edge.target]);
+    }
     childIds.add(edge.target);
   });
   const roots = map.nodes.filter(node => !childIds.has(node.id)).map(node => node.id);
 
   const spans = new Map<string, number>();
+  const kidsWidths = new Map<string, number>();
   const rowHeights: number[] = [];
   const measure = (id: string, depth: number): number => {
     const { width, height } = sizes.get(id)!;
@@ -60,6 +66,7 @@ export function layoutWorkloadMap(map: WorkloadMap): PositionedNode[] {
       (sum, kid, index) => sum + measure(kid, depth + 1) + (index > 0 ? NODE_SEPARATION : 0),
       0
     );
+    kidsWidths.set(id, kidsWidth);
     spans.set(id, Math.max(width, kidsWidth));
     return spans.get(id)!;
   };
@@ -75,10 +82,7 @@ export function layoutWorkloadMap(map: WorkloadMap): PositionedNode[] {
   const place = (id: string, left: number, depth: number): number => {
     const { width, height } = sizes.get(id)!;
     const kids = children.get(id) ?? [];
-    const kidsWidth = kids.reduce(
-      (sum, kid, index) => sum + spans.get(kid)! + (index > 0 ? NODE_SEPARATION : 0),
-      0
-    );
+    const kidsWidth = kidsWidths.get(id)!;
 
     let centre = left + spans.get(id)! / 2;
     if (kids.length > 0) {

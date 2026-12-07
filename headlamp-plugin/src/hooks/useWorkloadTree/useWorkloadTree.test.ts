@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { buildTree } = vi.hoisted(() => ({ buildTree: vi.fn() }));
@@ -92,6 +92,21 @@ describe('useWorkloadTree', () => {
     rerender({ wl: workload('1', 'uid-2') });
 
     expect(result.current).toEqual({ tree: null });
+  });
+
+  it('ignores a build that finishes after a newer one started', async () => {
+    let finishOlder: (tree: WorkloadTree) => void = () => undefined;
+    buildTree.mockReturnValueOnce(new Promise<WorkloadTree>(resolve => (finishOlder = resolve)));
+    buildTree.mockResolvedValueOnce(tree('Running'));
+    const { result, rerender } = renderHook(({ wl }) => useWorkloadTree(definition(), wl), {
+      initialProps: { wl: workload('1') },
+    });
+
+    rerender({ wl: workload('2') });
+    await waitFor(() => expect(result.current.tree).toEqual(tree('Running')));
+    await act(async () => finishOlder(tree('Failed')));
+
+    expect(result.current.tree).toEqual(tree('Running'));
   });
 
   it('reports a failed build and no tree', async () => {

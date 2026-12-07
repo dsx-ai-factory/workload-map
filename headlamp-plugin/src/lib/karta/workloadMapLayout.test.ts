@@ -20,7 +20,7 @@ describe('nodeSize', () => {
   });
 
   it('gives every kind of card a size', () => {
-    (['root', 'component', 'instance', 'pod', 'morePods'] as const).forEach(kind => {
+    (['root', 'component', 'instance'] as const).forEach(kind => {
       const { width, height } = nodeSize({ kind, label: kind });
       expect(width).toBeGreaterThan(0);
       expect(height).toBeGreaterThan(0);
@@ -157,7 +157,7 @@ describe('layoutWorkloadMap', () => {
         node('root', 'root'),
         node('left', 'component'),
         node('right', 'component'),
-        ...wide.map(id => node(id, 'pod')),
+        ...wide.map(id => node(id, 'instance')),
         node('r1', 'instance'),
       ],
       edges: [
@@ -181,7 +181,7 @@ describe('layoutWorkloadMap', () => {
   it('never places a node left of zero', () => {
     const ids = ['a', 'b', 'c'];
     const map: WorkloadMap = {
-      nodes: [node('root', 'root'), ...ids.map(id => node(id, 'pod'))],
+      nodes: [node('root', 'root'), ...ids.map(id => node(id, 'instance'))],
       edges: ids.map(id => ({ id: `root->${id}`, source: 'root', target: id })),
     };
 
@@ -191,7 +191,7 @@ describe('layoutWorkloadMap', () => {
   it('does not overlap nodes of one level', () => {
     const ids = ['a', 'b', 'c', 'd'];
     const map: WorkloadMap = {
-      nodes: [node('root', 'root'), ...ids.map(id => node(id, 'pod'))],
+      nodes: [node('root', 'root'), ...ids.map(id => node(id, 'instance'))],
       edges: ids.map(id => ({ id: `root->${id}`, source: 'root', target: id })),
     };
 

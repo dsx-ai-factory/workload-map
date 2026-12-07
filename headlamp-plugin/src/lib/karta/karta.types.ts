@@ -87,6 +87,12 @@ export interface PodSpecResources {
 export interface ExtractedInstance {
   podTemplateSpec?: { spec?: PodSpecResources };
   podSpec?: PodSpecResources;
+  // The pod spec of a definition that extracts it in parts: its containers, or a single one.
+  fragmentedPodSpec?: PodSpecResources & {
+    container?: NonNullable<PodSpecResources['containers']>[number];
+    // The resources of the pod as a whole, when no container carries them.
+    resources?: { requests?: ResourceList; limits?: ResourceList };
+  };
   scale?: Scale;
 }
 

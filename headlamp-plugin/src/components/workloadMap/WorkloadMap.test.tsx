@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { createTheme, hexToRgb, ThemeProvider } from '@mui/material/styles';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { flowProps } = vi.hoisted(() => ({ flowProps: [] as any[] }));
@@ -24,8 +25,12 @@ vi.mock('@xyflow/react', () => ({
   Position: { Top: 'top', Bottom: 'bottom' },
   Handle: () => null,
   Background: () => <div data-testid="grid" />,
-  Controls: ({ showInteractive }: any) => (
-    <div data-testid="controls" data-interactive={String(showInteractive)} />
+  Controls: ({ showInteractive, position }: any) => (
+    <div
+      data-testid="controls"
+      data-interactive={String(showInteractive)}
+      data-position={position}
+    />
   ),
   Panel: ({ children }: any) => <div data-testid="panel">{children}</div>,
   ReactFlow: (props: any) => {
@@ -43,6 +48,7 @@ vi.mock('@xyflow/react', () => ({
 }));
 
 import type { WorkloadTree } from '../../lib/karta/karta.types';
+import { accentColor } from './MapNode';
 import { WorkloadMap } from './WorkloadMap';
 
 const root = {
@@ -154,26 +160,34 @@ describe('WorkloadMap', () => {
     expect(screen.getByTestId('controls').getAttribute('data-interactive')).toBe('false');
   });
 
-  it('explains the colours, and the pod ones only when pods are drawn', () => {
-    const { unmount } = render(<WorkloadMap tree={tree} root={root} />);
-    const legend = () => screen.getByTestId('map-legend').textContent;
+  // The wrapper of a node takes the focus, so it carries the name read out.
+  it('names every node for a screen reader, and describes the map as read-only', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
 
-    expect(legend()).toBe('workloadcomponentinstance');
-    unmount();
+    const props = flowProps.slice(-1)[0];
+    expect(props.nodes[0].ariaLabel).toBe('root, PyTorchJob · bert, team-nlp');
+    expect(props.nodes[1].ariaLabel).toContain('component, worker, x3, Pod · v1 · scale 2..9');
+    expect(props.nodes[1].ariaLabel).toContain('/pod');
+    expect(props.ariaLabelConfig['node.a11yDescription.default']).toMatch(/Read-only/);
+  });
 
-    const componentId = (() => {
-      render(<WorkloadMap tree={tree} root={root} />);
-      return flowProps.slice(-1)[0].nodes[1].id;
-    })();
-    cleanup();
-    render(
-      <WorkloadMap
-        tree={tree}
-        root={root}
-        pods={new Map([[componentId, [{ name: 'p0', phase: 'Running' }]]])}
-      />
-    );
-    expect(legend()).toBe('workloadcomponentinstancepod runningpod pendingpod failed');
+  it('colours each legend swatch like the cards of its kind', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
+    const theme = createTheme();
+
+    (['root', 'component', 'instance'] as const).forEach(kind => {
+      expect(getComputedStyle(screen.getByTestId(`legend-swatch-${kind}`)).backgroundColor).toBe(
+        hexToRgb(accentColor(theme, kind))
+      );
+    });
+  });
+
+  it('explains the colours', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
+
+    expect(
+      Array.from(screen.getByTestId('map-legend').children).map(entry => entry.textContent)
+    ).toEqual(['workload', 'component', 'instance']);
   });
 
   it('colours the root with the status chip buckets', () => {
@@ -209,27 +223,53 @@ describe('WorkloadMap', () => {
     });
   });
 
-  it('follows the theme mode', () => {
+  // The map sits in a scrolling page: the wheel must scroll the page.
+  it('leaves the wheel to the page and renders only the cards in view', () => {
     render(<WorkloadMap tree={tree} root={root} />);
 
+    expect(flowProps.slice(-1)[0]).toMatchObject({
+      zoomOnScroll: false,
+      zoomActivationKeyCode: ['Meta', 'Control'],
+      preventScrolling: false,
+      onlyRenderVisibleElements: true,
+    });
+  });
+
+  it('follows the theme mode', () => {
+    const dark = render(
+      <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
+        <WorkloadMap tree={tree} root={root} />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('flow').getAttribute('data-color-mode')).toBe('dark');
+    dark.unmount();
+
+    render(<WorkloadMap tree={tree} root={root} />);
     expect(screen.getByTestId('flow').getAttribute('data-color-mode')).toBe('light');
   });
 
-  it('draws pods under their instance and caps them', () => {
-    const base = render(<WorkloadMap tree={tree} root={root} />);
-    const componentId = flowProps.slice(-1)[0].nodes[1].id;
-    base.unmount();
-    const pods = new Map([
-      [
-        componentId,
-        Array.from({ length: 10 }, (_, index) => ({ name: `p${index}`, phase: 'Running' })),
-      ],
-    ]);
+  it('fits the view with padding, a zoom cap and a name, and keeps the controls off the legend', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
 
-    render(<WorkloadMap tree={tree} root={root} pods={pods} />);
+    expect(flowProps.slice(-1)[0]).toMatchObject({
+      fitView: true,
+      fitViewOptions: { padding: 0.15, maxZoom: 1 },
+      minZoom: 0.2,
+      'aria-label': 'Workload structure map',
+    });
+    expect(screen.getByTestId('controls').getAttribute('data-position')).toBe('bottom-right');
+  });
 
-    expect(screen.getAllByTestId('map-node-pod')).toHaveLength(8);
-    expect(screen.getByTestId('map-node-morePods').textContent).toContain('+2 more pods');
+  it('says so when the definition declares no components', () => {
+    render(<WorkloadMap tree={{ Status: null, Children: [] }} root={root} />);
+
+    expect(screen.getByText('This definition declares no components.')).toBeTruthy();
+  });
+
+  it('does not say it for a workload with components', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
+
+    expect(screen.queryByText('This definition declares no components.')).toBeNull();
   });
 
   it('does not lay the map out again for a rerender with the same inputs', () => {

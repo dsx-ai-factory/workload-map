@@ -99,16 +99,6 @@ export function MapNode({ data }: NodeProps<MapFlowNode>) {
           <StatusCell items={statusItems(data.phases, data.statusError)} />
         </Box>
       )}
-      {data.resources && (
-        <Typography
-          variant="caption"
-          component="div"
-          noWrap
-          sx={{ mt: 0.5, pt: 0.5, borderTop: 1, borderColor: 'divider', borderTopStyle: 'dashed' }}
-        >
-          {data.resources}
-        </Typography>
-      )}
       <Handle type="source" position={Position.Bottom} isConnectable={false} style={HANDLE_STYLE} />
     </Box>
   );

@@ -2,9 +2,12 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import '@xyflow/react/dist/style.css';
+import { Icon } from '@iconify/react';
 import { Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import ButtonGroup from '@mui/material/ButtonGroup';
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {
@@ -69,6 +72,31 @@ function RefitWhenLost({ nodes }: { nodes: MapFlowNode[] }) {
   return null;
 }
 
+// A touch screen has no keyboard and the swipe is the page's, so the sides of a
+// map wider than the view are reached with these.
+function PanButtons() {
+  const { getViewport, setViewport } = useReactFlow();
+  const width = useStore(state => state.width);
+
+  const pan = (direction: 1 | -1) => {
+    const { x, y, zoom } = getViewport();
+    setViewport({ x: x + (direction * width) / 2, y, zoom }, { duration: 200 });
+  };
+
+  return (
+    <Panel position="top-right">
+      <ButtonGroup size="small" variant="outlined" sx={{ backgroundColor: 'background.paper' }}>
+        <Button aria-label="Pan left" onClick={() => pan(1)}>
+          <Icon aria-hidden icon="mdi:chevron-left" width="1.5rem" height="1.5rem" />
+        </Button>
+        <Button aria-label="Pan right" onClick={() => pan(-1)}>
+          <Icon aria-hidden icon="mdi:chevron-right" width="1.5rem" height="1.5rem" />
+        </Button>
+      </ButtonGroup>
+    </Panel>
+  );
+}
+
 export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
   const theme = useTheme();
   const touch = useMediaQuery('(pointer: coarse)');
@@ -91,7 +119,6 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
           node.data.label,
           node.data.count === undefined ? undefined : `x${node.data.count}`,
           node.data.detail,
-          node.data.resources,
         ]
           .filter(Boolean)
           .join(', '),
@@ -152,6 +179,7 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
             preventScrolling={false}
           >
             <RefitWhenLost nodes={nodes} />
+            {touch && <PanButtons />}
             <Background />
             <Controls position="bottom-right" showInteractive={false} />
             <Panel position="bottom-left">

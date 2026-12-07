@@ -75,26 +75,9 @@ export interface ComponentNode {
   Instances: InstanceNode[];
 }
 
-// Quantities as the cluster writes them, such as "500m" or "64Gi".
-export type ResourceList = Record<string, string>;
-
-export interface PodSpecResources {
-  containers?: { name?: string; resources?: { requests?: ResourceList; limits?: ResourceList } }[];
-}
-
-// What the engine reads off the workload for one instance. Only the pod
-// resources are typed: the rest is not read here.
-export interface ExtractedInstance {
-  podTemplateSpec?: { spec?: PodSpecResources };
-  podSpec?: PodSpecResources;
-  // The pod spec of a definition that extracts it in parts: its containers, or a single one.
-  fragmentedPodSpec?: PodSpecResources & {
-    container?: NonNullable<PodSpecResources['containers']>[number];
-    // The resources of the pod as a whole, when no container carries them.
-    resources?: { requests?: ResourceList; limits?: ResourceList };
-  };
-  scale?: Scale;
-}
+// What the engine reads off the workload for one instance. Nothing in it is
+// read here yet.
+export type ExtractedInstance = Record<string, unknown>;
 
 export interface InstanceNode {
   InstanceKey: string | null;

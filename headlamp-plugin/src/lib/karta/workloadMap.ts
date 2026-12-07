@@ -2,7 +2,6 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import type { ComponentNode, GroupVersionKind, Scale, WorkloadTree } from './karta.types';
-import { podResourcesLabel } from './podResources';
 
 export const ROOT_NODE_ID = 'root';
 
@@ -17,8 +16,6 @@ export type WorkloadMapNodeData = {
   detail?: string;
   // The replica count, shown as a badge next to the label.
   count?: number;
-  // What one pod of the instance asks for.
-  resources?: string;
   // Set on the root only: the phases of the whole workload.
   phases?: string[];
   statusError?: string;
@@ -81,7 +78,7 @@ const joinLines = (...parts: (string | undefined)[]) =>
 // down: the workload, its components, their instances, then the child
 // components of each instance. A component with one instance and no key to tell
 // it by has nothing to show on the instance level, so the instance is folded
-// into the component and the component takes its scale and resources.
+// into the component and the component takes its scale.
 export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): WorkloadMap {
   const nodes: WorkloadMapNode[] = [
     {
@@ -118,7 +115,6 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
             folded ? scaleRangeLabel(only.Scale) : undefined
           ),
           count: folded ? only.Scale?.replicas : undefined,
-          resources: folded ? podResourcesLabel(only.ExtractedInstance) : undefined,
         },
       });
       link(parentId, componentId);
@@ -150,7 +146,6 @@ export function buildWorkloadMap(tree: WorkloadTree, root: WorkloadMapRoot): Wor
               scaleRangeLabel(instance.Scale)
             ),
             count: instance.Scale?.replicas,
-            resources: podResourcesLabel(instance.ExtractedInstance),
           },
         });
         link(componentId, instanceId);

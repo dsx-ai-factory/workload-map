@@ -11,14 +11,6 @@ const node = (id: string, kind: WorkloadMap['nodes'][number]['data']['kind']) =>
 });
 
 describe('nodeSize', () => {
-  it('is taller for a card with a resources line, and no wider', () => {
-    const plain = nodeSize({ kind: 'instance', label: 'a' });
-    const withResources = nodeSize({ kind: 'instance', label: 'a', resources: '1 cpu /pod' });
-
-    expect(withResources.height).toBeGreaterThan(plain.height);
-    expect(withResources.width).toBe(plain.width);
-  });
-
   it('gives every kind of card a size', () => {
     (['root', 'component', 'instance'] as const).forEach(kind => {
       const { width, height } = nodeSize({ kind, label: kind });
@@ -29,20 +21,6 @@ describe('nodeSize', () => {
 });
 
 describe('layoutWorkloadMap', () => {
-  it('reserves the taller size for a card with a resources line', () => {
-    const map: WorkloadMap = {
-      nodes: [
-        { id: 'a', data: { kind: 'instance', label: 'a', resources: '1 cpu /pod' } },
-        { id: 'b', data: { kind: 'instance', label: 'b' } },
-      ],
-      edges: [],
-    };
-
-    const [a, b] = layoutWorkloadMap(map);
-
-    expect(a.height).toBeGreaterThan(b.height);
-  });
-
   it('returns nothing for an empty map', () => {
     expect(layoutWorkloadMap({ nodes: [], edges: [] })).toEqual([]);
   });

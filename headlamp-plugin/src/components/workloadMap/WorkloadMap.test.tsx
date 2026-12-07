@@ -2,8 +2,8 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { createTheme, hexToRgb, ThemeProvider } from '@mui/material/styles';
-import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { flowProps, flowApi } = vi.hoisted(() => ({
   flowProps: [] as any[],
@@ -11,6 +11,7 @@ const { flowProps, flowApi } = vi.hoisted(() => ({
     getNodes: vi.fn(() => [] as any[]),
     getViewport: vi.fn(() => ({ x: 0, y: 0, zoom: 1 })),
     fitView: vi.fn(),
+    setViewport: vi.fn(),
   },
 }));
 
@@ -79,17 +80,7 @@ const tree: WorkloadTree = {
           InstanceKey: null,
           ReplicaKey: null,
           Scale: { replicas: 3, minReplicas: 2, maxReplicas: 9 },
-          ExtractedInstance: {
-            podTemplateSpec: {
-              spec: {
-                containers: [
-                  {
-                    resources: { requests: { cpu: '48', memory: '192Gi', 'nvidia.com/gpu': '8' } },
-                  },
-                ],
-              },
-            },
-          },
+          ExtractedInstance: null,
           Children: [],
         },
       ],
@@ -127,13 +118,12 @@ describe('WorkloadMap', () => {
     expect(screen.getByTestId('map-node-component').textContent).toContain('worker');
   });
 
-  it('shows the values of a component: kind, count, scale bounds and pod resources', () => {
+  it('shows the values of a component: kind, count and scale bounds', () => {
     render(<WorkloadMap tree={tree} root={root} />);
 
     const card = screen.getByTestId('map-node-component').textContent;
     expect(card).toContain('Pod · v1 · scale 2..9');
     expect(card).toContain('x3');
-    expect(card).toContain('48 cpu · 192 Gi · 8 gpu /pod');
   });
 
   it('keeps the detail row of a card that has nothing to show', () => {
@@ -178,7 +168,6 @@ describe('WorkloadMap', () => {
     const props = flowProps.slice(-1)[0];
     expect(props.nodes[0].ariaLabel).toBe('root, PyTorchJob · bert, team-nlp');
     expect(props.nodes[1].ariaLabel).toContain('component, worker, x3, Pod · v1 · scale 2..9');
-    expect(props.nodes[1].ariaLabel).toContain('/pod');
     expect(props.ariaLabelConfig['node.a11yDescription.default']).toMatch(/Read-only/);
   });
 
@@ -267,6 +256,48 @@ describe('WorkloadMap', () => {
 
       await new Promise(resolve => setTimeout(resolve, 50));
       expect(flowApi.fitView).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('on a touch screen', () => {
+    const matchMedia = window.matchMedia;
+    afterEach(() => {
+      window.matchMedia = matchMedia;
+      flowApi.setViewport.mockClear();
+    });
+
+    it('has no pan buttons with a mouse', () => {
+      render(<WorkloadMap tree={tree} root={root} />);
+
+      expect(screen.queryByLabelText('Pan left')).toBeNull();
+      expect(flowProps.slice(-1)[0].panOnDrag).toBe(true);
+    });
+
+    it('pans by half the width with the buttons and leaves the swipe to the page', () => {
+      window.matchMedia = ((query: string) => ({
+        matches: query === '(pointer: coarse)',
+        media: query,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as any;
+      render(<WorkloadMap tree={tree} root={root} />);
+
+      fireEvent.click(screen.getByLabelText('Pan right'));
+      fireEvent.click(screen.getByLabelText('Pan left'));
+
+      expect(flowApi.setViewport).toHaveBeenNthCalledWith(
+        1,
+        { x: -300, y: 0, zoom: 1 },
+        expect.anything()
+      );
+      expect(flowApi.setViewport).toHaveBeenNthCalledWith(
+        2,
+        { x: 300, y: 0, zoom: 1 },
+        expect.anything()
+      );
+      expect(flowProps.slice(-1)[0].panOnDrag).toBe(false);
     });
   });
 

@@ -148,26 +148,13 @@ describe('buildWorkloadMap', () => {
     expect(map.nodes[2].data.detail).toBeUndefined();
   });
 
-  it('shows the scale bounds and the pod resources of a folded component', () => {
+  it('shows the scale bounds of a folded component', () => {
     const tree: WorkloadTree = {
       Status: null,
       Children: [
         component('worker', [
           instance({
             Scale: { replicas: 23, minReplicas: 8, maxReplicas: 32 },
-            ExtractedInstance: {
-              podTemplateSpec: {
-                spec: {
-                  containers: [
-                    {
-                      resources: {
-                        requests: { cpu: '48', memory: '192Gi', 'nvidia.com/gpu': '8' },
-                      },
-                    },
-                  ],
-                },
-              },
-            },
           }),
         ]),
       ],
@@ -176,7 +163,6 @@ describe('buildWorkloadMap', () => {
     expect(buildWorkloadMap(tree, root).nodes[1].data).toMatchObject({
       detail: 'Pod · v1 · scale 8..32',
       count: 23,
-      resources: '48 cpu · 192 Gi · 8 gpu /pod',
     });
   });
 
@@ -202,7 +188,6 @@ describe('buildWorkloadMap', () => {
     expect(map.nodes[2].data).toMatchObject({ detail: 'instance · Pod · v1', count: 2 });
     expect(map.nodes[3].data.count).toBeUndefined();
     expect(map.nodes[1].data.count).toBeUndefined();
-    expect(map.nodes[1].data.resources).toBeUndefined();
   });
 
   it('keeps the instance of a component with only a replica key', () => {

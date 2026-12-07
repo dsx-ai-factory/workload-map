@@ -10,15 +10,13 @@ export interface NodeSize {
 
 const WIDTHS = { root: 250, component: 230, instance: 230 } as const;
 const HEIGHTS = { root: 88, component: 60, instance: 60 } as const;
-// A line for what one pod asks for, under a divider.
-const RESOURCES_LINE_HEIGHT = 28;
 
 // The size of a card, which the layout reserves and the card draws to. A card
 // is taller when it carries a resources line.
 export function nodeSize(data: WorkloadMapNodeData): NodeSize {
   return {
     width: WIDTHS[data.kind],
-    height: HEIGHTS[data.kind] + (data.resources ? RESOURCES_LINE_HEIGHT : 0),
+    height: HEIGHTS[data.kind],
   };
 }
 

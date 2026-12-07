@@ -39,6 +39,20 @@ func TestDescribeLLMInferenceServiceOptionalComponents(t *testing.T) {
 					"main":    "llminferenceservice-workload",
 					"prefill": "llminferenceservice-workload-prefill",
 				}},
+				{"multi-node decode without prefill", true, false, false, map[string]string{
+					"leader": "llminferenceservice-workload-leader",
+					"worker": "llminferenceservice-workload-worker",
+				}},
+				{"single-node decode with multi-node prefill", false, true, true, map[string]string{
+					"main":           "llminferenceservice-workload",
+					"prefill-leader": "llminferenceservice-workload-leader-prefill",
+					"prefill-worker": "llminferenceservice-workload-worker-prefill",
+				}},
+				{"multi-node decode with single-node prefill", true, true, false, map[string]string{
+					"leader":  "llminferenceservice-workload-leader",
+					"worker":  "llminferenceservice-workload-worker",
+					"prefill": "llminferenceservice-workload-prefill",
+				}},
 				{"multi-node with multi-node prefill", true, true, true, map[string]string{
 					"leader":         "llminferenceservice-workload-leader",
 					"worker":         "llminferenceservice-workload-worker",
@@ -92,6 +106,21 @@ func TestDescribeLLMInferenceServiceOptionalComponents(t *testing.T) {
 							component.Pods[0].Name != name+"-pod" ||
 							component.Replicas.Desired != 1 || component.Resources.GPUs != 1 {
 							t.Errorf("unexpected %s component: %+v", name, component)
+						}
+					}
+
+					if !tc.worker {
+						pods = append(pods, corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+							Name: "old-worker", Labels: map[string]string{componentLabel: "llminferenceservice-workload-worker"},
+						}})
+						view, err = ResolveDescribe(t.Context(), obj, def, pods)
+						if err != nil {
+							t.Fatal(err)
+						}
+						worker := componentNamed(view.Components, "worker")
+						if worker == nil || worker.Replicas != (Replicas{Current: 1}) ||
+							len(worker.Pods) != 1 || worker.Pods[0].Name != "old-worker" {
+							t.Errorf("expected retiring worker pod with zero desired replicas, got %+v", worker)
 						}
 					}
 				})

@@ -153,7 +153,7 @@ func ResolveDescribe(
 		if err != nil {
 			return nil, fmt.Errorf("build component %q: %w", node.Name, err)
 		}
-		view.Components = appendComponent(view.Components, component, node.HasPodDefinition)
+		view.Components = appendComponent(view.Components, component, node.HasPodDefinition && len(node.Instances) > 0)
 	}
 
 	for _, component := range view.Components {
@@ -274,7 +274,7 @@ func buildGroupingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			component.aggregate(child)
 		}
 	}
@@ -317,7 +317,7 @@ func buildPodBearingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			// Only the totals roll up: a child's own pods are its own rows.
 			component.Resources.add(child.Resources)
 			component.Nodes = mergeNodes(component.Nodes, child.Nodes)
@@ -356,7 +356,9 @@ func (c *ComponentView) attach(pods []corev1.Pod) {
 }
 
 // appendComponent drops plumbing the workload never populated, such as a
-// Deployment's ReplicaSet. A pod-bearing component stays even at zero replicas.
+// Deployment's ReplicaSet. A pod-bearing component with a desired instance
+// stays even at zero replicas. A component without instances stays when it
+// still has live pods.
 func appendComponent(components []ComponentView, component ComponentView, podBearing bool) []ComponentView {
 	if !podBearing && component.isEmpty() {
 		return components

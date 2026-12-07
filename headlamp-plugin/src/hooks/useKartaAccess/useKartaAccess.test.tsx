@@ -171,6 +171,44 @@ describe('useKartaAccess', () => {
       expect(getAuthorization).toHaveBeenCalledTimes(6);
     });
 
+    it('skips the queued checks of the cluster that left and runs those of the one that stayed, six at a time', async () => {
+      const resolvers: { cluster: string; resolve: (review: object) => void }[] = [];
+      let open = 0;
+      let peak = 0;
+      getAuthorization.mockImplementation(
+        (_verb: string, _attrs: unknown, cluster: string) =>
+          new Promise(resolve => {
+            open++;
+            peak = Math.max(peak, open);
+            resolvers.push({
+              cluster,
+              resolve: review => {
+                open--;
+                resolve(review);
+              },
+            });
+          })
+      );
+      const { result, rerender } = renderHook(({ clusters }) => useKartaAccess(clusters), {
+        initialProps: { clusters: ['west', 'east'] },
+      });
+      await act(async () => {
+        names.forEach(name => result.current.request('west', name));
+        names.forEach(name => result.current.request('east', name));
+      });
+      await act(async () => rerender({ clusters: ['east'] }));
+
+      for (let round = 0; round < 6 && resolvers.length < 18; round++) {
+        await act(async () => resolvers.splice(0).forEach(({ resolve }) => resolve(allowed)));
+      }
+
+      const asked = getAuthorization.mock.calls.map(call => call[2]);
+      expect(asked.filter(cluster => cluster === 'west')).toHaveLength(6);
+      expect(asked.filter(cluster => cluster === 'east')).toHaveLength(12);
+      expect(peak).toBeLessThanOrEqual(6);
+      expect(result.current.states.get(accessKey('east', 'k11'))).toBe('allowed');
+    });
+
     it('does not start the queued checks after it unmounts', async () => {
       const resolvers: ((review: object) => void)[] = [];
       getAuthorization.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));

@@ -248,6 +248,11 @@ func buildComponent(
 			return ComponentView{}, err
 		}
 
+		// A presence-gated singleton can use its component name as the ID.
+		// Keep one row while still matching its pods by that ID.
+		if len(node.Instances) == 1 && label == node.Name {
+			return child, nil
+		}
 		parent.Children = appendComponent(parent.Children, child, node.HasPodDefinition)
 		parent.aggregate(child)
 	}

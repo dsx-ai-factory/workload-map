@@ -33,11 +33,9 @@ func Build(
 	if err != nil {
 		return nil, err
 	}
-	rootNode := rootNodes[0]
-
 	tree := &WorkloadTree{}
-	if len(rootNode.Instances) > 0 {
-		tree.Children = rootNode.Instances[0].Children
+	if len(rootNodes) > 0 && len(rootNodes[0].Instances) > 0 {
+		tree.Children = rootNodes[0].Instances[0].Children
 	}
 
 	status, err := rootComponent.GetStatus(ctx)
@@ -62,6 +60,9 @@ func buildComponentNodes(
 		instanceKeys, err := component.GetInstanceIds(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("get instance ids for component %s: %w", component.Name(), err)
+		}
+		if len(instanceKeys) == 0 {
+			continue
 		}
 
 		children, err := factory.GetChildComponentsOf(component.Name())

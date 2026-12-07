@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/tree"
 )
 
 // describeFixture resolves a manifest from testdata through the built-in
@@ -745,6 +746,165 @@ spec:
 
 			Expect(view.Pods).To(HaveLen(1))
 			Expect(view.Pods[0].Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+		})
+
+		// The totals of a nested workload reach the root through ResolveDescribe
+		// itself: scaled by the pods of each instance, the init container peak
+		// taken per pod, and every level rolled up into its parent.
+		It("rolls the slices of nested components up to their parents", func() {
+			view := describeObject([]byte(`
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: mixed-train
+  namespace: ml-team
+spec:
+  replicatedJobs:
+    - name: driver
+      replicas: 1
+      template:
+        spec:
+          parallelism: 1
+          template:
+            spec:
+              containers:
+                - name: main
+                  resources:
+                    limits:
+                      nvidia.com/gpu: "1"
+                      nvidia.com/mig-3g.20gb: "1"
+    - name: workers
+      replicas: 1
+      template:
+        spec:
+          parallelism: 4
+          template:
+            spec:
+              initContainers:
+                - name: setup
+                  resources:
+                    limits:
+                      nvidia.com/mig-1g.10gb: "2"
+              containers:
+                - name: main
+                  resources:
+                    limits:
+                      nvidia.com/mig-1g.10gb: "1"
+`))
+
+			driver := componentNamed(view.Components, "driver")
+			Expect(driver).NotTo(BeNil())
+			Expect(driver.Resources.GPUs).To(Equal(int64(1)))
+			Expect(driver.Resources.MIG).To(Equal(map[string]int64{"3g.20gb": 1}))
+
+			workers := componentNamed(view.Components, "workers")
+			Expect(workers).NotTo(BeNil())
+			Expect(workers.Resources.GPUs).To(BeZero())
+			Expect(workers.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 8}),
+				"4 pods, each needing the 2 slices of its init container, not the 1 of its app container")
+
+			group := componentNamed(view.Components, "replicatedjob")
+			Expect(group).NotTo(BeNil())
+			Expect(group.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 8, "3g.20gb": 1}))
+
+			Expect(view.Resources.GPUs).To(Equal(int64(1)))
+			Expect(view.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 8, "3g.20gb": 1}))
+		})
+
+		It("rolls the slices of a leader and its workers up to their group", func() {
+			view := describeObject([]byte(`
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: sliced-llm
+  namespace: ml-team
+spec:
+  replicas: 2
+  leaderWorkerTemplate:
+    size: 4
+    leaderTemplate:
+      spec:
+        containers:
+          - name: leader
+            resources:
+              limits:
+                nvidia.com/mig-1g.10gb: "1"
+    workerTemplate:
+      spec:
+        containers:
+          - name: worker
+            resources:
+              limits:
+                nvidia.com/mig-1g.10gb: "2"
+                nvidia.com/mig-3g.20gb: "1"
+`))
+
+			Expect(componentNamed(view.Components, "leader").Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+			Expect(componentNamed(view.Components, "worker").Resources.MIG).To(
+				Equal(map[string]int64{"1g.10gb": 12, "3g.20gb": 6}), "6 workers: 3 for each of the 2 groups")
+			Expect(componentNamed(view.Components, "group").Resources.MIG).To(
+				Equal(map[string]int64{"1g.10gb": 14, "3g.20gb": 6}))
+			Expect(view.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 14, "3g.20gb": 6}))
+		})
+
+		// No built-in definition nests a pod-bearing component under another, so
+		// the tree is built by hand to reach the roll-up of a parent that runs pods.
+		It("rolls the slices of a pod-bearing component's children up to it", func() {
+			podSpec := func(resources corev1.ResourceRequirements) *resource.ExtractedInstance {
+				return &resource.ExtractedInstance{PodSpec: &corev1.PodSpec{Containers: []corev1.Container{migContainer(resources)}}}
+			}
+			node := tree.ComponentNode{
+				Name:             "parent",
+				HasPodDefinition: true,
+				Instances: []tree.InstanceNode{{
+					Scale:             &resource.Scale{Replicas: ptr.To(int32(1))},
+					ExtractedInstance: podSpec(migRequests("1g.10gb", "1")),
+					Children: []tree.ComponentNode{{
+						Name:             "child",
+						HasPodDefinition: true,
+						Instances: []tree.InstanceNode{{
+							Scale:             &resource.Scale{Replicas: ptr.To(int32(3))},
+							ExtractedInstance: podSpec(migRequests("3g.20gb", "2")),
+						}},
+					}},
+				}},
+			}
+			defs := map[string]v1alpha1.ComponentDefinition{"parent": {Name: "parent"}, "child": {Name: "child"}}
+
+			parent, err := buildComponent(context.Background(), node, defs, nil)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(parent.Children).To(HaveLen(1))
+			Expect(parent.Children[0].Resources.MIG).To(Equal(map[string]int64{"3g.20gb": 6}))
+			Expect(parent.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 1, "3g.20gb": 6}))
+		})
+
+		It("is not empty when slices are all it requests", func() {
+			Expect(Resources{MIG: map[string]int64{"1g.10gb": 1}}.IsEmpty()).To(BeFalse())
+			Expect(Resources{}.IsEmpty()).To(BeTrue())
+		})
+
+		// The CR-level request restates the containers, so it is a fallback for a
+		// spec whose containers declare nothing. Slices count as a declaration.
+		It("does not fall back to the CR-level request when the containers declare only slices", func() {
+			request := fragmentedRequest(resource.FragmentedPodSpec{
+				Containers: []corev1.Container{migContainer(migRequests("1g.10gb", "2"))},
+				Resources: &corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{gpuResourceName: resourceQuantity("99")},
+				},
+			})
+
+			Expect(request.GPUs).To(BeZero())
+			Expect(request.MIG).To(Equal(map[string]int64{"1g.10gb": 2}))
+		})
+
+		It("keeps a component whose only request is slices", func() {
+			sliced := ComponentView{Name: "sliced", Resources: Resources{MIG: map[string]int64{"1g.10gb": 1}}}
+
+			kept := appendComponent(nil, sliced, false)
+
+			Expect(kept).To(HaveLen(1))
+			Expect(appendComponent(nil, ComponentView{Name: "plumbing"}, false)).To(BeEmpty())
 		})
 
 		It("leaves a workload without slices with no MIG entry at all", func() {

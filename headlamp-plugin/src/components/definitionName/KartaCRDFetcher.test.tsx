@@ -47,6 +47,28 @@ describe('KartaCRDFetcher', () => {
     expect(onReadable).toHaveBeenLastCalledWith('prod', false);
   });
 
+  // Headlamp can hand back the cached CRD together with the fresh refusal.
+  it.each([[403], [404]])(
+    'reports a cluster as not readable when the cached CRD comes with a fresh %s',
+    status => {
+      crdGet.mockReturnValue([{ metadata: { name: 'kartas.run.ai' } }, { status }]);
+      const onReadable = vi.fn();
+
+      render(<KartaCRDFetcher cluster="prod" onReadable={onReadable} />);
+
+      expect(onReadable).toHaveBeenLastCalledWith('prod', false);
+    }
+  );
+
+  it('keeps a cluster readable when the cached CRD comes with a failed refresh', () => {
+    crdGet.mockReturnValue([{ metadata: { name: 'kartas.run.ai' } }, { status: 503 }]);
+    const onReadable = vi.fn();
+
+    render(<KartaCRDFetcher cluster="prod" onReadable={onReadable} />);
+
+    expect(onReadable).toHaveBeenLastCalledWith('prod', true);
+  });
+
   // A cluster that leaves the selection must not stay linked.
   it('reports the cluster as not readable when it unmounts', () => {
     crdGet.mockReturnValue(loaded);

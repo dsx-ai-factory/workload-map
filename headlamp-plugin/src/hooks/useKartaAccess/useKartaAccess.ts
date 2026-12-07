@@ -10,6 +10,8 @@ const MAX_IN_FLIGHT = 6;
 
 // One SelfSubjectAccessReview per cluster and name. A denial is kept; a failed check is asked
 // again once its cluster is retried. At most MAX_IN_FLIGHT reviews run at once.
+// A cluster leaving the selection ends its visit: its queued checks never start and the
+// answers still in flight are ignored, so a later visit only hears its own.
 export function useKartaAccess(
   clusters: readonly string[],
   attempts?: ReadonlyMap<string, number>
@@ -18,10 +20,17 @@ export function useKartaAccess(
   const statesRef = useRef(states);
   statesRef.current = states;
   const asking = useRef(new Set<string>());
-  const selectedRef = useRef(new Set(clusters));
-  selectedRef.current = new Set(clusters);
   const waiting = useRef<(() => void)[]>([]);
   const running = useRef(0);
+  const visits = useRef(new Map<string, number>());
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      waiting.current = [];
+    };
+  }, []);
 
   const request = useCallback((cluster: string, name: string) => {
     const key = accessKey(cluster, name);
@@ -29,6 +38,8 @@ export function useKartaAccess(
       return;
     }
     asking.current.add(key);
+    const visit = visits.current.get(cluster) ?? 0;
+    const current = () => active.current && (visits.current.get(cluster) ?? 0) === visit;
     const next = () => {
       const start = waiting.current.shift();
       if (start) {
@@ -36,15 +47,18 @@ export function useKartaAccess(
       }
     };
     const start = () => {
+      if (!current()) {
+        next();
+        return;
+      }
       running.current++;
       Promise.resolve()
         .then(() => KartaCR.getAuthorization('get', { name }, cluster))
         .then(reviewState, (): CheckState => 'failed')
         .then(state => {
-          asking.current.delete(key);
           running.current--;
-          // A cluster deselected meanwhile is asked afresh when it comes back.
-          if (selectedRef.current.has(cluster)) {
+          if (current()) {
+            asking.current.delete(key);
             setStates(previous => new Map(previous).set(key, state));
           }
           next();
@@ -60,6 +74,7 @@ export function useKartaAccess(
   // Permissions may change while a cluster is unselected; a retry drops its failed checks.
   const selected = clusters.join('\n');
   const lastAttempts = useRef(attempts);
+  const previousSelected = useRef(new Set<string>());
   useEffect(() => {
     const retried = new Set(
       [...(attempts ?? [])]
@@ -68,6 +83,17 @@ export function useKartaAccess(
     );
     lastAttempts.current = attempts;
     const stillSelected = new Set(selected ? selected.split('\n') : []);
+    for (const cluster of previousSelected.current) {
+      if (!stillSelected.has(cluster)) {
+        visits.current.set(cluster, (visits.current.get(cluster) ?? 0) + 1);
+        for (const key of asking.current) {
+          if ((JSON.parse(key) as [string, string])[0] === cluster) {
+            asking.current.delete(key);
+          }
+        }
+      }
+    }
+    previousSelected.current = stillSelected;
     setStates(previous => {
       const kept = [...previous].filter(([key, state]) => {
         const [cluster] = JSON.parse(key) as [string, string];

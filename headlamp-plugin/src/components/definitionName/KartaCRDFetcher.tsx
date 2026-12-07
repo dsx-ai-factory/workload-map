@@ -24,11 +24,12 @@ export function KartaCRDFetcher({ cluster, onReadable, onError }: KartaCRDFetche
     undefined,
     { cluster }
   );
-  const readable = !!kartaCRD;
-
   // 403 and 404 are permissions or a missing CRD; retrying changes neither.
   const status = (error as { status?: number } | null)?.status;
-  const fault = !kartaCRD && error && !isForbidden(error) && status !== 404 ? error : null;
+  const refused = !!error && (isForbidden(error) || status === 404);
+  // The cached CRD can come back together with a fresh refusal, which wins.
+  const readable = !!kartaCRD && !refused;
+  const fault = !kartaCRD && error && !refused ? error : null;
   const faultRef = useRef<Error | null>(fault);
   faultRef.current = fault;
   const faultMessage = fault?.message ?? null;

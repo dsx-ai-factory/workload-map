@@ -151,4 +151,73 @@ describe('useKartaAccess', () => {
 
     expect(result.current.states.has(accessKey('west', 'x'))).toBe(false);
   });
+
+  describe('when the selection changes while checks are queued', () => {
+    const names = Array.from({ length: 12 }, (_, n) => `k${n}`);
+
+    it('does not start the queued checks of a cluster that left the selection', async () => {
+      const resolvers: ((review: object) => void)[] = [];
+      getAuthorization.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
+      const { result, rerender } = renderHook(({ clusters }) => useKartaAccess(clusters), {
+        initialProps: { clusters: ['west'] },
+      });
+      await act(async () => names.forEach(name => result.current.request('west', name)));
+      expect(getAuthorization).toHaveBeenCalledTimes(6);
+
+      await act(async () => rerender({ clusters: ['east'] }));
+      await act(async () => resolvers.forEach(resolve => resolve(allowed)));
+      await act(async () => {});
+
+      expect(getAuthorization).toHaveBeenCalledTimes(6);
+    });
+
+    it('does not start the queued checks after it unmounts', async () => {
+      const resolvers: ((review: object) => void)[] = [];
+      getAuthorization.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
+      const { result, unmount } = renderHook(() => useKartaAccess(['west']));
+      await act(async () => names.forEach(name => result.current.request('west', name)));
+
+      unmount();
+      await act(async () => resolvers.forEach(resolve => resolve(allowed)));
+
+      expect(getAuthorization).toHaveBeenCalledTimes(6);
+    });
+
+    it('takes an answer only from the visit that asked for it', async () => {
+      const first: ((review: object) => void)[] = [];
+      getAuthorization.mockImplementationOnce(() => new Promise(resolve => first.push(resolve)));
+      const { result, rerender } = renderHook(({ clusters }) => useKartaAccess(clusters), {
+        initialProps: { clusters: ['west'] },
+      });
+      await act(async () => result.current.request('west', 'x'));
+      await act(async () => rerender({ clusters: ['east'] }));
+      await act(async () => rerender({ clusters: ['west'] }));
+      getAuthorization.mockResolvedValue(allowed);
+      await act(async () => result.current.request('west', 'x'));
+      expect(result.current.states.get(accessKey('west', 'x'))).toBe('allowed');
+
+      await act(async () => first[0](denied));
+
+      expect(result.current.states.get(accessKey('west', 'x'))).toBe('allowed');
+    });
+
+    it('takes a delayed denial of an earlier visit as nothing while the new visit is still asking', async () => {
+      const calls: ((review: object) => void)[] = [];
+      getAuthorization.mockImplementation(() => new Promise(resolve => calls.push(resolve)));
+      const { result, rerender } = renderHook(({ clusters }) => useKartaAccess(clusters), {
+        initialProps: { clusters: ['west'] },
+      });
+      await act(async () => result.current.request('west', 'x'));
+      await act(async () => rerender({ clusters: ['east'] }));
+      await act(async () => rerender({ clusters: ['west'] }));
+      await act(async () => result.current.request('west', 'x'));
+      expect(calls).toHaveLength(2);
+
+      await act(async () => calls[0](denied));
+      expect(result.current.states.has(accessKey('west', 'x'))).toBe(false);
+
+      await act(async () => calls[1](allowed));
+      expect(result.current.states.get(accessKey('west', 'x'))).toBe('allowed');
+    });
+  });
 });

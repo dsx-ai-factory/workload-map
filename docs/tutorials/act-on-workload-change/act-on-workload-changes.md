@@ -125,7 +125,7 @@ test:
 EOF
 ```
 
-Follow the [DSX workload exporter installation guide](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/dsx-workload-exporter/installation.md) and add `-f dsx-demo-values.yaml` to the Helm command. For Kyverno, follow the [Kyverno installation guide](https://kyverno.io/docs/installation/installation/) and add `-f kyverno-demo-values.yaml`. The examples were tested with Kyverno 1.19.1 (chart 3.9.1).
+Follow the [DSX workload exporter installation guide](../../dsx-workload-exporter/installation.md) and add `-f dsx-demo-values.yaml` to the Helm command. For Kyverno, follow the [Kyverno installation guide](https://kyverno.io/docs/installation/installation/) and add `-f kyverno-demo-values.yaml`. The examples were tested with Kyverno 1.19.1 (chart 3.9.1).
 
 If either component is already installed, use its Helm upgrade command to apply its values file. The examples assume the exporter runs in `karta-system` and Kyverno runs in `kyverno`. If you use different namespaces, update the Service addresses, rollout commands, and service account references below.
 
@@ -641,4 +641,4 @@ A kind cluster run used Kubernetes 1.34.3, Kyverno 1.19.1, Prometheus 3.14.0, an
 
 ## Next Steps
 
-To adapt the recording rules for other workloads, refer to the [DSX workload exporter query examples](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/dsx-workload-exporter/queries.md). They show how to join workload identities with CPU, memory, and GPU measurements.
+To adapt the recording rules for other workloads, refer to the [DSX workload exporter query examples](../../dsx-workload-exporter/queries.md). They show how to join workload identities with CPU, memory, and GPU measurements.

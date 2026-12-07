@@ -92,6 +92,21 @@ navigation:
       - page: Inspect Workloads in Headlamp
         path: ../docs/observability/inspect-workloads-in-headlamp.md
         slug: inspect-workloads-in-headlamp
+      - section: DSX Workload Exporter
+        slug: dsx-workload-exporter
+        contents:
+          - page: Overview
+            path: ../docs/dsx-workload-exporter/README.md
+            slug: overview
+          - page: Installation
+            path: ../docs/dsx-workload-exporter/installation.md
+            slug: installation
+          - page: Configuration
+            path: ../docs/dsx-workload-exporter/configuration.md
+            slug: configuration
+          - page: Query Examples
+            path: ../docs/dsx-workload-exporter/queries.md
+            slug: queries
   - section: Building on Workload Map
     slug: building-on-workload-map
     contents:

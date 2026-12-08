@@ -237,16 +237,20 @@ test('quarterly major windows and the security major restriction remain effectiv
 
 test('all ecosystems retain license generation and permitted commands', async (t) => {
   const allowed = JSON.parse(workflow.jobs.renovate.steps.find((step) => step.name === 'Run Renovate').env.RENOVATE_ALLOWED_COMMANDS);
-  for (const [manager, datasource] of [['gomod', 'go'], ['npm', 'npm'], ['github-actions', 'github-tags'], ['dockerfile', 'docker']]) {
+  for (const [manager, datasource] of [['gomod', 'go'], ['npm', 'npm'], ['github-actions', 'github-tags'], ['dockerfile', 'docker'], ['custom.regex', 'go']]) {
     await t.test(manager, async () => {
-      const dependency = await dependencyConfig({ manager, datasource, updateType: 'patch' });
-      assert(dependency.postUpgradeTasks.commands.some((command) => command.split(' ').includes('generate-licenses')));
+      for (const baseBranch of ['main', 'v0.2', 'v0.3', 'release-0.3', 'v0.4']) {
+        for (const isVulnerabilityAlert of [false, true]) {
+          const dependency = await dependencyConfig({ manager, datasource, baseBranch, isVulnerabilityAlert, updateType: 'patch' });
+          const commands = dependency.postUpgradeTasks.commands;
+          assert.equal(commands[0], 'bash /tmp/renovate-sync-go-modules.sh');
+          assert.equal(commands.filter((command) => command === commands[0]).length, 1);
+          assert(commands.slice(1).some((command) => command.split(' ').includes('generate-licenses')));
+          for (const command of commands) {
+            assert(allowed.some((pattern) => new RegExp(pattern).test(command)), `${baseBranch}: ${command}`);
+          }
+        }
+      }
     });
-  }
-  for (const baseBranch of ['main', 'v0.2', 'v0.3', 'release-0.3']) {
-    const dependency = await dependencyConfig({ baseBranch, updateType: 'patch' });
-    for (const command of dependency.postUpgradeTasks.commands) {
-      assert(allowed.some((pattern) => new RegExp(pattern).test(command)), `${baseBranch}: ${command}`);
-    }
   }
 });

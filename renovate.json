@@ -17,6 +17,7 @@
     "custom.regex"
   ],
   "ignoreDeps": [
+    "github.com/dsx-ai-factory/workload-map",
     "github.com/dsx-ai-factory/workload-map/karta/sdk"
   ],
   "ignorePaths": [
@@ -37,6 +38,7 @@
   ],
   "postUpgradeTasks": {
     "commands": [
+      "bash /tmp/renovate-sync-go-modules.sh",
       "make generate-licenses"
     ],
     "fileFilters": [
@@ -267,6 +269,7 @@
       ],
       "postUpgradeTasks": {
         "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh",
           "make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses"
         ],
         "fileFilters": [
@@ -293,6 +296,7 @@
       ],
       "postUpgradeTasks": {
         "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh",
           "make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses"
         ],
         "fileFilters": [
@@ -318,6 +322,7 @@
       ],
       "postUpgradeTasks": {
         "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh",
           "make generate manifests generate-mocks generate-licenses"
         ],
         "fileFilters": [

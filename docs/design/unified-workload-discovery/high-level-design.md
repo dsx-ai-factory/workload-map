@@ -82,6 +82,7 @@ package tree
 
 import (
 	"context"
+	"errors"
 	"iter"
 
 	corev1 "k8s.io/api/core/v1"
@@ -231,10 +232,16 @@ type DiscoveryWriter interface {
 	MarkSynced()
 }
 
+// ErrStaleRevision rejects a Karta result computed from an entry revision that is no longer current.
+var ErrStaleRevision = errors.New("tree: entry changed since the result was evaluated")
+
 // KartaWriter is used only by the Karta enricher. It never touches owners or Pods.
 type KartaWriter interface {
 	// SetResult writes or clears (nil) the Karta results of an existing entry.
-	SetResult(ctx context.Context, key Key, r *KartaResult, podComponents map[types.UID]KartaComponent) error
+	// evaluated is the entry revision the result was computed from. If the entry has
+	// changed since, the write is rejected with ErrStaleRevision and the enricher
+	// evaluates the entry again.
+	SetResult(ctx context.Context, key Key, evaluated uint64, r *KartaResult, podComponents map[types.UID]KartaComponent) error
 
 	// EnsureWorkload creates an entry for a workload Karta knows before it has Pods.
 	EnsureWorkload(ctx context.Context, root ObjectRef) error
@@ -445,6 +452,38 @@ Option B, combined. One builder takes both inputs: the owner chain places Pods, 
 | Watches | Two sets on the same kinds unless shared (discovery metadata-only, Karta full objects) | One set, shared by design |
 | Shared library for kli and Headlamp | Discovery does not depend on Karta | Discovery depends on Karta (both tools already use Karta) |
 | Testing | Each part on its own | Together |
+
+Example: one new Pod in each option. PyTorchJob llama (catalog definition kubeflow-org-pytorchjob-v1) is running with two workers. Its entry is at revision 10, with Pods llama-master-0 (component master) and llama-worker-0 (component worker). Pod llama-worker-1 is created.
+
+Option A, separated:
+
+```text
+1. Discovery    UpsertPod(root llama, chain [PyTorchJob llama], Pod llama-worker-1)
+                rev 11  Pods: llama-master-0 (master), llama-worker-0 (worker), llama-worker-1 (none)
+                event -> CR exporter, metrics exporter, Karta enricher
+2. Consumers    may read rev 11: llama-worker-1 is in the workload, with no component yet
+3. Enricher     reads the Pods at rev 11 from the tree and PyTorchJob llama from its watch,
+                evaluates the definition, SetResult(llama, 11, ...)
+                rev 12  llama-worker-1 (worker)
+                event -> CR exporter, metrics exporter (the enricher ignores its own change)
+4. Consumers    read rev 12 and write the component
+```
+
+If the consumers have not handled rev 11 when rev 12 lands, the two events collapse and they write once. The revision guard covers a race between the writers. Suppose llama-worker-0 fails while the enricher evaluates rev 11, and discovery removes it at rev 12. The enricher's result for rev 11 is then dropped, and it evaluates again at rev 12, writing rev 13.
+
+Option B, combined:
+
+```text
+1. Builder      places llama-worker-1 under PyTorchJob llama by its owner chain,
+                evaluates the definition over the new Pod set, writes once
+                rev 11  Pods: llama-master-0 (master), llama-worker-0 (worker), llama-worker-1 (worker)
+                event -> CR exporter, metrics exporter
+2. Consumers    read rev 11 and write once
+```
+
+There is one writer, so no state without a component and no race between writers. The cost is on the Pod path. The Pod is placed only after the definition is evaluated, so a slow evaluation delays placement of every Pod in a covered workload. A Pod whose root no definition covers, such as a bare Pod, skips evaluation.
+
+The table below follows a longer sequence and counts the events each option gives.
 
 Example: the combined build for a PyTorchJob llama (catalog definition kubeflow-org-pytorchjob-v1) and a Kueue pod group train-a, with the events each option gives:
 

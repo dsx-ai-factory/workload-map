@@ -22,12 +22,19 @@ describe('WorkloadVitals', () => {
     render(<WorkloadVitals creationTimestamp={created} phases={['Running']} now={now} />);
     expect(screen.getByText('Runtime')).toBeTruthy();
     expect(screen.getByText('1h 5m')).toBeTruthy();
-    expect(screen.getByText('metadata.creationTimestamp')).toBeTruthy();
+    expect(screen.getByText('since metadata.creationTimestamp')).toBeTruthy();
   });
 
-  it('shows the runtime of a status that evaluated to no phase', () => {
-    render(<WorkloadVitals creationTimestamp={created} phases={[]} now={now} />);
-    expect(screen.getByText('1h 5m')).toBeTruthy();
+  it('does not count a workload that is suspended or has not started', () => {
+    const { unmount } = render(
+      <WorkloadVitals creationTimestamp={created} phases={['Suspended']} now={now} />
+    );
+    expect(screen.getByText('n/a')).toBeTruthy();
+    expect(screen.getByText('suspended, not running')).toBeTruthy();
+    unmount();
+
+    render(<WorkloadVitals creationTimestamp={created} phases={['Initializing']} now={now} />);
+    expect(screen.getByText('not running yet')).toBeTruthy();
   });
 
   it('shows n/a for the runtime of a workload that has ended', () => {
@@ -65,6 +72,7 @@ describe('WorkloadVitals', () => {
       <WorkloadVitals creationTimestamp="2026-01-01T03:00:00Z" phases={['Running']} now={now} />
     );
     expect(screen.getByText('n/a')).toBeTruthy();
+    expect(screen.getByText('creation time is ahead of this clock')).toBeTruthy();
     expect(screen.queryByText('0s')).toBeNull();
   });
 
@@ -81,6 +89,7 @@ describe('WorkloadVitals', () => {
   it('shows n/a without a creation time', () => {
     render(<WorkloadVitals phases={['Running']} now={now} />);
     expect(screen.getByText('n/a')).toBeTruthy();
+    expect(screen.getByText('no creation time')).toBeTruthy();
   });
 
   it('follows the clock between reads of the workload', () => {
@@ -111,6 +120,8 @@ describe('WorkloadVitals', () => {
       ['a pending status', { phases: [], statusPending: true }],
       ['a failed status', { phases: [], statusError: 'x' }],
       ['an ended workload', { phases: ['Failed'] }],
+      ['a suspended workload', { phases: ['Suspended'] }],
+      ['a workload that has not started', { phases: ['Initializing'] }],
     ])('does not start a timer for %s', (_name, props) => {
       vi.useFakeTimers();
       const start = vi.spyOn(globalThis, 'setInterval');

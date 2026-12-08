@@ -7,7 +7,7 @@ import {
   formatCores,
   formatRuntime,
   NOT_AVAILABLE,
-  runtimeText,
+  runtimeOf,
   usageText,
 } from './vitals';
 
@@ -72,19 +72,52 @@ describe('formatRuntime', () => {
   });
 });
 
-describe('runtimeText', () => {
+describe('runtimeOf', () => {
   const now = Date.parse('2026-01-01T02:00:00Z');
 
-  it('counts from creation', () => {
-    expect(runtimeText('2026-01-01T00:55:00Z', ['Running'], now)).toBe('1h 5m');
+  const created = '2026-01-01T00:55:00Z';
+
+  it('counts from creation while running, and says where from', () => {
+    expect(runtimeOf(created, ['Running'], now)).toEqual({
+      text: '1h 5m',
+      source: 'since metadata.creationTimestamp',
+    });
+    expect(runtimeOf(created, ['Degraded'], now).text).toBe('1h 5m');
   });
 
   it('is n/a once the workload has ended, as no end time is kept', () => {
-    expect(runtimeText('2026-01-01T00:55:00Z', ['Completed'], now)).toBe(NOT_AVAILABLE);
+    expect(runtimeOf(created, ['Completed'], now)).toEqual({
+      text: NOT_AVAILABLE,
+      source: 'ended, no end time is kept',
+    });
   });
 
-  it('is n/a without a readable creation time', () => {
-    expect(runtimeText(undefined, ['Running'], now)).toBe(NOT_AVAILABLE);
-    expect(runtimeText('not a date', ['Running'], now)).toBe(NOT_AVAILABLE);
+  it.each([['Suspended'], ['Suspending'], ['Resuming']])(
+    'does not count a %s workload, which is not running',
+    phase => {
+      expect(runtimeOf(created, [phase], now)).toEqual({
+        text: NOT_AVAILABLE,
+        source: 'suspended, not running',
+      });
+    }
+  );
+
+  it.each([[['Initializing']], [['Undefined']], [[]]])(
+    'does not count a workload that has not started, with phases %j',
+    phases => {
+      expect(runtimeOf(created, phases, now)).toEqual({
+        text: NOT_AVAILABLE,
+        source: 'not running yet',
+      });
+    }
+  );
+
+  it('says why a creation time is missing, unreadable or ahead of the clock', () => {
+    expect(runtimeOf(undefined, ['Running'], now).source).toBe('no creation time');
+    expect(runtimeOf('not a date', ['Running'], now).source).toBe('no creation time');
+    expect(runtimeOf('2026-01-01T03:00:00Z', ['Running'], now)).toEqual({
+      text: NOT_AVAILABLE,
+      source: 'creation time is ahead of this clock',
+    });
   });
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { hasEnded } from '../../lib/karta/phases';
+import { hasEnded, isRunning, isSuspended } from '../../lib/karta/phases';
 
 // Shown in place of a figure that cannot be known, such as usage when the
 // metrics API is missing. Never 0: zero is a measurement.
@@ -59,17 +59,37 @@ export function formatRuntime(milliseconds: number): string {
   return `${seconds}s`;
 }
 
-// Time since creation. The workload keeps no end time, so one that has ended
-// has no runtime to show. A creation time ahead of the clock is a skewed
-// clock, and a runtime of 0s would claim a measurement that was not made.
-export function runtimeText(
+export interface Runtime {
+  text: string;
+  // Where the figure comes from, or why there is none.
+  source: string;
+}
+
+// Time since creation, while the workload is running. The workload keeps no
+// history of its phases, so a suspended, queued or ended one has no runtime to
+// show: counting on would read a day of suspension as a day of work. A
+// creation time ahead of the clock is a skewed clock, and 0s would claim a
+// measurement that was not made.
+export function runtimeOf(
   creationTimestamp: string | undefined,
   phases: readonly string[],
   now: number
-): string {
-  const created = Date.parse(creationTimestamp ?? '');
-  if (Number.isNaN(created) || created > now || hasEnded(phases)) {
-    return NOT_AVAILABLE;
+): Runtime {
+  if (hasEnded(phases)) {
+    return { text: NOT_AVAILABLE, source: 'ended, no end time is kept' };
   }
-  return formatRuntime(now - created);
+  if (!isRunning(phases)) {
+    return {
+      text: NOT_AVAILABLE,
+      source: isSuspended(phases) ? 'suspended, not running' : 'not running yet',
+    };
+  }
+  const created = Date.parse(creationTimestamp ?? '');
+  if (Number.isNaN(created)) {
+    return { text: NOT_AVAILABLE, source: 'no creation time' };
+  }
+  if (created > now) {
+    return { text: NOT_AVAILABLE, source: 'creation time is ahead of this clock' };
+  }
+  return { text: formatRuntime(now - created), source: 'since metadata.creationTimestamp' };
 }

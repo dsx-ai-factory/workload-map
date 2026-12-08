@@ -7,8 +7,8 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { hasEnded } from '../../lib/karta/phases';
-import { NOT_AVAILABLE, runtimeText } from './vitals';
+import { isRunning } from '../../lib/karta/phases';
+import { NOT_AVAILABLE, runtimeOf } from './vitals';
 
 interface VitalsTile {
   title: string;
@@ -75,23 +75,21 @@ export function WorkloadVitals({
   statusPending,
   now: fixedNow,
 }: WorkloadVitalsProps) {
-  // Whether the workload has ended decides the runtime, and only an evaluated
-  // status says so: a pending or failed one must not count as running.
-  const ticking = statusError === undefined && !statusPending && !hasEnded(phases);
+  // Only an evaluated status says whether the workload is running: a pending or
+  // failed one must not count as running.
+  const ticking = statusError === undefined && !statusPending && isRunning(phases);
   const now = useNow(fixedNow, ticking);
 
   let runtime: string | undefined;
-  let source = 'metadata.creationTimestamp';
+  let source: string;
   if (statusError !== undefined) {
     runtime = NOT_AVAILABLE;
     source = 'status unavailable';
   } else if (statusPending) {
     runtime = undefined;
+    source = 'since metadata.creationTimestamp';
   } else {
-    runtime = runtimeText(creationTimestamp, phases, now);
-    if (hasEnded(phases)) {
-      source = 'ended, no end time is kept';
-    }
+    ({ text: runtime, source } = runtimeOf(creationTimestamp, phases, now));
   }
 
   return (

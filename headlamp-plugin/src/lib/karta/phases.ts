@@ -29,6 +29,19 @@ export function hasEnded(phases: readonly string[]): boolean {
   return phases.some(phase => (ENDED_PHASES as readonly string[]).includes(phase));
 }
 
+// Phases in which the workload's pods are doing their work.
+const RUNNING_PHASES: readonly KartaPhase[] = ['Running', 'Degraded'];
+
+export function isRunning(phases: readonly string[]): boolean {
+  return phases.some(phase => (RUNNING_PHASES as readonly string[]).includes(phase));
+}
+
+const SUSPENDED_PHASES: readonly KartaPhase[] = ['Suspending', 'Suspended', 'Resuming'];
+
+export function isSuspended(phases: readonly string[]): boolean {
+  return phases.some(phase => (SUSPENDED_PHASES as readonly string[]).includes(phase));
+}
+
 // Shown in place of the phases when they could not be evaluated.
 export const STATUS_UNAVAILABLE_LABEL = 'Unavailable';
 

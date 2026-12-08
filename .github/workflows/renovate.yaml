@@ -116,8 +116,8 @@ jobs:
           RENOVATE_BINARY_SOURCE: global
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
           RENOVATE_FORCE: ${{ steps.branches.outputs.force }}
-          # Every PR synchronizes Go modules and regenerates licenses. Go updates
-          # also run generation for their branch layout, including older releases.
-          RENOVATE_ALLOWED_COMMANDS: '["^bash /tmp/renovate-sync-go-modules\\.sh$", "^make generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
+          # Every PR regenerates licenses. Go module updates first synchronize
+          # only the runtime inventories for the matching branch layout.
+          RENOVATE_ALLOWED_COMMANDS: '["^bash /tmp/renovate-sync-go-modules\\.sh karta/sdk cli karta-wasm( dsx-workload-exporter)?$", "^make generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
           LOG_LEVEL: ${{ inputs.log-level || 'info' }}
         run: npx --yes "renovate@${RENOVATE_VERSION}"

@@ -237,15 +237,34 @@ test('quarterly major windows and the security major restriction remain effectiv
 
 test('all ecosystems retain license generation and permitted commands', async (t) => {
   const allowed = JSON.parse(workflow.jobs.renovate.steps.find((step) => step.name === 'Run Renovate').env.RENOVATE_ALLOWED_COMMANDS);
+  const installer = workflow.jobs.renovate.steps.find((step) => step.name === 'Install Go module synchronizer');
+  const install = installer.run.match(/^install -m \d+ (\S+) (\S+)$/);
+  assert(install, 'Expected a source and destination for the helper installation');
+  assert(readFileSync(path.join(root, install[1])).length > 0);
+  const synchronize = `bash ${install[2]}`;
+  const inventoryModules = [...readFileSync(path.join(root, 'Makefile'), 'utf8')
+    .matchAll(/\(cd (\S+) && go mod download -json\)/g)].map((match) => match[1]);
+  assert(inventoryModules.length > 1, 'Expected the license inventory modules');
   for (const [manager, datasource] of [['gomod', 'go'], ['npm', 'npm'], ['github-actions', 'github-tags'], ['dockerfile', 'docker'], ['custom.regex', 'go']]) {
     await t.test(manager, async () => {
-      for (const baseBranch of ['main', 'v0.2', 'v0.3', 'release-0.3', 'v0.4']) {
+      for (const baseBranch of ['main', 'v0.2', 'release-0.2', 'v0.3', 'release-0.3', 'v0.4']) {
         for (const isVulnerabilityAlert of [false, true]) {
           const dependency = await dependencyConfig({ manager, datasource, baseBranch, isVulnerabilityAlert, updateType: 'patch' });
           const commands = dependency.postUpgradeTasks.commands;
-          assert.equal(commands[0], 'bash /tmp/renovate-sync-go-modules.sh');
-          assert.equal(commands.filter((command) => command === commands[0]).length, 1);
-          assert(commands.slice(1).some((command) => command.split(' ').includes('generate-licenses')));
+          const syncCommands = commands.filter((command) => command.startsWith(synchronize));
+          if (manager === 'gomod' && !/^(v|release-)0\.[0-2]$/.test(baseBranch)) {
+            const modules = ['v0.3', 'release-0.3'].includes(baseBranch)
+              ? ['karta/sdk', 'cli', 'karta-wasm'] : inventoryModules;
+            assert.equal(commands[0], `${synchronize} ${modules.join(' ')}`);
+            assert.equal(syncCommands.length, 1);
+            assert.equal(dependency.postUpgradeTasks.executionMode, 'branch');
+            for (const filter of ['**/go.mod', '**/go.sum', 'NOTICE', 'THIRD_PARTY_LICENSES']) {
+              assert(dependency.postUpgradeTasks.fileFilters.includes(filter), filter);
+            }
+          } else {
+            assert.equal(syncCommands.length, 0, `${manager} on ${baseBranch} must not synchronize modules`);
+          }
+          assert(commands.some((command) => command.split(' ').includes('generate-licenses')));
           for (const command of commands) {
             assert(allowed.some((pattern) => new RegExp(pattern).test(command)), `${baseBranch}: ${command}`);
           }

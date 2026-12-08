@@ -38,7 +38,6 @@
   ],
   "postUpgradeTasks": {
     "commands": [
-      "bash /tmp/renovate-sync-go-modules.sh",
       "make generate-licenses"
     ],
     "fileFilters": [
@@ -249,7 +248,7 @@
       "groupName": "build tools"
     },
     {
-      "description": "Release branches only take patch and digest updates; vulnerability fixes still pass through vulnerabilityAlerts.",
+      "description": "Select only patch and digest candidates on release branches. Dependency resolution can raise transitive requirements. Security fixes can select compatible non-major versions.",
       "matchBaseBranches": [
         "/^(v|release-)\\d+\\.\\d+$/"
       ],
@@ -269,7 +268,29 @@
       ],
       "postUpgradeTasks": {
         "commands": [
-          "bash /tmp/renovate-sync-go-modules.sh",
+          "make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses"
+        ],
+        "fileFilters": [
+          "**/go.mod",
+          "**/go.sum",
+          "karta/sdk/**",
+          "dsx-workload-exporter/**/*_mock.go",
+          "charts/karta/crds/**",
+          "docs/catalog/**",
+          "NOTICE",
+          "THIRD_PARTY_LICENSES"
+        ],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Synchronize only the runtime license inventories after Go module updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh karta/sdk cli karta-wasm dsx-workload-exporter",
           "make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses"
         ],
         "fileFilters": [
@@ -296,7 +317,31 @@
       ],
       "postUpgradeTasks": {
         "commands": [
-          "bash /tmp/renovate-sync-go-modules.sh",
+          "make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses"
+        ],
+        "fileFilters": [
+          "**/go.mod",
+          "**/go.sum",
+          "karta/sdk/**",
+          "charts/karta/crds/**",
+          "docs/catalog/**",
+          "NOTICE",
+          "THIRD_PARTY_LICENSES"
+        ],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Synchronize the three runtime license inventories on version 0.3 after Go module updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchBaseBranches": [
+        "/^(v|release-)0\\.3$/"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh karta/sdk cli karta-wasm",
           "make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses"
         ],
         "fileFilters": [
@@ -322,7 +367,6 @@
       ],
       "postUpgradeTasks": {
         "commands": [
-          "bash /tmp/renovate-sync-go-modules.sh",
           "make generate manifests generate-mocks generate-licenses"
         ],
         "fileFilters": [

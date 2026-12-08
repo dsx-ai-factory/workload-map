@@ -4,20 +4,55 @@
 
 set -euo pipefail
 
-# The runner supplies this helper to all base branches, including older layouts.
+# Arguments name only the modules merged by generate-licenses on this branch.
+# Tooling modules must not raise the dependency versions shipped at runtime.
 cd "$(git rev-parse --show-toplevel)"
-sync_dir=$(mktemp -d)
-trap 'rm -rf "$sync_dir"' EXIT
-git ls-files -z -- go.mod '**/go.mod' > "$sync_dir/modules"
-modules=()
-while IFS= read -r -d '' manifest; do
-  modules+=("$PWD/$(dirname "$manifest")")
-done < "$sync_dir/modules"
-
-if ((${#modules[@]} == 0)); then
-  echo 'No tracked Go modules to synchronize.'
-  exit 0
+if (($# == 0)); then
+  echo 'Supply the module paths included in license generation.' >&2
+  exit 1
 fi
+
+modules=()
+for module in "$@"; do
+  git ls-files --error-unmatch -- "$module/go.mod" > /dev/null
+  modules+=("$PWD/$module")
+done
+
+sync_dir=$(mktemp -d)
+completed=false
+backed_up=0
+cleanup() {
+  exit_status=$?
+  trap - EXIT
+  if [[ "$completed" != true ]]; then
+    for ((index = 0; index < backed_up; index++)); do
+      cp "$sync_dir/$index.mod" "${modules[index]}/go.mod"
+      if [[ -f "$sync_dir/$index.sum" ]]; then
+        cp "$sync_dir/$index.sum" "${modules[index]}/go.sum"
+      else
+        rm -f "${modules[index]}/go.sum"
+      fi
+    done
+  fi
+  rm -rf "$sync_dir"
+  exit "$exit_status"
+}
+trap cleanup EXIT
+
+go_versions=()
+for module in "${modules[@]}"; do
+  cp "$module/go.mod" "$sync_dir/$backed_up.mod"
+  if [[ -f "$module/go.sum" ]]; then
+    cp "$module/go.sum" "$sync_dir/$backed_up.sum"
+  fi
+  go_version=$(awk '$1 == "go" {print $2; exit}' "$module/go.mod")
+  if [[ -z "$go_version" ]]; then
+    echo "Missing go directive in $module/go.mod" >&2
+    exit 1
+  fi
+  go_versions+=("$go_version")
+  backed_up=$((backed_up + 1))
+done
 
 # Keep builds independent. Use the workspace only to copy selected dependency
 # versions back into each go.mod, then remove it before any generation or tests.
@@ -38,11 +73,13 @@ module_state() {
 previous=$(module_state)
 for ((pass = 1; pass <= 10; pass++)); do
   go work sync
-  for module in "${modules[@]}"; do
-    (cd "$module" && GOWORK=off go mod tidy)
+  for ((index = 0; index < ${#modules[@]}; index++)); do
+    # Fail if alignment requires a newer Go version than this module declares.
+    (cd "${modules[index]}" && GOWORK=off go mod tidy -go="${go_versions[index]}")
   done
   current=$(module_state)
   if [[ "$current" == "$previous" ]]; then
+    completed=true
     exit 0
   fi
   previous=$current

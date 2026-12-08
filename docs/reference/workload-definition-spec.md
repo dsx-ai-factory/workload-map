@@ -152,7 +152,7 @@ The `specDefinition` field tells Workload Map where a component stores its pods.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `fragmentedPodSpecDefinition` | object | No | Defines how to extract individual pod spec fields when they are scattered across different paths in the component. |
-| `metadataPath` | string | No | The JQ path to the component metadata. Use it only with PodSpecPath, when the pod spec and the metadata are separate. |
+| `metadataPath` | string | No | The JQ path to the component metadata. May be used alone, or with `podSpecPath` or `fragmentedPodSpecDefinition` when the pod spec and metadata are separate. |
 | `podSpecPath` | string | No | The JQ path to a complete PodSpec object. |
 | `podTemplateSpecPath` | string | No | The JQ path to a complete PodTemplateSpec object. |
 

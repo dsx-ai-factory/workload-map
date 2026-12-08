@@ -910,6 +910,21 @@ spec:
 		It("leaves a workload without slices with no MIG entry at all", func() {
 			Expect(describeFixture("deployment.yaml").Resources.MIG).To(BeNil())
 		})
+
+		// The field is per resources object: a component that requests no slice
+		// has no "mig" key, even next to a component that requests some.
+		It("writes the mig key only on a resources object that counts a slice", func() {
+			sliced, err := yaml.Marshal(Resources{CPUMillis: 500, MIG: map[string]int64{"1g.10gb": 2}})
+			Expect(err).NotTo(HaveOccurred())
+			cpuOnly, err := yaml.Marshal(Resources{CPUMillis: 500})
+			Expect(err).NotTo(HaveOccurred())
+			zeroed, err := yaml.Marshal(Resources{MIG: map[string]int64{}})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(string(sliced)).To(ContainSubstring("mig:"))
+			Expect(string(cpuOnly)).NotTo(ContainSubstring("mig"))
+			Expect(string(zeroed)).NotTo(ContainSubstring("mig"))
+		})
 	})
 })
 

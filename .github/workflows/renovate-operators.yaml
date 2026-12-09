@@ -64,11 +64,6 @@ jobs:
           go-version-file: hack/renovate-operators/go.mod
           cache: false
 
-      - name: Build operator automation
-        run: |
-          make build-renovate-operators LOCALBIN="$RUNNER_TEMP/operator-tools"
-          echo "$RUNNER_TEMP/operator-tools" >> "$GITHUB_PATH"
-
       - name: Select groups and source commit
         id: plan
         env:
@@ -76,7 +71,8 @@ jobs:
           BASE: ${{ inputs.base-branch || 'main' }}
         run: |
           set -euo pipefail
-          groups=$(renovate-operators matrix --operator "$GROUP")
+          make build-renovate-operators LOCALBIN="$RUNNER_TEMP/operator-tools"
+          groups=$("$RUNNER_TEMP/operator-tools/renovate-operators" matrix --operator "$GROUP")
           {
             echo "groups=$groups"
             echo "base=$BASE"

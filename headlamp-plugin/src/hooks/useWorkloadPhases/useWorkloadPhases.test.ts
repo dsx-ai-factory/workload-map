@@ -42,7 +42,42 @@ describe('useWorkloadPhases', () => {
     const { result } = renderHook(() => useWorkloadPhases(def, workload()));
 
     await waitFor(() => expect(result.current.phases).toEqual(['Running']));
-    expect(evaluatePhases).toHaveBeenCalledWith(def.karta, expect.objectContaining({ kind: 'PyTorchJob' }));
+    expect(evaluatePhases).toHaveBeenCalledWith(
+      def.karta,
+      expect.objectContaining({ kind: 'PyTorchJob' })
+    );
+  });
+
+  it('is pending until the status has been evaluated, and settled after', async () => {
+    let resolve: (phases: string[]) => void = () => {};
+    evaluatePhases.mockReturnValue(new Promise<string[]>(done => (resolve = done)));
+    const { result } = renderHook(() => useWorkloadPhases(definition(), workload()));
+
+    expect(result.current).toEqual({ phases: [], pending: true });
+
+    resolve([]);
+    await waitFor(() => expect(result.current.pending).toBeUndefined());
+    expect(result.current.phases).toEqual([]);
+  });
+
+  it('is settled, not pending, once an evaluation has failed', async () => {
+    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+    const { result } = renderHook(() => useWorkloadPhases(definition(), workload()));
+
+    expect(result.current.pending).toBe(true);
+    await waitFor(() => expect(result.current.error).toBe('wasm down'));
+    expect(result.current.pending).toBeUndefined();
+  });
+
+  it('is pending for a workload that carries no uid, until it has been evaluated', async () => {
+    let resolve: (phases: string[]) => void = () => {};
+    evaluatePhases.mockReturnValue(new Promise<string[]>(done => (resolve = done)));
+    const { result } = renderHook(() => useWorkloadPhases(definition(), workload('1', '')));
+
+    expect(result.current.pending).toBe(true);
+    resolve(['Running']);
+    await waitFor(() => expect(result.current.phases).toEqual(['Running']));
+    expect(result.current.pending).toBeUndefined();
   });
 
   it('does not evaluate until the workload is there', () => {
@@ -67,10 +102,9 @@ describe('useWorkloadPhases', () => {
     ['a new workload version', workload('2'), definition()],
     ['a new definition version', workload(), definition('2')],
   ])('evaluates again for %s', async (_case, nextWorkload, nextDefinition) => {
-    const { result, rerender } = renderHook(
-      ({ def, wl }) => useWorkloadPhases(def, wl),
-      { initialProps: { def: definition(), wl: workload() } }
-    );
+    const { result, rerender } = renderHook(({ def, wl }) => useWorkloadPhases(def, wl), {
+      initialProps: { def: definition(), wl: workload() },
+    });
     await waitFor(() => expect(result.current.phases).toEqual(['Running']));
 
     rerender({ def: nextDefinition, wl: nextWorkload });
@@ -100,10 +134,9 @@ describe('useWorkloadPhases', () => {
     evaluatePhases
       .mockReturnValueOnce(new Promise<string[]>(resolve => (resolveFirst = resolve)))
       .mockResolvedValueOnce(['Degraded']);
-    const { result, rerender } = renderHook(
-      ({ wl }) => useWorkloadPhases(definition(), wl),
-      { initialProps: { wl: workload('1') } }
-    );
+    const { result, rerender } = renderHook(({ wl }) => useWorkloadPhases(definition(), wl), {
+      initialProps: { wl: workload('1') },
+    });
 
     rerender({ wl: workload('2') });
     await waitFor(() => expect(result.current.phases).toEqual(['Degraded']));
@@ -156,7 +189,7 @@ describe('useWorkloadPhases', () => {
     current = workload('5', 'uid-2');
     rerender();
 
-    expect(result.current).toEqual({ phases: [] });
+    expect(result.current).toEqual({ phases: [], pending: true });
     expect(result.current.error).toBeUndefined();
   });
 });

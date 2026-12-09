@@ -288,6 +288,29 @@ var _ = Describe("KartaValidator", func() {
 				&FragmentedPodSpecDefinition{ContainersPath: ptr.To(".spec.containers")}),
 		)
 
+		DescribeTable("metadataPath is independent of the pod spec selectors",
+			func(spec SpecDefinition) {
+				component := ComponentDefinition{Name: "test", SpecDefinition: &spec}
+				validator.initialize()
+
+				Expect(validator.validateComponent(component)).To(BeEmpty())
+			},
+			Entry("MetadataPath alone",
+				SpecDefinition{MetadataPath: ptr.To(".spec.template.metadata")}),
+			Entry("MetadataPath + PodSpecPath",
+				SpecDefinition{MetadataPath: ptr.To(".spec.template.metadata"), PodSpecPath: ptr.To(".spec.template.spec")}),
+			Entry("MetadataPath + FragmentedPodSpec",
+				SpecDefinition{MetadataPath: ptr.To(".spec.template.metadata"), FragmentedPodSpecDefinition: &FragmentedPodSpecDefinition{ContainersPath: ptr.To(".spec.containers")}}),
+		)
+
+		It("should accept a Karta whose child component sets only metadataPath", func() {
+			baseKarta.Spec.StructureDefinition.ChildComponents[0].SpecDefinition = &SpecDefinition{
+				MetadataPath: ptr.To(".spec.template.metadata"),
+			}
+
+			Expect(validator.Validate()).To(Succeed())
+		})
+
 		Context("multi-instance component validation", func() {
 			It("should fail when has instance id path but no instance selector", func() {
 				component := ComponentDefinition{

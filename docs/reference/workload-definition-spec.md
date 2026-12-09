@@ -148,7 +148,7 @@ The `specDefinition` field tells Workload Map where a component stores its pods.
 | `podTemplateSpecPath` | The resource embeds a full pod template. | `.spec.pytorchReplicaSpecs.Master.template` |
 | `podSpecPath` | The resource embeds a bare pod spec. | `.spec.jobTemplate.spec` |
 | `fragmentedPodSpecDefinition` | The pod fields are scattered across the resource. | See the following table. |
-| `metadataPath` | The resource stores pod metadata separately, or only metadata is needed. | `.spec.jobTemplate.metadata` |
+| `metadataPath` | The resource stores pod metadata separately, or only metadata is needed. On its own it gives access to pod metadata but does not make the component pod-bearing. | `.spec.jobTemplate.metadata` |
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

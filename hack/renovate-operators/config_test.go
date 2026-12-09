@@ -259,6 +259,12 @@ func TestConfigMatchesPins(t *testing.T) {
 }
 
 func TestConfigReleasePolicies(t *testing.T) {
+	manager := testConfig(t, "jobset")["customManagers"].([]map[string]any)[0]
+	pattern := regexp.MustCompile(manager["matchStrings"].([]string)[0])
+	match := pattern.FindStringSubmatch(`JOBSET_VERSION="${JOBSET_VERSION:-v1.2.3+build.7}"`)
+	if match == nil || match[pattern.SubexpIndex("currentValue")] != "1.2.3+build.7" {
+		t.Fatalf("expected the complete JobSet pin, got %v", match)
+	}
 	cases := []struct {
 		group string
 		tag   string
@@ -269,6 +275,8 @@ func TestConfigReleasePolicies(t *testing.T) {
 		{"milvus", "milvus-operator-1.4.0", "1.4.0"},
 		{"milvus", "v1.4.0", ""},
 		{"agent-sandbox", "v1.0.6.post1", ""},
+		{"jobset", "v1.2.4", "1.2.4"},
+		{"jobset", "v1.2.4+build.7", "1.2.4+build.7"},
 		{"jobset", "v0.12.0-rc.1", ""},
 		{"grove", "v0.1.0-alpha.11", "0.1.0-alpha.11"},
 		{"grove", "v0.1.0-alpha.11-rc1", ""},
@@ -336,6 +344,7 @@ func TestConfigErrors(t *testing.T) {
 		"InvalidRepository": {"GITHUB_REPOSITORY": "example/repo/extra", "E2E_UPDATE_BASE_BRANCH": "main"},
 		"MissingBase":       {"GITHUB_REPOSITORY": "example/repo"},
 		"InvalidBase":       {"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "invalid branch"},
+		"ReservedBase":      {"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "$default"},
 		"UpstreamOtherBase": {"GITHUB_REPOSITORY": "dsx-ai-factory/workload-map", "E2E_UPDATE_BASE_BRANCH": "other"},
 	}
 	for name, env := range cases {

@@ -306,9 +306,7 @@ fmt-renovate-operators: ## Format the operator update automation
 .PHONY: fmt-check-renovate-operators
 fmt-check-renovate-operators: ## Check operator update automation formatting
 	@set -e; \
-	cd hack/renovate-operators; \
-	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
-	unformatted="$$(gofmt -l $$dirs)"; \
+	unformatted="$$(gofmt -l hack/renovate-operators)"; \
 	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
 
 .PHONY: vet-renovate-operators

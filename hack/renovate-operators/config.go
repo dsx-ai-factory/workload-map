@@ -245,7 +245,7 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 		return nil, fmt.Errorf("invalid GITHUB_REPOSITORY %q", repository)
 	}
 	base := env["E2E_UPDATE_BASE_BRANCH"]
-	if base == "" || branchPattern.MatchString(base) {
+	if base == "" || base == "$default" || branchPattern.MatchString(base) {
 		return nil, fmt.Errorf("invalid E2E_UPDATE_BASE_BRANCH %q", base)
 	}
 	if repository == "dsx-ai-factory/workload-map" && base != "main" {
@@ -255,8 +255,9 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 	rules := []map[string]any{}
 	ignoreUnstable := true
 	for _, pin := range plan.Pins {
-		version := `[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`
+		const buildMetadata = `(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
 		release := `[0-9]+\.[0-9]+\.[0-9]+`
+		version := release + `(?:-[0-9A-Za-z.-]+)?` + buildMetadata
 		versioning := "semver"
 		if pin.Channel == "alpha" {
 			release += `(?:-alpha\.[0-9]+)?`
@@ -273,7 +274,7 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 			"depNameTemplate":        pin.Repository,
 			"datasourceTemplate":     "github-tags",
 			"versioningTemplate":     versioning,
-			"extractVersionTemplate": `^` + regexp.QuoteMeta(pin.Prefix) + `(?<version>` + release + `)$`,
+			"extractVersionTemplate": `^` + regexp.QuoteMeta(pin.Prefix) + `(?<version>` + release + buildMetadata + `)$`,
 			"depTypeTemplate":        "e2e-operator",
 		})
 		if pin.Name == "kubeflow" {

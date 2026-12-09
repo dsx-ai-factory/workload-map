@@ -140,7 +140,10 @@ func (e executor) outputJSON(ctx context.Context, value any, args ...string) err
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(output, value)
+	if err := json.Unmarshal(output, value); err != nil {
+		return fmt.Errorf("decode %s output: %w", args[0], err)
+	}
+	return nil
 }
 
 func (e executor) run(ctx context.Context, args ...string) error {

@@ -21,7 +21,7 @@ func TestOutputJSON(t *testing.T) {
 		wantValue               int
 	}{
 		{"success", `printf '{"value":7}'`, "", 7},
-		{"invalidJSON", `printf 'invalid'`, "invalid character 'i' looking for beginning of value", 0},
+		{"invalidJSON", `printf 'invalid'`, "decode sh output: invalid character 'i' looking for beginning of value", 0},
 		{"commandFailure", `printf '{"value":7}'; printf 'failed\n' >&2; exit 2`, "sh: failed: exit status 2", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -39,8 +39,9 @@ func TestOutputJSON(t *testing.T) {
 			}
 			switch test.name {
 			case "invalidJSON":
-				if _, ok := err.(*json.SyntaxError); !ok {
-					t.Fatalf("decode error must remain unwrapped, got %T", err)
+				var syntax *json.SyntaxError
+				if !errors.As(err, &syntax) {
+					t.Fatalf("expected a JSON syntax error, got %v", err)
 				}
 			case "commandFailure":
 				var exit *exec.ExitError

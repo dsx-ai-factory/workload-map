@@ -94,8 +94,9 @@ Passing these flows proves the tested configuration, not every deployment.
 The upstream workflow reuses `RENOVATE_APP_CLIENT_ID` and
 `RENOVATE_APP_PRIVATE_KEY`. The App needs contents, pull requests and commit
 statuses write access, plus issues read access. Set the repository variable
-`E2E_OPERATOR_TRACKING_ISSUE` to the public, open issue that tracks recording
-updates. The Go tool checks it before starting Renovate.
+`E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
+repository, for example `https://github.com/OWNER/REPO/issues/123`. The Go tool
+checks it before starting Renovate.
 
 Forks use `GITHUB_TOKEN` and the `github-actions[bot]` identity. Enable GitHub
 Actions to create pull requests in the fork's Actions settings. Fork schedules

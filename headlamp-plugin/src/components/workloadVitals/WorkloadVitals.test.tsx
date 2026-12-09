@@ -121,6 +121,7 @@ describe('WorkloadVitals', () => {
       ['a failed status', { phases: [], statusError: 'x' }],
       ['an ended workload', { phases: ['Failed'] }],
       ['a suspended workload', { phases: ['Suspended'] }],
+      ['a degraded and suspending workload', { phases: ['Degraded', 'Suspending'] }],
       ['a workload that has not started', { phases: ['Initializing'] }],
     ])('does not start a timer for %s', (_name, props) => {
       vi.useFakeTimers();

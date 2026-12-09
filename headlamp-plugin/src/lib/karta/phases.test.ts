@@ -125,6 +125,8 @@ describe('isRunning and isSuspended', () => {
   it('tell a running workload from a suspended one', () => {
     expect(isRunning(['Running'])).toBe(true);
     expect(isRunning(['Degraded'])).toBe(true);
+    expect(isRunning(['Degraded', 'Suspending'])).toBe(false);
+    expect(isRunning(['Running', 'Suspended'])).toBe(false);
     expect(isRunning(['Initializing'])).toBe(false);
     expect(isRunning([])).toBe(false);
     expect(isSuspended(['Suspended'])).toBe(true);

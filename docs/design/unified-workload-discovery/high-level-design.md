@@ -3,6 +3,10 @@
 
 # Unified Workload Discovery: One Controller for KWD and the Exporter
 
+This page is the high-level design for one controller that discovers workloads for both KWD (k8s-workload-discovery) and the metrics exporter. It covers the in-memory workload tree, discovery and grouping, the Karta enricher, the consumers, the Workload CR changes and the migration, and leaves code-level changes to a follow-up implementation plan.
+
+Read it before reviewing or building any part of the unified controller, and use the open questions at the end to see what is still undecided. The work is tracked in [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). For how today's exporter discovers and evaluates workloads, see the [DSX workload exporter implementation design](../metrics-exporter/README.md).
+
 ## Problem
 
 Four tools build the same thing today: a tree of workloads, rooted at each Pod's topmost owner, with the Pods attached. Each builds it in its own way, and only then does its own job.

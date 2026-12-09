@@ -30,9 +30,7 @@ func TestVerifySuccessfulRecordings(t *testing.T) {
 	for _, labels := range []string{"jobset", "kubeflow", "kserve", "kuberay", "lws,grove,dynamo,nim,agent-sandbox,knative,milvus"} {
 		t.Run(labels, func(t *testing.T) {
 			files := writeVerificationFiles(t, labels)
-			if err := verify(files.expected, files.actual, files.installed, labels, files.root); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, verify(files.expected, files.actual, files.installed, labels, files.root))
 		})
 	}
 }
@@ -84,9 +82,7 @@ func TestVerifyRejectsIncompleteExecution(t *testing.T) {
 			if test.expected {
 				path = files.expected
 			}
-			if err := reporters.GenerateJUnitReport(report, path); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, reporters.GenerateJUnitReport(report, path))
 			if err := verify(files.expected, files.actual, files.installed, files.labels, files.root); err == nil {
 				t.Fatal("accepted incomplete or unexpected execution")
 			}
@@ -103,9 +99,7 @@ func TestReadReportRejectsMissingKind(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "expected.xml")
-	if err := reporters.GenerateJUnitReport(report, path); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, reporters.GenerateJUnitReport(report, path))
 	if _, err := readReport(path, "kserve", map[string]bool{"kserve": true}, true); err == nil {
 		t.Fatal("accepted KServe without its LLMInferenceService cases")
 	}
@@ -116,13 +110,9 @@ func TestReadReportRejectsInvalidStructure(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			files := writeVerificationFiles(t, "jobset")
 			data, err := os.ReadFile(files.actual)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			var report reporters.JUnitTestSuites
-			if err := xml.Unmarshal(data, &report); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, xml.Unmarshal(data, &report))
 			switch change {
 			case "missing property":
 				report.TestSuites[0].Properties.Properties = report.TestSuites[0].Properties.Properties[1:]
@@ -140,12 +130,8 @@ func TestReadReportRejectsInvalidStructure(t *testing.T) {
 				report.TestSuites[0].TestCases = nil
 			}
 			data, err = xml.Marshal(report)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(files.actual, data, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
+			requireNoError(t, os.WriteFile(files.actual, data, 0o644))
 			if _, err := readReport(files.actual, "jobset", map[string]bool{"jobset": true}, false); err == nil {
 				t.Fatal("accepted malformed JUnit report")
 			}
@@ -181,9 +167,7 @@ func TestVerifyRejectsWrongRecordings(t *testing.T) {
 			files := writeVerificationFiles(t, "jobset")
 			path := filepath.Join(files.root, "jobset", "v0.99.0", workloads["JobSet"].karta, "running.yaml")
 			reader, err := recorder.OpenRecording(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			recording := reader.Recording()
 			test.change(&recording)
 			writeRecording(t, path, recording)
@@ -202,9 +186,7 @@ func TestVerifyRequiresExactRecordingFiles(t *testing.T) {
 			path := filepath.Join(dir, "running.yaml")
 			switch change {
 			case "missing":
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, os.Remove(path))
 			case "extra", "malformed", "unknown field":
 				data := []byte("not: [valid")
 				if change == "extra" {
@@ -213,24 +195,16 @@ func TestVerifyRequiresExactRecordingFiles(t *testing.T) {
 				if change == "unknown field" {
 					var err error
 					data, err = os.ReadFile(path)
-					if err != nil {
-						t.Fatal(err)
-					}
+					requireNoError(t, err)
 					data = append(data, []byte("unknownField: value\n")...)
 				}
-				if err := os.WriteFile(path, data, 0o644); err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, os.WriteFile(path, data, 0o644))
 			case "directory", "symlink":
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, os.Remove(path))
 				if change == "directory" {
-					if err := os.Mkdir(path, 0o755); err != nil {
-						t.Fatal(err)
-					}
-				} else if err := os.Symlink(filepath.Join(dir, "new-flow.yaml"), path); err != nil {
-					t.Fatal(err)
+					requireNoError(t, os.Mkdir(path, 0o755))
+				} else {
+					requireNoError(t, os.Symlink(filepath.Join(dir, "new-flow.yaml"), path))
 				}
 			case "operator symlink", "version symlink":
 				old := filepath.Dir(dir)
@@ -238,16 +212,10 @@ func TestVerifyRequiresExactRecordingFiles(t *testing.T) {
 					old = filepath.Dir(old)
 				}
 				moved := filepath.Join(t.TempDir(), "moved")
-				if err := os.Rename(old, moved); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(moved, old); err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, os.Rename(old, moved))
+				requireNoError(t, os.Symlink(moved, old))
 			case "another karta":
-				if err := os.Mkdir(filepath.Join(filepath.Dir(dir), "another-karta"), 0o755); err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, os.Mkdir(filepath.Join(filepath.Dir(dir), "another-karta"), 0o755))
 			}
 			if err := verify(files.expected, files.actual, files.installed, files.labels, files.root); err == nil {
 				t.Fatal("accepted unexpected recording files")
@@ -260,9 +228,7 @@ func TestReadVersionsRejectsMissingOrUnsafeMetadata(t *testing.T) {
 	for _, contents := range []string{"", "lws=v1.0.0\n", "jobset=\n", "jobset=../elsewhere\n", "jobset=v1.0.0\njobset=v1.0.0\n", "jobset=v1.0.0\nmalformed\n"} {
 		t.Run(contents, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "installed")
-			if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, os.WriteFile(path, []byte(contents), 0o644))
 			if _, err := readVersions(path, map[string]bool{"jobset": true}); err == nil {
 				t.Fatal("accepted missing or unsafe installed version")
 			}
@@ -327,12 +293,8 @@ func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 		expected: filepath.Join(dir, "expected.xml"), actual: filepath.Join(dir, "actual.xml"),
 		installed: filepath.Join(dir, "installed"), root: filepath.Join(dir, "recordings"), labels: labels,
 	}
-	if err := reporters.GenerateJUnitReport(flowReport(labels, true), files.expected); err != nil {
-		t.Fatal(err)
-	}
-	if err := reporters.GenerateJUnitReport(flowReport(labels, false), files.actual); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, reporters.GenerateJUnitReport(flowReport(labels, true), files.expected))
+	requireNoError(t, reporters.GenerateJUnitReport(flowReport(labels, false), files.actual))
 	selected := make(map[string]bool)
 	versions := make(map[string]string)
 	var installed strings.Builder
@@ -345,13 +307,9 @@ func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 		versions[group] = version
 		installed.WriteString(group + "=" + version + "\n")
 	}
-	if err := os.WriteFile(files.installed, []byte(installed.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(files.installed, []byte(installed.String()), 0o644))
 	flows, err := readReport(files.expected, labels, selected, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for _, workload := range flows {
 		recording := recorder.Recording{
 			SchemaVersion: 1, Operator: workload.operator, Version: versions[workload.operator],
@@ -367,14 +325,15 @@ func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 
 func writeRecording(t *testing.T, path string, recording recorder.Recording) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	data, err := yaml.Marshal(recording)
+	requireNoError(t, err)
+	requireNoError(t, os.WriteFile(path, data, 0o644))
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -168,7 +168,7 @@ func readReport(path, labels string, selected map[string]bool, dryRun bool) (map
 		}
 		isSelected := false
 		for _, label := range strings.Split(strings.TrimSuffix(labelText, "]"), ",") {
-			isSelected = isSelected || selected[strings.TrimSpace(label)]
+			isSelected = isSelected || selected[strings.ToLower(strings.TrimSpace(label))]
 		}
 		if !isSelected {
 			if test.Status != "skipped" || test.Skipped == nil || test.Skipped.Message != "skipped" {

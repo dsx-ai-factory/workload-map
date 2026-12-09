@@ -37,6 +37,16 @@ func TestVerifySuccessfulRecordings(t *testing.T) {
 	}
 }
 
+func TestSandboxFlowRecordings(t *testing.T) {
+	flows, err := readReport("testdata/sandbox.xml", "agent-sandbox", map[string]bool{"agent-sandbox": true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRecordings("../../recorded_data", flows, map[string]string{"agent-sandbox": "v1.0.5"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVerifyRejectsIncompleteExecution(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -303,7 +313,7 @@ func flowReport(labels string, dryRun bool) types.Report {
 			LeafNodeType:             types.NodeTypeIt,
 			LeafNodeText:             "new-flow",
 			ContainerHierarchyTexts:  []string{"JobSet"},
-			ContainerHierarchyLabels: [][]string{{"jobset"}},
+			ContainerHierarchyLabels: [][]string{{"JOBSET"}},
 			State:                    types.SpecStatePassed,
 		})
 	}

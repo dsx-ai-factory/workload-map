@@ -1,0 +1,23 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 NVIDIA Corporation -->
+<!-- Selected cases from the agent-sandbox Ginkgo dry run. -->
+<testsuites tests="4">
+  <testsuite name="Karta E2E Flows" tests="4">
+    <properties>
+      <property name="SuiteSucceeded" value="true" />
+      <property name="SuiteHasProgrammaticFocus" value="false" />
+      <property name="SpecialSuiteFailureReason" value="" />
+      <property name="LabelFilter" value="agent-sandbox" />
+      <property name="SemVerFilter" value="" />
+      <property name="FocusStrings" value="" />
+      <property name="SkipStrings" value="" />
+      <property name="FocusFiles" value="" />
+      <property name="SkipFiles" value="" />
+      <property name="DryRun" value="true" />
+    </properties>
+    <testcase name="[It] Sandbox running [agent-sandbox, sandbox]" classname="Karta E2E Flows" status="passed" />
+    <testcase name="[It] Sandbox suspended [agent-sandbox, sandbox]" classname="Karta E2E Flows" status="passed" />
+    <testcase name="[It] Sandbox suspended-from-running [agent-sandbox, sandbox]" classname="Karta E2E Flows" status="passed" />
+    <testcase name="[It] Sandbox resumed [agent-sandbox, sandbox]" classname="Karta E2E Flows" status="passed" />
+  </testsuite>
+</testsuites>

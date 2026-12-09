@@ -758,3 +758,50 @@ func tableCells(table string) []string {
 	}
 	return rows
 }
+
+func TestGetReportsUnresolvedWorkloads(t *testing.T) {
+	for _, allTypes := range []bool{false, true} {
+		mode := "typed"
+		args := []string{"jobsets"}
+		if allTypes {
+			mode = "all types"
+			args = []string{"--all-types"}
+		}
+		t.Run(mode, func(t *testing.T) {
+			for _, withValid := range []bool{false, true} {
+				name := "all failed"
+				if withValid {
+					name = "partial result"
+				}
+				t.Run(name, func(t *testing.T) {
+					broken := jobSet("broken", 1)
+					if err := unstructured.SetNestedField(broken.Object, "invalid", "spec", "replicatedJobs"); err != nil {
+						t.Fatal(err)
+					}
+					objects := []runtime.Object{broken}
+					if withValid {
+						objects = append(objects, jobSet("healthy", 1))
+					}
+					if allTypes {
+						fakeMixedCluster(t, objects...)
+					} else {
+						fakeCluster(t, objects...)
+					}
+
+					out, errOut, code := runCmd(t, "get", args...)
+					if !strings.Contains(errOut, "could not resolve JobSet/broken") ||
+						strings.Contains(errOut, "No workloads found") {
+						t.Fatalf("exit %d, stdout %s, stderr %s", code, out, errOut)
+					}
+					if withValid {
+						if code != 0 || !strings.Contains(out, "healthy") || !strings.Contains(errOut, "results are incomplete") {
+							t.Fatalf("expected partial results, got exit %d, stdout %s, stderr %s", code, out, errOut)
+						}
+					} else if code != ExitError || out != "" || !strings.Contains(errOut, "could not resolve any") {
+						t.Fatalf("expected a failed listing, got exit %d, stdout %s, stderr %s", code, out, errOut)
+					}
+				})
+			}
+		})
+	}
+}

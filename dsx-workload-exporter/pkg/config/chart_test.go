@@ -29,10 +29,9 @@ var _ = Describe("chart label configuration", func() {
 	It("loads the documented Pod association Helm example", func() {
 		document, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "dsx-workload-exporter", "configuration.md"))
 		Expect(err).To(Succeed())
-		_, example, found := bytes.Cut(document, []byte("<summary>Complete Helm values for Pod association</summary>"))
-		Expect(found).To(BeTrue(), "Pod association Helm example summary not found in configuration.md")
-		example, _, found = bytes.Cut(example, []byte("</details>"))
-		Expect(found).To(BeTrue(), "Pod association Helm example closing details tag not found")
+		_, example, found := bytes.Cut(document, []byte("\n#### Complete Helm Values for Pod Association\n"))
+		Expect(found).To(BeTrue(), "Pod association Helm example heading not found in configuration.md")
+		example, _, _ = bytes.Cut(example, []byte("\n#"))
 		_, values, found := bytes.Cut(example, []byte("```yaml\n"))
 		Expect(found).To(BeTrue(), "Pod association Helm example opening YAML fence not found")
 		values, _, found = bytes.Cut(values, []byte("\n```"))

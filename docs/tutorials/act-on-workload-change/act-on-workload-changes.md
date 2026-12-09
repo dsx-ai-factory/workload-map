@@ -1,61 +1,48 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Copyright (c) 2026 NVIDIA Corporation -->
+---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+title: Act on Workload Changes with Kyverno
+sidebar-title: Act on Workload Changes with Kyverno
+description: Learn how to use the DSX workload exporter and Kyverno to suspend an idle GPU Job and delete failed workloads.
+---
 
-# Act on workload changes with the Workload Map metrics exporter and Kyverno
+A running Job can hold a GPU even while its Pod sleeps. The DSX workload exporter (`dsx-workload-exporter`) maps the Pod to its Job and reports the Job's status. Prometheus uses that mapping to associate GPU readings from NVIDIA Data Center GPU Manager (DCGM) Exporter with the Job.
 
-The Workload Map metrics exporter (`dsx-workload-exporter`) maps Pods to workloads
-and reports their status. Prometheus uses that mapping to match GPU readings
-from DCGM Exporter to the Job holding the GPU.
-
-You'll apply two Kyverno policies. The first frees a GPU by suspending an opted-in
-Job when GPU use stays below 5% for two minutes. The second deletes an opted-in
-Job or Deployment that stays Failed for two minutes.
+In this tutorial, you apply two Kyverno policies. The first suspends an opted-in Job after GPU utilization stays below 5% for two minutes. The second deletes an opted-in Job or Deployment that stays in the `Failed` phase for two minutes. For how Workload Map maps different Kubernetes conditions to the same phase, refer to [Core Concepts](../../about/core-concepts.md#status).
 
 ![Prometheus collects workload and GPU metrics. Kyverno uses them to suspend an idle Job or delete a failed workload.](../../assets/workload-metrics-to-policy-patterns.png)
 
-## The eyes: what can you see?
+## Prerequisites
+
+Use a disposable Kubernetes cluster with Helm and `kubectl` configured to access it. The setup below installs Prometheus and configures the DSX workload exporter and Kyverno. The examples use built-in Jobs and Deployments.
+
+Only the GPU suspension policy requires a dedicated NVIDIA GPU, drivers, and Pod access to the device. Install [DCGM Exporter](https://docs.nvidia.com/datacenter/dcgm/latest/installation/install-dcgm-exporter.html) with Kubernetes mapping enabled and set `DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true`. This lets Prometheus match a GPU reading to the Pod that produced it.
+
+## Choose a Metric and an Action
+
+The metric you need depends on the condition you want Kyverno to act on.
 
 | Condition | Inputs |
 | --- | --- |
-| Allocated GPUs stay below 5% use | DCGM utilization and the Pod-to-workload mapping. |
-| A workload requests 8 CPUs but uses less than 0.1 core | cAdvisor CPU usage, resource requests and the Pod-to-workload mapping. |
-| Memory use stays far below the requested amount | cAdvisor working-set bytes, resource requests and the Pod-to-workload mapping. |
-| A workload stays Failed, Degraded or Initializing too long | Workload status normalized by the exporter using the workload's catalog definition. |
-| Completed work exceeds its retention period | Workload status history in Prometheus. Creation age is not time in a phase. |
+| An allocated GPU stays below 5% utilization | DCGM GPU utilization and the Pod-to-workload mapping. |
+| A workload requests 8 CPUs but uses less than 0.1 core | cAdvisor CPU usage, resource requests, and the Pod-to-workload mapping. |
+| Memory use stays far below the request | cAdvisor working-set bytes, resource requests, and the Pod-to-workload mapping. |
+| A workload stays `Failed`, `Degraded`, or `Initializing` too long | Workload status from the exporter, normalized using the workload's catalog definition. |
+| Completed work exceeds its retention period | Workload status history in Prometheus. A workload's creation time alone cannot tell you when it completed. |
 
-See the [metric joins](../../dsx-workload-exporter/queries.md).
-Low use alone does not prove the application is safe to stop; it may be waiting for I/O.
-
-## The hands: how can you respond?
+Choose an action the application can recover from. For example, a Job waiting for I/O can show low GPU use while it still has work to do.
 
 | Response | What Kyverno changes |
 | --- | --- |
-| Suspend or resume a Job | Set Job `spec.suspend` to `true` or `false`. |
-| Scale or change configuration | Mutate a supported field, such as Deployment `spec.replicas`. Coordinate with autoscalers. |
-| Delete abandoned work | Delete the root object; Kubernetes garbage collection removes its owned resources. |
+| Suspend or resume a Job | Set `spec.suspend` to `true` or `false`. Suspension stops active Pods. To resume from a checkpoint, the application must first save its progress. |
+| Scale a workload or change its configuration | Mutate a supported field such as a Deployment's `spec.replicas`. Coordinate replica changes with any autoscaler. |
+| Delete abandoned work | Delete the root object. Kubernetes garbage collection removes its owned resources. Retain any outputs you need before deletion. |
 
-The Job controller stops active Pods when you suspend a Job. To resume from a
-checkpoint, the application must save its progress. Choose workloads that can
-safely restart, and retain outputs before deletion.
+## Prepare the Cluster
 
-## Try two policies
+### Configure the DSX Workload Exporter and Kyverno
 
-Use a disposable Kubernetes cluster with Helm and kubectl. The examples use
-built-in Jobs and Deployments. You need:
-
-- [Workload Map metrics exporter](../../dsx-workload-exporter/installation.md), configured with the demo values below.
-- [Kyverno](https://kyverno.io/docs/installation/installation/), tested with 1.19.1 (chart 3.9.1).
-- Prometheus for metric history. The preparation below deploys it.
-- For the GPU policy: one dedicated NVIDIA GPU, drivers, device access and [DCGM Exporter](https://docs.nvidia.com/datacenter/dcgm/latest/installation/install-dcgm-exporter.html). Enable Kubernetes mapping and `DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true`.
-
-The DCGM Service used below must have exactly one exporter endpoint for the demo
-GPU node. For multiple nodes, scrape each exporter Pod separately with Kubernetes
-discovery instead of one shared Service target.
-
-<details>
-<summary>Prepare the demo</summary>
-
-Run this preparation once, from an empty directory. Create the namespaces:
+Start in an empty directory. Create the `ai-lab` namespace for workloads and the `monitoring` namespace for Prometheus.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -71,7 +58,7 @@ metadata:
 EOF
 ```
 
-Create the exporter and Kyverno values files:
+Create the Helm values file for the DSX workload exporter. It selects Jobs and Deployments in `ai-lab` and uses their bundled catalog definitions.
 
 ```sh
 cat > dsx-demo-values.yaml <<'EOF'
@@ -113,6 +100,8 @@ exporter:
 EOF
 ```
 
+Create the Kyverno values file. It sets the background controller's scan interval to 30 seconds.
+
 ```sh
 cat > kyverno-demo-values.yaml <<'EOF'
 backgroundController:
@@ -136,15 +125,15 @@ test:
 EOF
 ```
 
-Follow the installation guides above. Add `-f dsx-demo-values.yaml` to the
-exporter's Helm command and `-f kyverno-demo-values.yaml` to Kyverno's. If already
-installed, apply these values through that installation's Helm upgrade command.
-The exporter observes Jobs and Deployments; Kyverno scans every 30 seconds.
+Follow the [DSX workload exporter installation guide](../../dsx-workload-exporter/installation.md) and add `-f dsx-demo-values.yaml` to the Helm command. For Kyverno, follow the [Kyverno installation guide](https://kyverno.io/docs/installation/installation/) and add `-f kyverno-demo-values.yaml`. The examples were tested with Kyverno 1.19.1 (chart 3.9.1).
 
-The examples assume the workload exporter is in `karta-system` and Kyverno is in `kyverno`.
-Adjust the addresses and service account references below if yours differ.
+If either component is already installed, use its Helm upgrade command to apply its values file. The examples assume the exporter runs in `karta-system` and Kyverno runs in `kyverno`. If you use different namespaces, update the Service addresses, rollout commands, and service account references below.
 
-Load the recording rules into Prometheus's ConfigMap:
+### Configure Prometheus
+
+Both policies require two minutes of fresh, valid observations for the same workload UID. A UID identifies one Kubernetes object's lifetime. The GPU rule also matches the Pod UID. A missing observation breaks the two-minute window.
+
+Create the ConfigMap for the Prometheus recording rules. Prometheus scrapes every 15 seconds. The rules evaluate one interval behind so each scrape has time to finish.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -207,8 +196,9 @@ data:
 EOF
 ```
 
-Deploy Prometheus. Change the DCGM target to your installation's service address
-before applying this block:
+For the GPU policy, replace the DCGM target address below with the Service for your GPU node. That Service must have exactly one exporter endpoint. If you use multiple GPU nodes, use Kubernetes discovery to scrape each exporter Pod separately.
+
+Deploy Prometheus with the recording rules and scrape targets.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -309,8 +299,9 @@ spec:
 EOF
 ```
 
-Grant Kyverno permission to act in `ai-lab`. Discovery and reporting also need
-cluster-wide read access:
+### Grant Kyverno Access to the Demo Workloads
+
+Grant the Kyverno controllers permission to change workloads in `ai-lab`. Discovery and reporting also require the cluster-wide read permissions shown below.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -414,25 +405,18 @@ subjects:
 EOF
 ```
 
+Wait for the exporter and Prometheus to become ready.
+
 ```sh
 kubectl -n karta-system rollout status deployment/dsx-workload-exporter --timeout=3m
 kubectl -n monitoring rollout status deployment/prometheus --timeout=3m
 ```
 
-Both policies query `http://prometheus.monitoring.svc:9090`. Change both policy
-URLs below if using a different Prometheus service.
+Both policies query `http://prometheus.monitoring.svc:9090`. If you use a different Prometheus Service, update the URL in both policies.
 
-</details>
+## Suspend an Idle GPU Job
 
-Prometheus scrapes every 15 seconds. The rules evaluate one interval behind so
-scrapes can finish. Both policies require two minutes of fresh, valid observations
-for the same workload UID. A UID identifies one object's lifetime.
-The GPU rule also matches the Pod UID. Missing data does not count as zero.
-Actions are limited to opted-in workloads in `ai-lab`.
-
-### 1. Suspend an idle GPU Job
-
-Create a Job that requests one dedicated GPU and intentionally sleeps:
+Create the `idle-training` Job. Its only container requests one dedicated GPU and sleeps. The `tutorial.workloadmap.run.ai/action: suspend` label opts the Job in to suspension.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -461,10 +445,7 @@ spec:
 EOF
 ```
 
-Apply this policy. It selects Jobs labeled `tutorial.workloadmap.run.ai/action: suspend`
-and sets `spec.suspend=true` after GPU use stays below 5% for two minutes.
-It requires one parallel Pod, one completion and one dedicated GPU. GPU sharing
-and MIG need different attribution rules.
+Apply the mutation policy. It selects running, opted-in Jobs in `ai-lab` with one parallel Pod, one completion, and one dedicated GPU. If the Job's GPU use stays below 5% for two minutes, Kyverno sets `spec.suspend` to `true`. GPU sharing and Multi-Instance GPU (MIG) require different attribution rules.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -513,7 +494,7 @@ spec:
 EOF
 ```
 
-Allow two minutes of observations, then the next scan. Check the result:
+Wait for two minutes of observations and the next Kyverno background scan. Check the Job and its Pods.
 
 ```sh
 kubectl -n ai-lab wait --for=jsonpath='{.spec.suspend}'=true job/idle-training --timeout=5m
@@ -521,21 +502,18 @@ kubectl -n ai-lab get job idle-training -o jsonpath='{.spec.suspend}{"\n"}'
 kubectl -n ai-lab get pods -l batch.kubernetes.io/job-name=idle-training
 ```
 
-Expect `true`. The Job controller removes its active Pod, releasing the GPU
-allocation. The Job remains. To opt out and resume it:
+The Job reports `true` for `spec.suspend`. The Job controller removes the active Pod and releases its GPU allocation. To resume the Job, change the opt-in label and clear `spec.suspend` in the same patch.
 
 ```sh
 kubectl -n ai-lab patch job idle-training --type=merge -p \
   '{"metadata":{"labels":{"tutorial.workloadmap.run.ai/action":"observe"}},"spec":{"suspend":false}}'
 ```
 
-The controller creates a new Pod. Training restarts unless the application can
-restore a checkpoint.
+The controller creates a new Pod. Training restarts unless the application can restore a checkpoint.
 
-### 2. Delete work that stays Failed
+## Delete Workloads That Stay Failed
 
-Create a Job that exits with an error and a Deployment whose readiness probe
-fails. The workload exporter reports the Deployment as Failed after its progress deadline expires:
+Create a Job that exits with an error and a Deployment whose readiness probe fails. Both carry the `tutorial.workloadmap.run.ai/action: delete` label. The DSX workload exporter reports the Deployment as `Failed` after its progress deadline expires.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -591,9 +569,11 @@ spec:
 EOF
 ```
 
-Apply this policy. It selects objects labeled `tutorial.workloadmap.run.ai/action: delete`
-and deletes them after two minutes in Failed. It rechecks the current object
-before acting:
+The deletion policy selects opted-in Jobs and Deployments in `ai-lab`. Every minute, Kyverno checks the current object's failure conditions and looks for its UID in the Prometheus results. It deletes the object after two minutes in `Failed`.
+
+Use this policy only in a disposable cluster. Kyverno 1.19.1 checks the object, then deletes it by name without a UID precondition. If a new object takes that name between the check and the delete, Kyverno can delete the replacement. Refer to the [Kyverno deletion controller](https://github.com/kyverno/kyverno/blob/v1.19.1/pkg/controllers/deleting/controller.go#L154).
+
+Apply the deletion policy.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -634,17 +614,16 @@ spec:
 EOF
 ```
 
-Allow two minutes in Failed, then the next scheduled scan. Check deletion:
+Wait for the next scheduled scan after two minutes in `Failed`. Check which workloads remain.
 
 ```sh
 kubectl -n ai-lab wait --for=delete job/failed-training deployment/failed-service --timeout=5m
 kubectl -n ai-lab get jobs,deployments,pods
 ```
 
-Both waits should succeed. Kubernetes garbage collection removes the deleted
-objects' owned resources. The resumed `idle-training` Job remains.
+The wait succeeds for both `failed-training` and `failed-service`. Kubernetes garbage collection removes their owned resources. The resumed `idle-training` Job remains.
 
-## Clean up
+## Clean Up
 
 Remove the two demo policies and the remaining Job.
 
@@ -656,18 +635,10 @@ kubectl -n ai-lab delete job idle-training
 
 ## Validation
 
-Prometheus 3.14.0 rule tests verified that the 15-second configuration requires
-two minutes of observations and starts a new window after a missed scrape.
+Prometheus 3.14.0 rule tests verified that the 15-second configuration requires two minutes of observations and starts a new window after a missed scrape.
 
-The kind run used Kubernetes 1.34.3, Kyverno 1.19.1, Prometheus 3.14.0 and a
-five-second scrape interval. Suspension, deletion, resume, object replacement,
-exporter-outage recovery and namespace permission checks passed.
+A kind cluster run used Kubernetes 1.34.3, Kyverno 1.19.1, Prometheus 3.14.0, and a five-second scrape interval. It verified suspension, deletion, resume, object replacement, recovery after an exporter outage, and namespace permissions. The run used simulated GPU capacity and DCGM readings. Physical GPU attribution and cAdvisor-driven actions remain untested.
 
-The GPU capacity and DCGM readings were simulated; physical GPU attribution
-and cAdvisor-driven actions were not tested.
+## Next Steps
 
-[Kyverno 1.19.1](https://github.com/kyverno/kyverno/blob/v1.19.1/pkg/controllers/deleting/controller.go#L154)
-checks an object, then deletes it by name without a UID precondition.
-A same-name replacement created between those operations can be deleted.
-Matching metric UIDs does not make deletion atomic. These examples are intended
-for a disposable lab.
+To adapt the recording rules for other workloads, refer to the [DSX workload exporter query examples](../../dsx-workload-exporter/queries.md). They show how to join workload identities with CPU, memory, and GPU measurements.

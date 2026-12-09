@@ -1,9 +1,17 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Copyright (c) 2026 NVIDIA Corporation -->
+---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+title: DSX Workload Exporter Configuration
+sidebar-title: Configuration
+description: Look up Helm values, selection rules, metric labels, and standalone configuration options for the DSX workload exporter.
+---
 
-# DSX workload exporter configuration
+The DSX workload exporter uses these settings to select workloads and Pods,
+label their metrics, and expose the results to Prometheus. Configure it with
+Helm values or run the binary with a standalone configuration file.
+For the Helm install command, refer to [Installation](installation.md).
 
-## Helm values
+## Helm Values
 
 The exporter is disabled by default. These Helm values enable it and select
 Deployment roots in the `workloads` namespace.
@@ -24,8 +32,7 @@ exporter:
 A Pod owned by the `trainer` Deployment through its ReplicaSet is attributed
 to `trainer` in `workloads`. A Job in the same namespace and a Deployment in
 `staging` fall outside this selection. The exporter runs independently of the
-Karta operator. See the [installation guide](installation.md) for the Helm
-command and [values.yaml](../../charts/karta/values.yaml) for chart defaults.
+Karta Operator. For chart defaults, refer to [`values.yaml`](https://github.com/dsx-ai-factory/workload-map/blob/main/charts/karta/values.yaml).
 
 [Selection](#selection) | [Metrics](#metric-output) | [Scraping](#metric-delivery) |
 [Deployment and access](#deployment-and-permissions) | [Tuning](#advanced-tuning-and-profiling) |
@@ -53,7 +60,7 @@ all three fields must match within an entry. Each field needs a nonempty list.
 `"*"` is a wildcard and `""` is the core API group. Exclusions win. Selectors,
 malformed rules and unknown catalog names are validated before observation.
 
-### Definition sources and owner boundaries
+### Definition Sources and Owner Boundaries
 
 | Under `exporter.kartaDefinitionSource` | Default | Effect |
 | --- | --- | --- |
@@ -92,7 +99,7 @@ does not stop traversal. Missing owners below the boundary still fail.
 `requiredWatchKinds` uses the same format and adds watched kinds, including types
 that have no selected definition or Pods yet.
 
-### Root label filters
+### Root Label Filters
 
 Use one `rootSelectors` list for global and kind-specific filters. An entry
 without `apiVersion` and `kind` applies to every root. Set both fields to limit
@@ -122,7 +129,7 @@ to roots and association targets, not intermediate owners. Label changes
 re-evaluate selection. These filters do not change RBAC or remove objects from
 the watch cache.
 
-## Metric output
+## Metric Output
 
 | Under `exporter.metrics` | Default | Effect |
 | --- | --- | --- |
@@ -131,17 +138,17 @@ the watch cache.
 | `labelRules` | `[]` | Computes labels for Pod info or workload status. |
 | `podWorkloadAssociation` | `null` | Associates a bare Pod's metric identity with a workload in its namespace. |
 
-### Metric delivery
+### Metric Delivery
 
 | Under `exporter` | Default | Effect |
 | --- | --- | --- |
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
-| `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
+| `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
 | `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
-| `metrics.delivery.mode` | `prometheus` | `prometheus` serves `/metrics`. `otlp` pushes to a receiver instead; see [OTLP push](#otlp-push). |
+| `metrics.delivery.mode` | `prometheus` | `prometheus` serves `/metrics`. `otlp` pushes to a receiver instead; refer to [OTLP Push](#otlp-push). |
 | `metrics.delivery.otlp.protocol` | `http/protobuf` | `http/protobuf` or `grpc`. |
 | `metrics.delivery.otlp.endpoint` | `""` | Receiver URL, used as given. Required in `otlp` mode. |
 | `metrics.delivery.otlp.interval`, `metrics.delivery.otlp.timeout` | `30s`, `10s` | How often to push, and when to give up on one export, retries included. The timeout must not exceed the interval. |
@@ -162,7 +169,7 @@ watch failures. Readiness still requires healthy inventory, synchronized
 required watches and, with HTTPS, a certificate that passes the
 [certificate check](#https). Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
-[observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
+[observation validity](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
 #### Prometheus Operator
 
@@ -264,7 +271,7 @@ and down on the other: the old Pod on the HTTP target, the new Pod on the HTTPS
 one. Expect `up == 0` for the scheme a Pod does not serve, and silence alerts on
 it for the switch.
 
-Check each step in Prometheus, on the **Status > Targets** page or with the
+Check each step in Prometheus, on the Targets page, under Status > Targets, or with the
 queries below:
 
 1. After applying the temporary monitor, wait until its target for the old Pod,
@@ -281,21 +288,21 @@ queries below:
    later. Then delete the temporary monitor.
 
 The exporter reads the certificate again on each full TLS handshake. A renewed
-Secret, for example from cert-manager, is served once the kubelet updates the
+Secret, for example from cert-manager, is served after the kubelet updates the
 mounted files, without restarting the Pod. A client that resumes an earlier TLS
 session skips the certificate exchange, so it keeps the certificate it verified
 until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
 before `tls.key` does not interrupt scrapes.
 
-A renewed certificate is served only once it passes the check Prometheus makes.
+A renewed certificate is served only after it passes the check Prometheus makes.
 The exporter verifies it with Go's certificate verifier, which Prometheus also
 uses: its dates and those of the certificates that issued it, server
 authentication in their extended key usage, name constraints, the name
 Prometheus verifies, and the other restrictions they carry. A renewal that is
-not valid yet is served once it is. One that can never pass is never served,
+not valid yet is served after it becomes valid. One that can never pass is never served,
 for example one that has expired, is for client authentication only, names a
-host its issuer may not sign for, or names no host at all. The working
+host its issuer is not allowed to sign for, or names no host at all. The working
 certificate is kept meanwhile, and the exporter logs why.
 
 How exactly the exporter can judge depends on what it knows about Prometheus:
@@ -310,7 +317,7 @@ How exactly the exporter can judge depends on what it knows about Prometheus:
 - Without the CA, which CA Prometheus trusts cannot be seen. The exporter
   verifies the server certificate against each certificate in `tls.crt` that
   issued it, as if Prometheus trusted that issuer or a CA above it, and does
-  not judge the certificates above it. So an issuer in `tls.crt` that has
+  not judge the certificates above it. As a result, an issuer in `tls.crt` that has
   expired, or is not valid yet, keeps a renewal waiting, even when Prometheus
   trusts another copy of it. With no issuer in `tls.crt`, only the server
   certificate is checked.
@@ -347,7 +354,7 @@ step. Otherwise a handshake can meet the new server certificate before its
 intermediates follow, and a client that trusts only the root CA rejects it. A
 Secret mounted by the kubelet is replaced in one step already.
 
-#### OTLP push
+#### OTLP Push
 
 Set `mode: otlp` to send the four gauges to an OTLP receiver, such as an
 OpenTelemetry Collector, every `interval`. They keep the names, attributes and
@@ -397,12 +404,12 @@ or `secretKeyRef`. For mutual TLS, set `tls.clientSecret` to a
 `kubernetes.io/tls` Secret; the client certificate is read again on each full
 TLS handshake, so a renewed Secret is used without a restart. As with the
 serving certificate, handshakes keep the last pair that loaded until both files
-hold a matching one, and a renewed certificate is used only once it passes the
+hold a matching one, and a renewed certificate is used only after it passes the
 same [certificate check](#https), for client authentication.
 
 An export that has not finished within `timeout`, retries included, is
 abandoned and logged as `OTLP metric delivery failed`. The next interval sends
-a new snapshot, so delivery recovers once the receiver answers. On shutdown the
+a new snapshot, so delivery recovers after the receiver answers again. On shutdown the
 exporter makes one last push, bounded by `timeout`.
 
 A successful push does not refresh
@@ -418,7 +425,7 @@ until `metric_expiration`, also five minutes by default. Keep those windows to
 a few intervals, so one failed export does not drop live series and deleted
 workloads still disappear.
 
-Receivers see `service.name="dsx-workload-exporter"` and `service.version`.
+Each export carries `service.name="dsx-workload-exporter"` and `service.version` as resource attributes.
 Add attributes, such as the Pod name, with `OTEL_RESOURCE_ATTRIBUTES`. A
 standalone exporter uses the same block, and reads the headers from
 `OTEL_EXPORTER_OTLP_METRICS_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS`:
@@ -436,7 +443,7 @@ metrics:
         keyFile: /etc/exporter/tls.key
 ```
 
-### Status phases
+### Status Phases
 
 `excludeStatuses` removes phases from `dsx_workload_status`. The default omits
 `Suspending` and `Resuming`, reducing each workload's status gauges from nine to
@@ -458,7 +465,7 @@ Names are case-sensitive: `Initializing`, `Running`, `Completed`, `Failed`,
 fail startup. Each enabled phase remains a zero-or-one gauge. Exclusions affect
 only metric output; status evaluation and observation health are unchanged.
 
-### Configured labels
+### Configured Labels
 
 `labelRules` targets only `dsx_workload_pod_info` and `dsx_workload_status`.
 Sources are `workload` and `pod`; status accepts only `workload`. Each expression
@@ -535,9 +542,9 @@ exporter:
 
 Names starting with `__` are rejected. Syntax, statically known result-type and expression-size errors reject
 startup. Dynamic type, result-size and cost errors happen during evaluation and
-do not stop the process. See the [resolver](../../dsx-workload-exporter/pkg/labelresolver/README.md).
+do not stop the process. See the [resolver](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/pkg/labelresolver/README.md).
 
-### Workload metrics and Pod association
+### Workload Metrics and Pod Association
 
 Some platforms create bare Pods and a separate workload object that refers back
 to them. For example, Pod `worker-0` has UID `pod-123` and label
@@ -570,8 +577,7 @@ failure. A failed target watch immediately invalidates existing associations.
 The last known target UID may remain until the next Pod reconciliation falls
 back to the Pod UID. Watch recovery requeues affected Pods.
 
-<details>
-<summary>Complete Helm values for Pod association</summary>
+#### Complete Helm Values for Pod Association
 
 This example combines association, root filtering and a
 [component label rule](#configured-labels). Replace the API type, labels and
@@ -641,23 +647,21 @@ Replace the image placeholders. For an existing release, keep its release name,
 namespace, values and operator setting. The example disables the operator.
 See [installation](installation.md) for image and scrape setup.
 
-</details>
-
-### Submitter admission
+### Submitter Admission
 
 Optional caller capture is separate from the exporter. Its admission policy,
 Helm settings and annotation extraction example are documented in
-[submitter capture](../design/metrics-exporter/submitter-capture.md). It is disabled
+[submitter capture](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/design/metrics-exporter/submitter-capture.md). It is disabled
 by default and is not needed for the exporter installation guide.
 
-## Deployment and permissions
+## Deployment and Permissions
 
 | Under `exporter` | Default | Effect |
 | --- | --- | --- |
 | `rbac.workloadRules` | All API groups and resources | Grants workload read access, including Secrets. Set explicit rules to limit access. |
 | `resources` | Requests: `500m` CPU, `512Mi` memory. Limits: `2` CPU, `4Gi` memory. | Sizes the exporter container. Watch count, object size and scrape frequency affect usage. |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter` | Exporter image repository. |
-| `image.tag`, `image.pullPolicy` | ``, `IfNotPresent` | An empty tag uses the chart appVersion. |
+| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. |
 | `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. |
 | `podLabels`, `podAnnotations` | `{}` | Adds Pod metadata. Selector labels and `checksum/config` are reserved. |
 
@@ -687,28 +691,28 @@ configure the exporter. `fullnameOverride` changes its resource-name prefix.
 For an unreleased checkout, set `image.repository` and `image.tag` to an image
 built from that checkout and accessible to cluster nodes. The chart appVersion
 does not guarantee that an exporter image has been published. See
-[development](../../dsx-workload-exporter/README.md#development) for build commands.
+[development](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/README.md#development) for build commands.
 
 Helm writes the runtime settings to a ConfigMap and mounts its file at
 `/etc/dsx-workload-exporter/config.yaml`. It uses the same groups as a
 standalone file. A change to the ConfigMap checksum rolls the Pod. The
 exporter reads the file at startup.
 
-### Watches and owner reads
+### Watches and Owner Reads
 
 The controller watches Pods, selected definition kinds and required kinds.
 Discovery asks its reader for missing owner metadata. The reader acquires shared
 metadata watch coverage for those ancestors. Evaluated roots use full-object
 coverage. A replacement full-object watch must synchronize before replacing the
 metadata watch. Denied LIST/WATCH is not silently replaced by GET-only observation.
-See the [controller flow](../../dsx-workload-exporter/pkg/controller/README.md).
+See the [controller flow](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/pkg/controller/README.md).
 
 Kubernetes may warn when a watched API version is deprecated. The exporter logs
 each distinct API warning once per process. Select a Karta definition using the
 supported API version to address the warning. Enabling the catalog does not
 replace a deprecated version selected by a cluster definition.
 
-## Advanced tuning and profiling
+## Advanced Tuning and Profiling
 
 | Under `exporter.tuning` | Default | Effect |
 | --- | --- | --- |
@@ -737,7 +741,7 @@ eventually the container limit, which can trigger an OOM kill. If memory stays
 at the limit while CPU rises, increase `resources.limits.memory`. With `auto`,
 the Go limit follows.
 
-### Label evaluation limits
+### Label Evaluation Limits
 
 The exporter bounds the cost of each CEL label evaluation, the expression
 length and the returned string.
@@ -748,7 +752,7 @@ length and the returned string.
 | `maxExpressionBytes` | `4096` | Maximum expression size in bytes. |
 | `maxResultBytes` | `1024` | Maximum returned string size in bytes. |
 
-## Standalone binary and precedence
+## Standalone Binary and Precedence
 
 Use `selection`, `metrics`, `tuning` and `kartaDefinitionSource` at the YAML
 root. A standalone file omits the Helm `exporter` wrapper. For example, this

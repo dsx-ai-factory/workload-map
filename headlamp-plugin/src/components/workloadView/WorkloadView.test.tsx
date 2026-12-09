@@ -49,6 +49,19 @@ vi.mock('../workloadHeader/WorkloadHeader', () => ({
   },
 }));
 
+vi.mock('../workloadVitals/WorkloadVitals', () => ({
+  WorkloadVitals: (props: any) => (
+    <div data-testid="vitals">
+      {[
+        props.creationTimestamp,
+        props.phases.join(','),
+        props.statusError ?? '',
+        props.statusPending ? 'pending' : '',
+      ].join('|')}
+    </div>
+  ),
+}));
+
 import { fromWorkloadRouteParams } from './workloadRoute';
 import { REFRESH_INTERVAL_MS, WorkloadView } from './WorkloadView';
 
@@ -64,7 +77,13 @@ function item(
   name = 'bert',
   namespace: string | undefined = 'ml'
 ) {
-  const metadata = { name, namespace, uid, resourceVersion };
+  const metadata = {
+    name,
+    namespace,
+    uid,
+    resourceVersion,
+    creationTimestamp: '2026-01-01T00:55:00Z',
+  };
   return { metadata, jsonData: { metadata } };
 }
 
@@ -128,6 +147,31 @@ describe('WorkloadView', () => {
       { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
       'pytorchjobs',
       true
+    );
+  });
+
+  it('shows the vitals tiles under the header, with the workload creation time and status', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    const vitals = await screen.findByTestId('vitals');
+    expect(vitals.textContent).toBe('2026-01-01T00:55:00Z|Running||');
+  });
+
+  it('tells the vitals that the status is still being evaluated', async () => {
+    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect((await screen.findByTestId('vitals')).textContent).toBe(
+      '2026-01-01T00:55:00Z|||pending'
+    );
+  });
+
+  it('passes the evaluation error to the vitals, with no phases', async () => {
+    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('vitals').textContent).toBe('2026-01-01T00:55:00Z||wasm down|')
     );
   });
 

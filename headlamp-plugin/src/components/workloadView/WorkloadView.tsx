@@ -19,6 +19,7 @@ import { gvkKey } from '../../lib/karta/gvkKey';
 import type { Workload } from '../../lib/karta/karta.types';
 import { makeWorkloadClass } from '../../lib/karta/workloads';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
+import { WorkloadVitals } from '../workloadVitals/WorkloadVitals';
 import { workloadKey, type WorkloadRef } from './workloadRoute';
 
 // The name and namespace are decoded from the URL and joined into the API
@@ -283,6 +284,12 @@ function WorkloadDetail({
         plural={plural}
         phases={status.phases}
         statusError={status.error}
+      />
+      <WorkloadVitals
+        creationTimestamp={item.metadata?.creationTimestamp}
+        phases={status.phases}
+        statusError={status.error}
+        statusPending={status.pending}
       />
     </>
   );

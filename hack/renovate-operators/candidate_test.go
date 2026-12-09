@@ -41,7 +41,7 @@ func newVerificationFixture(t *testing.T) *verificationFixture {
 	fixture.git("config", "user.email", "123+renovate-example[bot]@users.noreply.github.com")
 	fixture.write(pinsPath, verificationBefore)
 	fixture.write(verificationExisting, verificationBytes)
-	fixture.base = fixture.commit(true, false)
+	fixture.base = fixture.commit()
 	return fixture
 }
 
@@ -68,17 +68,10 @@ func (fixture *verificationFixture) write(name, content string) {
 	}
 }
 
-func (fixture *verificationFixture) commit(signoff, amend bool) string {
+func (fixture *verificationFixture) commit() string {
 	fixture.t.Helper()
 	fixture.git("add", "--all")
-	args := []string{"commit", "--quiet", "-m", "build(e2e): update example"}
-	if signoff {
-		args = append(args, "--signoff")
-	}
-	if amend {
-		args = append(args, "--amend")
-	}
-	fixture.git(args...)
+	fixture.git("commit", "--quiet", "--signoff", "-m", "build(e2e): update example")
 	return fixture.git("rev-parse", "HEAD")
 }
 
@@ -86,7 +79,7 @@ func candidateFixture(t *testing.T) (*verificationFixture, updatePlan) {
 	t.Helper()
 	fixture := newVerificationFixture(t)
 	fixture.write(pinsPath, verificationAfter)
-	fixture.commit(true, false)
+	fixture.commit()
 	return fixture, updatePlan{Group: "example", Pins: []operatorPin{{Variable: "EXAMPLE_VERSION"}}, Workloads: []string{"example"}, Recordings: []recordingPlan{{Operator: "example", VersionVariables: []string{"EXAMPLE_VERSION"}}}}
 }
 
@@ -105,7 +98,7 @@ func TestPrepareCandidate(t *testing.T) {
 func TestPrepareCandidatePreservesCommentedAssignment(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	fixture.write(pinsPath, "# "+verificationBefore+verificationBefore)
-	fixture.base = fixture.commit(true, false)
+	fixture.base = fixture.commit()
 	fixture.write(pinsPath, "# "+verificationBefore+verificationAfter)
 	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err != nil {
 		t.Fatal(err)
@@ -296,7 +289,7 @@ func TestCandidatePathRejectsEscapes(t *testing.T) {
 func TestPrepareCandidateWithRecordings(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	fixture.write(verificationRecording, verificationBytes)
-	fixture.commit(true, false)
+	fixture.commit()
 	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err != nil {
 		t.Fatalf("prepareCandidate(existing recorded update) = %v", err)
 	}
@@ -310,7 +303,7 @@ func TestValidateCandidateChangesErrors(t *testing.T) {
 	}{
 		{"unrelatedCommit", func(f *verificationFixture) {
 			f.write("Makefile", "unrelated")
-			f.commit(true, false)
+			f.commit()
 		}, "unexpected changed"},
 		{"otherVersion", func(f *verificationFixture) {
 			f.write(verificationExisting, "changed old recording")
@@ -324,7 +317,7 @@ func TestValidateCandidateChangesErrors(t *testing.T) {
 			}
 		}, "non-executable"},
 		{"deletedFile", func(f *verificationFixture) {
-			f.base = f.commit(true, false)
+			f.base = f.commit()
 			if err := os.Remove(filepath.Join(f.root, verificationRecording)); err != nil {
 				f.t.Fatal(err)
 			}

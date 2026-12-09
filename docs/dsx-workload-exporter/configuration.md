@@ -250,8 +250,9 @@ spec:
 The `karta_http_bridge` label keeps the two monitors' series apart. With
 `honorLabels: true`, a label the exporter sets wins over the target's, so a
 label rule that sets `job` would give both monitors the same series, and a
-failed scrape on one would mark the other's samples stale. The exporter never
-sets `karta_http_bridge`. While both monitors exist, each Pod is up on one target
+failed scrape on one would mark the other's samples stale. The exporter sets
+`karta_http_bridge` only if a rule in `metrics.labelRules` does, so pick a
+label name that none of your rules uses. While both monitors exist, each Pod is up on one target
 and down on the other: the old Pod on the HTTP target, the new Pod on the HTTPS
 one. Expect `up == 0` for the scheme a Pod does not serve, and silence alerts on
 it for the switch.
@@ -264,10 +265,13 @@ queries below:
    a successful scrape: `up{namespace="karta-system", karta_http_bridge="temporary"} == 1`.
    Then upgrade.
 2. After the upgrade, wait until the chart's monitor has scraped the new Pod
-   over HTTPS, in the `serviceMonitor/karta-system/dsx-workload-exporter/0`
-   pool: `up{namespace="karta-system", pod="<new Pod>", karta_http_bridge=""} == 1`.
-   A Ready Pod is not enough, because Prometheus discovers it later. Then
-   delete the temporary monitor.
+   over HTTPS: its target in the `serviceMonitor/karta-system/dsx-workload-exporter/0`
+   pool shows a successful scrape, or
+   `up{namespace="karta-system", job="dsx-workload-exporter", endpoint="metrics", pod="<new Pod>", karta_http_bridge=""} == 1`.
+   The `job` and `endpoint` labels keep the query to the exporter's own
+   target, so a sidecar that Prometheus also scrapes in the same Pod cannot
+   satisfy it. A Ready Pod is not enough, because Prometheus discovers it
+   later. Then delete the temporary monitor.
 
 The exporter reads the certificate again on each full TLS handshake. A renewed
 Secret, for example from cert-manager, is served once the kubelet updates the

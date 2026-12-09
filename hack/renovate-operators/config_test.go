@@ -29,25 +29,17 @@ func TestMain(m *testing.M) {
 func testPlan(t *testing.T, group, base string) updatePlan {
 	t.Helper()
 	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	plan, err := makePlan(t.Context(), planOptions{Root: root, Binary: binary, Group: group, BaseBranch: base})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return plan
 }
 
 func TestOperatorGroups(t *testing.T) {
 	data, err := os.ReadFile("../e2e/check-updates.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	match := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(data)
 	if match == nil {
 		t.Fatal("checker has no operator inventory")
@@ -138,13 +130,9 @@ func TestPlanIgnoresVersionOverrides(t *testing.T) {
 
 func TestPlanRelativeRoot(t *testing.T) {
 	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	plan, err := makePlan(t.Context(), planOptions{Root: "../..", Binary: binary, Group: "jobset", BaseBranch: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if plan.Group != "jobset" {
 		t.Errorf("plan group = %s, want jobset", plan.Group)
 	}
@@ -161,9 +149,7 @@ func TestPlanErrors(t *testing.T) {
 		t.Error("makePlan accepted missing defaults")
 	}
 	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if _, err := makePlan(t.Context(), planOptions{Group: "jobset", Root: root, Binary: "/missing-capture-helper"}); err == nil {
 		t.Error("makePlan accepted a failed capture command")
 	}
@@ -222,17 +208,13 @@ func testConfig(t *testing.T, group string) map[string]any {
 		"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": "validation",
 		"E2E_UPDATE_GROUP": group, "GIT_CONFIG_GLOBAL": "must-not-forward", "RENOVATE_TOKEN": "must-not-forward",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return config
 }
 
 func TestConfigMatchesPins(t *testing.T) {
 	data, err := os.ReadFile("../e2e/global.env")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for _, group := range groups {
 		t.Run(group.name, func(t *testing.T) {
 			plan := testPlan(t, group.name, "validation")

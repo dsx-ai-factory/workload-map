@@ -56,9 +56,7 @@ func TestPublishRecordings(t *testing.T) {
 			fixture, plan := candidateFixture(t)
 			head := fixture.git("rev-parse", "HEAD")
 			candidate, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			remote := filepath.Join(t.TempDir(), "remote.git")
 			fixture.git("clone", "--bare", fixture.root, remote)
 			fixture.git("remote", "add", "origin", remote)
@@ -67,9 +65,7 @@ func TestPublishRecordings(t *testing.T) {
 			fixture.write(verificationRecording, verificationBytes)
 			commands := executor{dir: fixture.root, env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
 			opts := updateOptions{Root: fixture.root, Group: "example", Author: verificationAuthor, Repository: "example/repo", RunURL: "https://github.com/example/repo/actions/runs/1"}
-			if err := commitRecordings(t.Context(), opts, candidate, commands); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, commitRecordings(t.Context(), opts, candidate, commands))
 			published := fixture.git("rev-parse", "HEAD")
 			if got := fixture.git("show", "-s", "--format=%an <%ae>", "HEAD"); got != opts.Author {
 				t.Fatalf("author = %s", got)
@@ -126,9 +122,7 @@ func TestCheckoutCandidateUsesCurrentBase(t *testing.T) {
 	fixture.git("checkout", "--detach", oldBase)
 	commands := executor{dir: fixture.root, env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
 	base, err := checkoutCandidate(t.Context(), "validation-base", head, commands)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if base != currentBase || fixture.git("rev-parse", "HEAD") != head {
 		t.Fatalf("base = %s, expected %s at candidate %s", base, currentBase, head)
 	}
@@ -176,9 +170,7 @@ esac
 				t.Fatalf("needsRecording = %v, %v", needed, err)
 			}
 			calls, err := os.ReadFile(log)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			if strings.Contains(string(calls), "&page=2") != (test.name == "pageTwoSuccess") {
 				t.Fatalf("unexpected status pages: %s", calls)
 			}
@@ -196,9 +188,7 @@ func installTestCommands(t *testing.T, scripts map[string]string) {
 	t.Helper()
 	binaries := t.TempDir()
 	for name, script := range scripts {
-		if err := os.WriteFile(filepath.Join(binaries, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, os.WriteFile(filepath.Join(binaries, name), []byte(script), 0o755))
 	}
 	t.Setenv("PATH", binaries+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
@@ -253,15 +243,11 @@ HELM_VERSION="${HELM_VERSION:-v3.16.4}"
 			fixture.git("remote", "add", "origin", remote)
 			fixture.git("push", "origin", head+":refs/heads/"+plan.Branch)
 			realGit, err := exec.LookPath("git")
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			t.Setenv("TEST_GIT_BINARY", realGit)
 			temp := t.TempDir()
 			artifacts := filepath.Join(temp, "evidence")
-			if err := os.Mkdir(artifacts, 0o755); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, os.Mkdir(artifacts, 0o755))
 			const logCommand = `#!/bin/sh
 set -eu
 printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_COMMAND_LOG"
@@ -310,29 +296,21 @@ esac
 			}
 			opts := updateOptions{Root: fixture.root, Group: "example", BaseSHA: fixture.base, Artifacts: artifacts, RunnerTemp: temp, RunID: "1", RunAttempt: "2", RunURL: "https://example.com/run", Author: verificationAuthor, Repository: "example/repo"}
 			expected, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			var output, diagnostics bytes.Buffer
 			err = recordPullRequest(t.Context(), opts, plan, head, executor{dir: fixture.root, env: os.Environ(), stdout: &output, stderr: &diagnostics})
 			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 				t.Fatalf("recordPullRequest() = %v, want %q\nstdout: %s\nstderr: %s", err, test.want, output.String(), diagnostics.String())
 			}
 			data, readErr := os.ReadFile(filepath.Join(artifacts, "candidate.json"))
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
+			requireNoError(t, readErr)
 			var recorded candidate
-			if err := json.Unmarshal(data, &recorded); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, json.Unmarshal(data, &recorded))
 			if !reflect.DeepEqual(recorded, expected) {
 				t.Fatalf("candidate evidence = %#v, want %#v", recorded, expected)
 			}
 			calls, readErr := os.ReadFile(filepath.Join(artifacts, "commands.log"))
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
+			requireNoError(t, readErr)
 			if !strings.Contains(string(calls), "kind delete cluster --name renovate-example-1-2\n") {
 				t.Fatalf("temporary cluster was not deleted: %s", calls)
 			}
@@ -375,9 +353,7 @@ esac
 				t.Fatalf("published commit retained retired recordings: %s", got)
 			}
 			data, err = os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			if !bytes.HasPrefix(data, []byte("# SPDX-License-Identifier: Apache-2.0\n")) {
 				t.Fatalf("recording is missing its license header: %s", data)
 			}

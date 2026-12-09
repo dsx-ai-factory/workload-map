@@ -28,9 +28,7 @@ func TestOutputJSON(t *testing.T) {
 			var value struct{ Value int }
 			err := (executor{}).outputJSON(t.Context(), &value, "sh", "-c", test.script)
 			if test.wantError == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, err)
 			} else if err == nil || err.Error() != test.wantError {
 				t.Fatalf("outputJSON() error = %v, want %q", err, test.wantError)
 			}
@@ -69,13 +67,9 @@ func TestRunMatrix(t *testing.T) {
 				t.Setenv("E2E_UPDATE_GROUP", "jobset")
 			}
 			var output, diagnostics bytes.Buffer
-			if err := run(t.Context(), test.args, &output, &diagnostics); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, run(t.Context(), test.args, &output, &diagnostics))
 			var actual []string
-			if err := json.Unmarshal(output.Bytes(), &actual); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, json.Unmarshal(output.Bytes(), &actual))
 			if !reflect.DeepEqual(actual, test.want) || diagnostics.Len() != 0 {
 				t.Fatalf("matrix = %v, diagnostics %q; want %v, no diagnostics", actual, diagnostics.String(), test.want)
 			}
@@ -119,9 +113,7 @@ func TestOptionsFromEnvironment(t *testing.T) {
 	t.Chdir(fixture.root)
 	temp := t.TempDir()
 	artifacts := filepath.Join(temp, "evidence")
-	if err := os.Mkdir(artifacts, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.Mkdir(artifacts, 0o755))
 	values := map[string]string{
 		"GITHUB_ACTIONS":              "true",
 		"E2E_UPDATE_GROUP":            "jobset",
@@ -141,9 +133,7 @@ func TestOptionsFromEnvironment(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	opts, err := optionsFromEnvironment(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if opts.Group != "jobset" || opts.BaseSHA != fixture.base || opts.Artifacts != artifacts || opts.Repository != "example/workload-map" {
 		t.Fatalf("unexpected CI options: %+v", opts)
 	}
@@ -158,5 +148,12 @@ func TestOptionsFromEnvironment(t *testing.T) {
 				t.Fatalf("optionsFromEnvironment() = %v, want missing %s", err, key)
 			}
 		})
+	}
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

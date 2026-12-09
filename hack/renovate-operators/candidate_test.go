@@ -32,9 +32,7 @@ func newVerificationFixture(t *testing.T) *verificationFixture {
 	t.Helper()
 	dir := t.TempDir()
 	fixture := &verificationFixture{t: t, root: filepath.Join(dir, "repo")}
-	if err := os.Mkdir(fixture.root, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.Mkdir(fixture.root, 0o755))
 	fixture.git("init", "--quiet")
 	fixture.git("config", "core.fileMode", "true")
 	fixture.git("config", "user.name", "renovate-example[bot]")
@@ -86,9 +84,7 @@ func candidateFixture(t *testing.T) (*verificationFixture, updatePlan) {
 func TestPrepareCandidate(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	actual, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	want := candidate{Base: fixture.base, Group: "example", Versions: map[string]string{"example": "v0.2.0"}, Directories: []string{recordingsPath + "/example/v0.2.0"}, Pins: map[string]pinChange{"EXAMPLE_VERSION": {Before: "v0.1.0", After: "v0.2.0"}}, Defaults: map[string]string{"EXAMPLE_VERSION": "v0.2.0"}}
 	if !reflect.DeepEqual(actual, want) {
 		t.Fatalf("prepareCandidate() = %#v, want %#v", actual, want)
@@ -191,34 +187,22 @@ func TestVerifyInstalledErrors(t *testing.T) {
 func TestCandidateArtifacts(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	fixture.write(verificationRecording, verificationBytes)
 	files, err := candidateFiles(fixture.root, value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if want := []string{pinsPath, verificationRecording}; !reflect.DeepEqual(files, want) {
 		t.Fatalf("candidateFiles() = %v, want %v", files, want)
 	}
-	if err := addRecordingHeaders(fixture.root, value); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, addRecordingHeaders(fixture.root, value))
 	data, err := os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if !strings.HasPrefix(string(data), "# SPDX-License-Identifier: Apache-2.0\n") {
 		t.Fatalf("addRecordingHeaders() produced no SPDX header")
 	}
-	if err := addRecordingHeaders(fixture.root, value); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, addRecordingHeaders(fixture.root, value))
 	again, err := os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if string(data) != string(again) {
 		t.Fatal("addRecordingHeaders() is not idempotent")
 	}
@@ -236,12 +220,8 @@ func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fixture, plan := candidateFixture(t)
 			c, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(filepath.Join(fixture.root, name)); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
+			requireNoError(t, os.Remove(filepath.Join(fixture.root, name)))
 			if _, err := validateCandidateChanges(t.Context(), fixture.root, c, true); err == nil || !strings.Contains(err.Error(), name) {
 				t.Fatalf("deleting %s after recording: got %v, want path error", name, err)
 			}
@@ -252,20 +232,14 @@ func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
 func TestCandidateFilesErrors(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if _, err := candidateFiles(fixture.root, value); err == nil {
 		t.Fatal("candidateFiles() accepted missing recordings")
 	}
 	fixture.write(verificationRecording, verificationBytes)
 	path := filepath.Join(fixture.root, verificationRecording)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(fixture.root, verificationExisting), path); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.Remove(path))
+	requireNoError(t, os.Symlink(filepath.Join(fixture.root, verificationExisting), path))
 	if _, err := candidateFiles(fixture.root, value); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("candidateFiles(symlink) = %v, want rejection", err)
 	}
@@ -274,9 +248,7 @@ func TestCandidateFilesErrors(t *testing.T) {
 func TestCandidatePathRejectsEscapes(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(root, "recordings")); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.Symlink(outside, filepath.Join(root, "recordings")))
 	for _, path := range []string{"../outside", outside, "recordings/version/kind/running.yaml"} {
 		t.Run(path, func(t *testing.T) {
 			if _, err := candidatePath(root, path); err == nil {
@@ -336,9 +308,7 @@ func TestValidateCandidateChangesErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture, plan := candidateFixture(t)
 			value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			fixture.write(verificationRecording, verificationBytes)
 			test.change(fixture)
 			value.Base = fixture.base

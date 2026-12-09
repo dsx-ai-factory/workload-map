@@ -191,7 +191,7 @@ func TestCandidateArtifacts(t *testing.T) {
 	fixture.write(verificationRecording, verificationBytes)
 	files, err := candidateFiles(fixture.root, value)
 	requireNoError(t, err)
-	if want := []string{pinsPath, verificationRecording}; !reflect.DeepEqual(files, want) {
+	if want := []string{verificationRecording}; !reflect.DeepEqual(files, want) {
 		t.Fatalf("candidateFiles() = %v, want %v", files, want)
 	}
 	requireNoError(t, addRecordingHeaders(fixture.root, value))
@@ -208,6 +208,10 @@ func TestCandidateArtifacts(t *testing.T) {
 	}
 	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err != nil {
 		t.Fatal(err)
+	}
+	fixture.write(pinsPath, verificationBefore)
+	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, true); err == nil || !strings.Contains(err.Error(), pinsPath) {
+		t.Fatalf("recording changed version pins: got %v, want path error", err)
 	}
 	fixture.write("unexpected", "unrelated")
 	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err == nil || !strings.Contains(err.Error(), "unexpected changed") {

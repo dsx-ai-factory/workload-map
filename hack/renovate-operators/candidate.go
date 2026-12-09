@@ -156,7 +156,7 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 }
 
 func candidateFiles(root string, candidate candidate) ([]string, error) {
-	result := []string{pinsPath}
+	var result []string
 	for _, directory := range candidate.Directories {
 		if _, err := candidatePath(root, directory); err != nil {
 			return nil, err
@@ -186,7 +186,7 @@ func candidateFiles(root string, candidate candidate) ([]string, error) {
 			result = append(result, filepath.ToSlash(name))
 		}
 	}
-	slices.Sort(result[1:])
+	slices.Sort(result)
 	return result, nil
 }
 
@@ -221,7 +221,7 @@ func addRecordingHeaders(root string, candidate candidate) error {
 		return err
 	}
 	const header = "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 NVIDIA Corporation\n\n"
-	for _, name := range files[1:] {
+	for _, name := range files {
 		path := filepath.Join(root, name)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -237,10 +237,10 @@ func addRecordingHeaders(root string, candidate candidate) error {
 	return nil
 }
 
-func validateCandidateChanges(ctx context.Context, root string, candidate candidate, allowRecordingDeletions bool) ([]string, error) {
+func validateCandidateChanges(ctx context.Context, root string, candidate candidate, afterRecording bool) ([]string, error) {
 	var deleted []string
 	base := candidate.Base
-	if allowRecordingDeletions {
+	if afterRecording {
 		// Stage changes relative to the PR head, including retired recordings added by the PR.
 		base = "HEAD"
 	}
@@ -253,7 +253,7 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 			if name == "" {
 				continue
 			}
-			allowed := name == pinsPath
+			allowed := !afterRecording && name == pinsPath
 			for _, directory := range candidate.Directories {
 				relative, found := strings.CutPrefix(name, directory+"/")
 				parts := strings.Split(relative, "/")
@@ -269,7 +269,7 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 				return nil, err
 			}
 			info, err := os.Lstat(path)
-			if allowRecordingDeletions && args[0] == "diff" && name != pinsPath && os.IsNotExist(err) {
+			if afterRecording && args[0] == "diff" && os.IsNotExist(err) {
 				deleted = append(deleted, name)
 				continue
 			}

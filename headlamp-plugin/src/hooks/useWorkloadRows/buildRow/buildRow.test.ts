@@ -89,4 +89,12 @@ describe('buildWorkloadRow', () => {
 
     expect(row.componentsCount).toBe(1);
   });
+
+  it('names the definition only for one read from the cluster', () => {
+    const cluster: Definition = { karta: karta(), origin: 'cluster', rootKind: pytorchJobGVK };
+    const catalog: Definition = { ...cluster, origin: 'catalog' };
+
+    expect(buildWorkloadRow(cluster, workload(), 'local').definitionName).toBe('pytorchjob');
+    expect(buildWorkloadRow(catalog, workload(), 'local').definitionName).toBeUndefined();
+  });
 });

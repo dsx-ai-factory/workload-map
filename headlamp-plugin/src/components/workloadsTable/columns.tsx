@@ -8,7 +8,7 @@ import {
   STATUS_UNAVAILABLE_LABEL,
   statusItems,
   statusSeverity,
-} from '../../lib/karta/phases';
+} from '../../status/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
 import { clusterColumn, matchesAnySelected } from '../dataTable/columns';
 import { SelectFilter } from '../dataTable/SelectFilter';
@@ -66,12 +66,15 @@ export function buildWorkloadColumns(includeCluster: boolean): TableColumn<Workl
       id: 'status',
       header: 'Status',
       // Headlamp skips cells whose value is unchanged, and phases stay [] across a failure.
+      // Undefined also carries its definition, which its chip links to.
       // The label keeps the cell's visible text searchable.
       accessorFn: row =>
         JSON.stringify(
-          row.statusError === undefined
-            ? row.phases
-            : [row.phases, STATUS_UNAVAILABLE_LABEL, row.statusError]
+          row.statusError !== undefined
+            ? [row.phases, STATUS_UNAVAILABLE_LABEL, row.statusError]
+            : row.phases.includes('Undefined')
+            ? [row.phases, row.definitionName]
+            : row.phases
         ),
       // Sorted by the worst phase, so the order matches what the chips show.
       // The accessor joins them, which would otherwise sort alphabetically.
@@ -91,7 +94,15 @@ export function buildWorkloadColumns(includeCluster: boolean): TableColumn<Workl
         return filterValue.length === 0 || filterValue.some(option => shown.includes(option));
       },
       Cell: ({ row }) => (
-        <StatusCell items={statusItems(row.original.phases, row.original.statusError)} />
+        <StatusCell
+          items={statusItems(
+            row.original.phases,
+            row.original.statusError,
+            row.original.definitionName === undefined
+              ? undefined
+              : { cluster: row.original.cluster, name: row.original.definitionName }
+          )}
+        />
       ),
       gridTemplate: 'auto',
     },

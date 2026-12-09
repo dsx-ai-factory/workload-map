@@ -20,4 +20,8 @@ export interface WorkloadRow {
   statusError?: string;
 
   componentsCount: number;
+
+  // The Karta resource the row was read through. Absent for a built-in catalog
+  // definition, which has no resource in the cluster to open.
+  definitionName?: string;
 }

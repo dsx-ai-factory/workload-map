@@ -101,7 +101,7 @@ describe('lib/karta', () => {
   it('resolves a path that is not relative to the component it names', () => {
     const resolved = ts.resolveModuleName(
       'src/components/dataTable/cells/InfoTooltip',
-      join(__dirname, 'statusItem.ts'),
+      join(__dirname, 'karta.ts'),
       pluginCompilerOptions(),
       ts.sys
     ).resolvedModule;
@@ -162,10 +162,10 @@ describe('the layering check', () => {
   it('finds an import by a path that does not start with a dot', () => {
     expect(
       found({
-        'lib/karta/statusItem.ts':
+        'lib/karta/karta.ts':
           "export type { InfoTooltipProps } from 'src/components/dataTable/cells/InfoTooltip';\n",
       })
-    ).toEqual(['statusItem.ts']);
+    ).toEqual(['karta.ts']);
   });
 
   it('finds an import in a nested folder, which climbs one level more', () => {

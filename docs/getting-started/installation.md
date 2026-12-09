@@ -3,10 +3,10 @@
 # Copyright (c) 2026 NVIDIA Corporation
 title: Install Workload Map
 sidebar-title: Installation
-description: Learn how to install the Workload Map kli CLI, Go library, and Karta Operator.
+description: Learn how to install the Workload Map kli CLI, Go library, Karta Operator, and DSX workload exporter.
 ---
 
-This page explains how to install each Workload Map component: the `kli` CLI, the Go library, and the Karta Operator. The components are independent, so you can install any one of them without the others. Before you install a component, check its requirements in [Prerequisites](prerequisites.md).
+This page covers installation for the `kli` CLI, the Go library, the Karta Operator, and the DSX workload exporter. The components are independent, so you can install any one of them without the others. Before you install a component, check its requirements in [Prerequisites](prerequisites.md).
 
 ## Install the kli CLI
 
@@ -71,3 +71,7 @@ Releases up to v0.2.x published the library as `github.com/dsx-ai-factory/worklo
    ```
 
 To change the certificate mode or run the Karta Operator in FIPS mode, refer to [Webhook Certificates](../configuration/karta-operator/configure-webhook-certificates.md) and [FIPS 140-3](../configuration/karta-operator/run-in-fips-mode.md). To change other chart values, refer to [Helm Chart Values](../reference/helm-chart-values.md).
+
+## Install the DSX Workload Exporter
+
+To collect workload metrics, follow [Install the DSX Workload Exporter with Helm](../dsx-workload-exporter/installation.md).

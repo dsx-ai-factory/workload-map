@@ -1,9 +1,17 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Copyright (c) 2026 NVIDIA Corporation -->
+---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+title: DSX Workload Exporter Configuration
+sidebar-title: Configuration
+description: Look up Helm values, selection rules, metric labels, and standalone configuration options for the DSX workload exporter.
+---
 
-# DSX workload exporter configuration
+The DSX workload exporter uses these settings to select workloads and Pods,
+label their metrics, and expose the results to Prometheus. Configure it with
+Helm values or run the binary with a standalone configuration file.
+For the Helm install command, refer to [Installation](installation.md).
 
-## Helm values
+## Helm Values
 
 The exporter is disabled by default. These Helm values enable it and select
 Deployment roots in the `workloads` namespace.
@@ -24,8 +32,7 @@ exporter:
 A Pod owned by the `trainer` Deployment through its ReplicaSet is attributed
 to `trainer` in `workloads`. A Job in the same namespace and a Deployment in
 `staging` fall outside this selection. The exporter runs independently of the
-Karta operator. See the [installation guide](installation.md) for the Helm
-command and [values.yaml](../../charts/karta/values.yaml) for chart defaults.
+Karta Operator. For chart defaults, refer to [`values.yaml`](https://github.com/dsx-ai-factory/workload-map/blob/main/charts/karta/values.yaml).
 
 [Selection](#selection) | [Metrics](#metric-output) | [Scraping](#metric-delivery) |
 [Deployment and access](#deployment-and-permissions) | [Tuning](#advanced-tuning-and-profiling) |
@@ -53,7 +60,7 @@ all three fields must match within an entry. Each field needs a nonempty list.
 `"*"` is a wildcard and `""` is the core API group. Exclusions win. Selectors,
 malformed rules and unknown catalog names are validated before observation.
 
-### Definition sources and owner boundaries
+### Definition Sources and Owner Boundaries
 
 | Under `exporter.kartaDefinitionSource` | Default | Effect |
 | --- | --- | --- |
@@ -92,7 +99,7 @@ does not stop traversal. Missing owners below the boundary still fail.
 `requiredWatchKinds` uses the same format and adds watched kinds, including types
 that have no selected definition or Pods yet.
 
-### Root label filters
+### Root Label Filters
 
 Use one `rootSelectors` list for global and kind-specific filters. An entry
 without `apiVersion` and `kind` applies to every root. Set both fields to limit
@@ -122,7 +129,7 @@ to roots and association targets, not intermediate owners. Label changes
 re-evaluate selection. These filters do not change RBAC or remove objects from
 the watch cache.
 
-## Metric output
+## Metric Output
 
 | Under `exporter.metrics` | Default | Effect |
 | --- | --- | --- |
@@ -131,13 +138,13 @@ the watch cache.
 | `labelRules` | `[]` | Computes labels for Pod info or workload status. |
 | `podWorkloadAssociation` | `null` | Associates a bare Pod's metric identity with a workload in its namespace. |
 
-### Metric delivery
+### Metric Delivery
 
 | Under `exporter` | Default | Effect |
 | --- | --- | --- |
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
-| `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
+| `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
 
@@ -151,7 +158,7 @@ The Service publishes unready addresses so diagnostics remain reachable during
 watch failures. Readiness still requires healthy inventory and synchronized
 required watches. Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
-[observation validity](../keps/0001-metrics-exporter/README.md#reading-observation-validity).
+[observation validity](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
 #### Prometheus Operator
 
@@ -185,7 +192,7 @@ Use the label required by your Prometheus installation. Creating a ServiceMonito
 does not configure a standalone Prometheus server. See
 [Prometheus Operator discovery](https://prometheus-operator.dev/docs/platform/troubleshooting/#troubleshooting-servicemonitor-changes).
 
-### Status phases
+### Status Phases
 
 `excludeStatuses` removes phases from `dsx_workload_status`. The default omits
 `Suspending` and `Resuming`, reducing each workload's status gauges from nine to
@@ -207,7 +214,7 @@ Names are case-sensitive: `Initializing`, `Running`, `Completed`, `Failed`,
 fail startup. Each enabled phase remains a zero-or-one gauge. Exclusions affect
 only metric output; status evaluation and observation health are unchanged.
 
-### Configured labels
+### Configured Labels
 
 `labelRules` targets only `dsx_workload_pod_info` and `dsx_workload_status`.
 Sources are `workload` and `pod`; status accepts only `workload`. Each expression
@@ -284,9 +291,9 @@ exporter:
 
 Names starting with `__` are rejected. Syntax, statically known result-type and expression-size errors reject
 startup. Dynamic type, result-size and cost errors happen during evaluation and
-do not stop the process. See the [resolver](../../dsx-workload-exporter/pkg/labelresolver/README.md).
+do not stop the process. See the [resolver](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/pkg/labelresolver/README.md).
 
-### Workload metrics and Pod association
+### Workload Metrics and Pod Association
 
 Some platforms create bare Pods and a separate workload object that refers back
 to them. For example, Pod `worker-0` has UID `pod-123` and label
@@ -319,8 +326,7 @@ failure. A failed target watch immediately invalidates existing associations.
 The last known target UID may remain until the next Pod reconciliation falls
 back to the Pod UID. Watch recovery requeues affected Pods.
 
-<details>
-<summary>Complete Helm values for Pod association</summary>
+#### Complete Helm Values for Pod Association
 
 This example combines association, root filtering and a
 [component label rule](#configured-labels). Replace the API type, labels and
@@ -390,23 +396,21 @@ Replace the image placeholders. For an existing release, keep its release name,
 namespace, values and operator setting. The example disables the operator.
 See [installation](installation.md) for image and scrape setup.
 
-</details>
-
-### Submitter admission
+### Submitter Admission
 
 Optional caller capture is separate from the exporter. Its admission policy,
 Helm settings and annotation extraction example are documented in
-[submitter capture](../design/metrics-exporter/submitter-capture.md). It is disabled
+[submitter capture](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/design/metrics-exporter/submitter-capture.md). It is disabled
 by default and is not needed for the exporter installation guide.
 
-## Deployment and permissions
+## Deployment and Permissions
 
 | Under `exporter` | Default | Effect |
 | --- | --- | --- |
 | `rbac.workloadRules` | All API groups and resources | Grants workload read access, including Secrets. Set explicit rules to limit access. |
 | `resources` | Requests: `500m` CPU, `512Mi` memory. Limits: `2` CPU, `4Gi` memory. | Sizes the exporter container. Watch count, object size and scrape frequency affect usage. |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter` | Exporter image repository. |
-| `image.tag`, `image.pullPolicy` | ``, `IfNotPresent` | An empty tag uses the chart appVersion. |
+| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. |
 | `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. An empty `affinity` or `tolerations` uses `global.affinity` or `global.tolerations`. |
 | `podLabels`, `podAnnotations` | `{}` | Adds Pod metadata. Selector labels and `checksum/config` are reserved. |
 
@@ -436,28 +440,28 @@ configure the exporter. `fullnameOverride` changes its resource-name prefix.
 For an unreleased checkout, set `image.repository` and `image.tag` to an image
 built from that checkout and accessible to cluster nodes. The chart appVersion
 does not guarantee that an exporter image has been published. See
-[development](../../dsx-workload-exporter/README.md#development) for build commands.
+[development](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/README.md#development) for build commands.
 
 Helm writes the runtime settings to a ConfigMap and mounts its file at
 `/etc/dsx-workload-exporter/config.yaml`. It uses the same groups as a
 standalone file. A change to the ConfigMap checksum rolls the Pod. The
 exporter reads the file at startup.
 
-### Watches and owner reads
+### Watches and Owner Reads
 
 The controller watches Pods, selected definition kinds and required kinds.
 Discovery asks its reader for missing owner metadata. The reader acquires shared
 metadata watch coverage for those ancestors. Evaluated roots use full-object
 coverage. A replacement full-object watch must synchronize before replacing the
 metadata watch. Denied LIST/WATCH is not silently replaced by GET-only observation.
-See the [controller flow](../../dsx-workload-exporter/pkg/controller/README.md).
+See the [controller flow](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/pkg/controller/README.md).
 
 Kubernetes may warn when a watched API version is deprecated. The exporter logs
 each distinct API warning once per process. Select a Karta definition using the
 supported API version to address the warning. Enabling the catalog does not
 replace a deprecated version selected by a cluster definition.
 
-## Advanced tuning and profiling
+## Advanced Tuning and Profiling
 
 | Under `exporter.tuning` | Default | Effect |
 | --- | --- | --- |
@@ -486,7 +490,7 @@ eventually the container limit, which can trigger an OOM kill. If memory stays
 at the limit while CPU rises, increase `resources.limits.memory`. With `auto`,
 the Go limit follows.
 
-### Label evaluation limits
+### Label Evaluation Limits
 
 The exporter bounds the cost of each CEL label evaluation, the expression
 length and the returned string.
@@ -497,7 +501,7 @@ length and the returned string.
 | `maxExpressionBytes` | `4096` | Maximum expression size in bytes. |
 | `maxResultBytes` | `1024` | Maximum returned string size in bytes. |
 
-## Standalone binary and precedence
+## Standalone Binary and Precedence
 
 Use `selection`, `metrics`, `tuning` and `kartaDefinitionSource` at the YAML
 root. A standalone file omits the Helm `exporter` wrapper. For example, this

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { SectionBox, SectionFilterHeader } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import {
+  SectionBox,
+  SectionFilterHeader,
+  SectionHeader,
+} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Alert from '@mui/material/Alert';
-import Button from '@mui/material/Button';
+import { EngineLoadError } from '../../components/engineLoadError/EngineLoadError';
 import { WorkloadsTable } from '../../components/workloadsTable/WorkloadsTable';
 import { useWorkloadRows } from '../../hooks/useWorkloadRows/useWorkloadRows';
 
@@ -23,8 +27,6 @@ export function WorkloadsPage() {
   // Only a cluster that produced nothing explains the kinds missing under it.
   // A cluster that still has rows does not, so its kinds report for themselves.
   const failures = [
-    // Rows are metadata and survive without the engine, so its failure costs
-    // the status column rather than the table.
     ...Object.entries(errorsByCluster).map(([cluster, clusterError]) => ({
       key: cluster,
       message: `Unable to read cluster ${cluster}: ${clusterError.message}`,
@@ -43,34 +45,32 @@ export function WorkloadsPage() {
 
   return (
     // SectionFilterHeader carries Headlamp's namespace chooser, as its own
-    // list pages do.
+    // list pages do. With the engine down there is no list to filter.
     <SectionBox
-      title={<SectionFilterHeader title="Workloads" headerStyle="main" />}
+      title={
+        engineError ? (
+          <SectionHeader title="Workloads" headerStyle="main" />
+        ) : (
+          <SectionFilterHeader title="Workloads" headerStyle="main" />
+        )
+      }
       headerProps={{ noPadding: false }}
     >
-      {fetchers}
-      {/* Beside the table, not instead of it: errorMessage hides every row. */}
-      {engineError && (
-        // Nothing announces that a failed download could now succeed, so the
-        // retry is the user's to ask for.
-        <Alert
-          severity="warning"
-          sx={{ mb: 1 }}
-          action={
-            <Button color="inherit" size="small" onClick={retryEngine}>
-              Retry
-            </Button>
-          }
-        >
-          {`Status unavailable: ${engineError.message}`}
-        </Alert>
+      {/* Inside the page frame, so the title stays through the swap. Leaving
+          out the fetchers unmounts them, and a retry mounts them fresh. */}
+      {engineError ? (
+        <EngineLoadError error={engineError} onRetry={retryEngine} />
+      ) : (
+        <>
+          {fetchers}
+          {failures.map(failure => (
+            <Alert key={failure.key} severity="warning" sx={{ mb: 1 }}>
+              {failure.message}
+            </Alert>
+          ))}
+          <WorkloadsTable rows={rows} loading={loading} errorMessage={error?.message} />
+        </>
       )}
-      {failures.map(failure => (
-        <Alert key={failure.key} severity="warning" sx={{ mb: 1 }}>
-          {failure.message}
-        </Alert>
-      ))}
-      <WorkloadsTable rows={rows} loading={loading} errorMessage={error?.message} />
     </SectionBox>
   );
 }

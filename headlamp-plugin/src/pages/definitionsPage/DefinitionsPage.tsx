@@ -6,6 +6,7 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import { DefinitionsTable } from '../../components/definitions/DefinitionsTable';
+import { EngineLoadError } from '../../components/engineLoadError/EngineLoadError';
 import { useDefinitionRows } from '../../hooks/useDefinitionRows/useDefinitionRows';
 import { isForbidden } from '../../lib/karta/isForbidden';
 
@@ -31,6 +32,8 @@ export function DefinitionsPage() {
     discoveryByCluster,
     hasKartaCRD,
     retry,
+    engineError,
+    retryEngine,
     crdAttempts,
     reportCRDError,
     reportAccessError,
@@ -46,38 +49,51 @@ export function DefinitionsPage() {
 
   return (
     <SectionBox title={<SectionHeader title="Definitions" headerStyle="main" />}>
-      {fetchers}
-      {alerts.map(({ cluster, scope, error, forbidden }) => (
-        <Alert key={`${cluster}:${scope}`} severity={forbidden ? 'info' : 'warning'} sx={{ mb: 1 }}>
-          {`${FAILURE_MESSAGES[scope][forbidden ? 'forbidden' : 'other']} cluster ${cluster}: ${
-            error.message
-          }`}
-        </Alert>
-      ))}
-      {/* One for the whole list: Retry reloads the clusters that failed, and a
-          403 is not something asking again can change. */}
-      {alerts.some(({ forbidden }) => !forbidden) && (
-        <Button variant="outlined" size="small" onClick={retry} sx={{ mb: 1 }}>
-          Retry
-        </Button>
+      {/* Inside the page frame, so the title stays through the swap. Leaving
+          out the fetchers unmounts them, and a retry mounts them fresh to
+          read the catalog again. */}
+      {engineError ? (
+        <EngineLoadError error={engineError} onRetry={retryEngine} />
+      ) : (
+        <>
+          {fetchers}
+          {alerts.map(({ cluster, scope, error, forbidden }) => (
+            <Alert
+              key={`${cluster}:${scope}`}
+              severity={forbidden ? 'info' : 'warning'}
+              sx={{ mb: 1 }}
+            >
+              {`${FAILURE_MESSAGES[scope][forbidden ? 'forbidden' : 'other']} cluster ${cluster}: ${
+                error.message
+              }`}
+            </Alert>
+          ))}
+          {/* One for the whole list: Retry reloads the clusters that failed, and a
+              403 is not something asking again can change. */}
+          {alerts.some(({ forbidden }) => !forbidden) && (
+            <Button variant="outlined" size="small" onClick={retry} sx={{ mb: 1 }}>
+              Retry
+            </Button>
+          )}
+          {/* Origin is left out when no cluster has the CRD, since every row would
+              carry the same value, so the source is said once here instead. */}
+          {!hasKartaCRD && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              Showing definitions from the embedded catalog
+            </Typography>
+          )}
+          <DefinitionsTable
+            rows={rows}
+            discoveryByCluster={discoveryByCluster}
+            hasKartaCRD={hasKartaCRD}
+            loading={loading}
+            onInstancesError={reportInstancesError}
+            onCRDError={reportCRDError}
+            onAccessError={reportAccessError}
+            crdAttempts={crdAttempts}
+          />
+        </>
       )}
-      {/* Origin is left out when no cluster has the CRD, since every row would
-          carry the same value, so the source is said once here instead. */}
-      {!hasKartaCRD && (
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Showing definitions from the embedded catalog
-        </Typography>
-      )}
-      <DefinitionsTable
-        rows={rows}
-        discoveryByCluster={discoveryByCluster}
-        hasKartaCRD={hasKartaCRD}
-        loading={loading}
-        onInstancesError={reportInstancesError}
-        onCRDError={reportCRDError}
-        onAccessError={reportAccessError}
-        crdAttempts={crdAttempts}
-      />
     </SectionBox>
   );
 }

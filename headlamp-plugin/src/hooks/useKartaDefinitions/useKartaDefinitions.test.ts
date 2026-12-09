@@ -260,10 +260,30 @@ describe('useKartaDefinitions', () => {
     expect(listCatalog).toHaveBeenCalledTimes(1);
 
     rerender({ attempt: 1 });
+    // Nothing was read, so reporting it loaded would show every definition as
+    // missing until the catalog lands.
+    expect(result.current.loading).toBe(true);
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.loading).toBe(false);
+    expect(listCatalog).toHaveBeenCalledTimes(2);
+    expect(result.current.definitions).toHaveLength(1);
+  });
+
+  it('keeps reporting the catalog as loaded while a read catalog is read again', async () => {
+    listCatalog.mockReset();
+    listCatalog.mockResolvedValue([karta('catalog-deployment', deploymentGVK)]);
+    useListMock.mockReturnValue([[], null]);
+
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useKartaDefinitions('cluster-a', attempt),
+      { initialProps: { attempt: 0 } }
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    rerender({ attempt: 1 });
+
     // The rows already shown stay while the catalog is read again.
     expect(result.current.loading).toBe(false);
-    await waitFor(() => expect(result.current.error).toBeNull());
-    expect(listCatalog).toHaveBeenCalledTimes(2);
     expect(result.current.definitions).toHaveLength(1);
   });
 });

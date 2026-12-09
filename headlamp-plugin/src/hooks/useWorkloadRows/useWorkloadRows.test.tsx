@@ -410,40 +410,55 @@ describe('useWorkloadRows', () => {
     expect(useKartaWasm.mock.calls.slice(-1)[0]?.[0]).toBe(1);
   });
 
-  // listCatalog reads through the engine, so a failed load knocks out every
-  // cluster's definitions. Blaming the cluster would point at the wrong thing
-  // and say it twice.
-  it('does not blame a cluster for the engine failing to load', async () => {
-    const wasm = new Error('wasm load failed');
-    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: wasm });
-    // A catalog-only cluster: no definitions survive, so it reports fatally.
-    plans['cluster-a'] = { kinds: [], error: new Error('wasm load failed') };
-
+  // The fetchers are unmounted while the failure shows, so what they reported
+  // stays in the hook, engine message included. Without a reset it surfaces as
+  // a cluster failure the moment the engine error clears.
+  it('drops what the fetchers reported before the failure when a retry is asked for', async () => {
+    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: new Error('wasm failed') });
+    plans['cluster-a'] = { kinds: [], error: new Error('wasm failed') };
     const harness = renderHarness();
+    await waitFor(() => expect(harness.current.engineError).not.toBeNull());
+    await waitFor(() => expect(harness.current.errorsByCluster).toHaveProperty(['cluster-a']));
 
-    await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(harness.current.engineError?.message).toBe('wasm load failed');
+    useKartaWasm.mockReturnValue({ karta: null, loading: true, error: null });
+    act(() => harness.current.retryEngine());
+
     expect(harness.current.errorsByCluster).toEqual({});
-    expect(harness.current.warningsByCluster).toEqual({});
   });
 
-  it('still reports a cluster failure unrelated to the engine', async () => {
-    useKartaWasm.mockReturnValue({
-      karta: null,
-      loading: false,
-      error: new Error('wasm load failed'),
-    });
-    plans['cluster-a'] = { kinds: [], error: new Error('cluster-a unreachable') };
+  // The page unmounts the fetchers while the failure shows. What they reported
+  // before stays in the hook, and stale rows would satisfy the wait for the
+  // fresh ones, so the table would read as loaded with the old data.
+  it('forgets rows and kind errors from before the failure when a retry is asked for', async () => {
+    plans['cluster-a'] = { kinds: ['deployment', 'pytorchjob'], partial: ['pytorchjob'] };
+    let latest: UseWorkloadRowsResult | undefined;
+    function PageLike() {
+      latest = useWorkloadRows();
+      return <>{latest.engineError ? null : latest.fetchers}</>;
+    }
+    const { rerender } = render(<PageLike />);
+    await waitFor(() => expect(latest?.rows).toHaveLength(2));
+    expect(latest?.errorsByKind).toHaveProperty(['cluster-a/pytorchjob']);
 
-    const harness = renderHarness();
+    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: new Error('wasm failed') });
+    rerender(<PageLike />);
+    expect(latest?.engineError).not.toBeNull();
 
-    await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(harness.current.errorsByCluster['cluster-a']?.message).toBe('cluster-a unreachable');
+    // The fresh fetchers report their cluster but no rows yet.
+    plans['cluster-a'] = {
+      kinds: ['deployment', 'pytorchjob'],
+      pending: ['deployment', 'pytorchjob'],
+    };
+    useKartaWasm.mockReturnValue({ karta: {}, loading: false, error: null });
+    act(() => latest?.retryEngine());
+
+    expect(latest?.rows).toBeNull();
+    expect(latest?.errorsByKind).toEqual({});
   });
 
-  // Rows are metadata and need no engine: only the status column does. A
-  // failed 19MB fetch must not blank a table that would have been full.
-  it('reports an engine failure without hiding the rows', async () => {
+  // Rows are metadata and need no engine, so the hook keeps returning them. The
+  // page decides what to show.
+  it('reports an engine failure and still returns the rows', async () => {
     useKartaWasm.mockReturnValue({
       karta: null,
       loading: false,

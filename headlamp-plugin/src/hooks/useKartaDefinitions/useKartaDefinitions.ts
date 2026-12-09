@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useKartaConfig } from '../../config';
 import {
   Definition,
@@ -41,15 +41,25 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
   const [catalog, setCatalog] = useState<Karta[]>([]);
   const [catalogError, setCatalogError] = useState<Error | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
+  // Whether a read ever succeeded. A failed re-read keeps that catalog on
+  // purpose and reports the error beside it.
+  const hasCatalog = useRef(false);
   const [clusterKartas, clusterError] = KartaCR.useList({ cluster });
 
   useEffect(() => {
     let cancelled = false;
     setCatalogError(null);
+    // After a failed read there is no catalog to keep showing, and reporting it
+    // loaded meanwhile would show every definition as missing. After a good
+    // one the rows already shown stay while it is read again.
+    if (!hasCatalog.current) {
+      setCatalogLoading(true);
+    }
 
     listCatalog()
       .then(list => {
         if (!cancelled) {
+          hasCatalog.current = true;
           setCatalog(list);
         }
       })

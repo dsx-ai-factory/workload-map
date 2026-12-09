@@ -124,13 +124,9 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 	return result, err
 }
 
-func verifyInstalled(candidate candidate, plan updatePlan, path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read installed versions: %w", err)
-	}
+func verifyInstalled(candidate candidate, plan updatePlan, installed string) error {
 	values := make(map[string]string)
-	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(installed), "\n") {
 		name, version, ok := strings.Cut(line, "=")
 		if !ok || name == "" || version == "" {
 			return fmt.Errorf("invalid installed version entry %q", line)

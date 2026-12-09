@@ -167,12 +167,8 @@ func TestVerifyInstalled(t *testing.T) {
 		{"infrastructure", candidate{Versions: map[string]string{"grove": "v0.1.0-alpha.10"}, Defaults: map[string]string{"FAKE_GPU_VERSION": "0.0.72"}}, updatePlan{Group: "fake-gpu-operator", Pins: []operatorPin{{Variable: "FAKE_GPU_VERSION"}}}, "grove=v0.1.0-alpha.10\nfake-gpu-operator=0.0.72\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "installed")
-			if err := os.WriteFile(path, []byte(test.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
 			original := maps.Clone(test.candidate.Versions)
-			if err := verifyInstalled(test.candidate, test.plan, path); err != nil {
+			if err := verifyInstalled(test.candidate, test.plan, test.content); err != nil {
 				t.Fatalf("verifyInstalled() = %v, want nil", err)
 			}
 			if !reflect.DeepEqual(test.candidate.Versions, original) {
@@ -191,11 +187,7 @@ func TestVerifyInstalledErrors(t *testing.T) {
 		{"malformed", "not an entry\n", "invalid installed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "installed")
-			if err := os.WriteFile(path, []byte(test.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			err := verifyInstalled(value, updatePlan{Group: "knative"}, path)
+			err := verifyInstalled(value, updatePlan{Group: "knative"}, test.content)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("verifyInstalled() = %v, want error containing %q", err, test.want)
 			}

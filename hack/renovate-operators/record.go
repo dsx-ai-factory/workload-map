@@ -85,11 +85,11 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 		return err
 	}
 	installedPath := filepath.Join(opts.Root, "hack/e2e/operators/.installed-versions-"+cluster)
-	if err := verifyInstalled(candidate, plan, installedPath); err != nil {
-		return err
-	}
 	installed, err := os.ReadFile(installedPath)
 	if err != nil {
+		return fmt.Errorf("read installed versions: %w", err)
+	}
+	if err := verifyInstalled(candidate, plan, string(installed)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(opts.Artifacts, "installed-versions"), installed, 0o644); err != nil {

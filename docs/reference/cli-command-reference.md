@@ -79,6 +79,7 @@ With `-f`, `kli` builds the same view from a manifest alone, with no cluster and
 | Option | Description |
 | --- | --- |
 | `--component-limit <n>` | The maximum number of components shown under each parent in the tree. The default shows every component. When you set it, components with an unhealthy pod, and then components with missing pods, come first. It applies to the table output only. |
+| `--catalog-only` | With `--file`, use only built-in definitions without contacting the cluster. |
 | `-f`, `--file <file>` | Describes a workload that has not been submitted. The value `-` reads the manifest from standard input. No cluster is needed, and the command accepts no type and no name. |
 | `-o`, `--output` | The output format: `table`, `json`, or `yaml`. The default is `table`. |
 | `--pod-limit <n>` | The maximum number of pod rows for each component. The default shows every pod. When you set it, unhealthy pods come first. It applies to the table output only. |

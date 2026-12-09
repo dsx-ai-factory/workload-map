@@ -5,6 +5,7 @@ import { Icon } from '@iconify/react';
 import { Activity } from '@kinvolk/headlamp-plugin/lib';
 import { EditorDialog } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
+import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 
 export interface YamlLinkProps {
@@ -25,14 +26,19 @@ export function YamlLink({ item }: YamlLinkProps) {
       icon: <Icon icon="mdi:eye" />,
       location: 'full',
       content: (
-        <EditorDialog
-          noDialog
-          item={item.jsonData}
-          open
-          allowToHideManagedFields
-          onClose={() => Activity.close(activityId)}
-          onSave={null}
-        />
+        // The editor always offers Upload File/URL, which has no use on a view that
+        // cannot save. It is the only primary contained button of a read-only editor:
+        // Close is a secondary one.
+        <Box sx={{ '& .MuiButton-containedPrimary': { display: 'none' } }}>
+          <EditorDialog
+            noDialog
+            item={item.jsonData}
+            open
+            allowToHideManagedFields
+            onClose={() => Activity.close(activityId)}
+            onSave={null}
+          />
+        </Box>
       ),
     });
 

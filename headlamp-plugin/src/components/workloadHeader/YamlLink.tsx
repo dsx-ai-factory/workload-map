@@ -28,8 +28,9 @@ export function YamlLink({ item }: YamlLinkProps) {
       content: (
         // The editor always offers Upload File/URL, which has no use on a view that
         // cannot save. It is the only primary contained button of a read-only editor:
-        // Close is a secondary one.
-        <Box sx={{ '& .MuiButton-containedPrimary': { display: 'none' } }}>
+        // Close is a secondary one. The full height lets the editor fill the view: on
+        // a phone it would otherwise collapse to a few lines.
+        <Box sx={{ height: '100%', '& .MuiButton-containedPrimary': { display: 'none' } }}>
           <EditorDialog
             noDialog
             item={item.jsonData}

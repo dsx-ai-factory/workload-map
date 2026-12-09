@@ -73,4 +73,13 @@ describe('YamlLink', () => {
     expect(getComputedStyle(screen.getByText('Upload File/URL')).display).toBe('none');
     expect(getComputedStyle(screen.getByText('Close')).display).not.toBe('none');
   });
+
+  it('gives the editor the full height of the view', () => {
+    render(<YamlLink item={item} />);
+    fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+
+    const { container } = render(launch.mock.calls.at(-1)![0].content);
+
+    expect(getComputedStyle(container.firstElementChild as Element).height).toBe('100%');
+  });
 });

@@ -226,19 +226,15 @@ HELM_VERSION="${HELM_VERSION:-v3.16.4}"
 	t.Setenv("KUBECTL_VERSION", "v1.34.0")
 	t.Setenv("HELM_VERSION", "v3.16.4")
 	for _, test := range []struct {
-		name        string
-		failInstall bool
-		failCleanup bool
-		failStage   string
-		want        string
+		name, failStage, want string
 	}{
-		{"completed", false, false, "", ""},
-		{"installationFailed", true, false, "", "install.log"},
-		{"cleanupFailed", false, true, "", "clean recording environment"},
-		{"recordingFailed", false, false, "record-e2e", "recording.log"},
-		{"verificationFailed", false, false, "verify", "verification.log"},
-		{"replayFailed", false, false, "verify-recordings", "replay.log"},
-		{"presubmitFailed", false, false, "check", "make-check.log"},
+		{"completed", "", ""},
+		{"installationFailed", "install", "install.log"},
+		{"cleanupFailed", "cleanup", "clean recording environment"},
+		{"recordingFailed", "record-e2e", "recording.log"},
+		{"verificationFailed", "verify", "verification.log"},
+		{"replayFailed", "verify-recordings", "replay.log"},
+		{"presubmitFailed", "check", "make-check.log"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newVerificationFixture(t)
@@ -266,27 +262,19 @@ HELM_VERSION="${HELM_VERSION:-v3.16.4}"
 			if err := os.Mkdir(artifacts, 0o755); err != nil {
 				t.Fatal(err)
 			}
+			const logCommand = `#!/bin/sh
+set -eu
+printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_COMMAND_LOG"
+`
 			installTestCommands(t, map[string]string{
-				"git": `#!/bin/sh
-set -eu
-printf 'git %s\n' "$*" >> "$TEST_COMMAND_LOG"
-exec "$TEST_GIT_BINARY" "$@"
+				"git": logCommand + `exec "$TEST_GIT_BINARY" "$@"
 `,
-				"gh": `#!/bin/sh
-set -eu
-printf 'gh %s\n' "$*" >> "$TEST_COMMAND_LOG"
-`,
-				"kind": `#!/bin/sh
-set -eu
-printf 'kind %s\n' "$*" >> "$TEST_COMMAND_LOG"
-if [ "$1" = delete ] && [ "$TEST_FAIL_CLEANUP" = true ]; then
+				"gh": logCommand,
+				"kind": logCommand + `if [ "$1" = delete ] && [ "$TEST_FAIL_STAGE" = cleanup ]; then
   exit 1
 fi
 `,
-				"make": `#!/bin/sh
-set -eu
-printf 'make %s\n' "$*" >> "$TEST_COMMAND_LOG"
-if [ "$1" = "$TEST_FAIL_STAGE" ]; then exit 1; fi
+				"make": logCommand + `if [ "$1" = "$TEST_FAIL_STAGE" ]; then exit 1; fi
 case "$1" in
   e2e-up)
     test -z "${EXAMPLE_VERSION:-}"
@@ -295,7 +283,7 @@ case "$1" in
     test -z "${E2E_LABELS:-}"
     test -z "${KIND_NODE_IMAGE:-}"
     touch "$KUBECONFIG"
-    if [ "$TEST_FAIL_INSTALL" = true ]; then exit 1; fi
+    if [ "$TEST_FAIL_STAGE" = install ]; then exit 1; fi
     mkdir -p hack/e2e/operators
     printf 'example=v0.2.0\n' > "hack/e2e/operators/.installed-versions-$CLUSTER_NAME"
     ;;
@@ -305,32 +293,18 @@ case "$1" in
     ;;
 esac
 `,
-				"kubectl": `#!/bin/sh
-set -eu
-printf 'kubectl %s\n' "$*" >> "$TEST_COMMAND_LOG"
-case "$1" in
+				"kubectl": logCommand + `case "$1" in
   version) printf '{"serverVersion":{"gitVersion":"v1.35.0"}}\n' ;;
   get) printf '{"items":[]}\n' ;;
   *) exit 1 ;;
 esac
 `,
-				"go": `#!/bin/sh
-set -eu
-printf 'go %s\n' "$*" >> "$TEST_COMMAND_LOG"
-if [ "$1" = run ] && [ "$TEST_FAIL_STAGE" = verify ]; then exit 1; fi
+				"go": logCommand + `if [ "$1" = run ] && [ "$TEST_FAIL_STAGE" = verify ]; then exit 1; fi
 `,
 			})
 			t.Setenv("TEST_COMMAND_LOG", filepath.Join(artifacts, "commands.log"))
 			t.Setenv("TEST_RECORDING", filepath.Join(fixture.root, verificationRecording))
-			t.Setenv("TEST_FAIL_INSTALL", "false")
-			t.Setenv("TEST_FAIL_CLEANUP", "false")
 			t.Setenv("TEST_FAIL_STAGE", test.failStage)
-			if test.failInstall {
-				t.Setenv("TEST_FAIL_INSTALL", "true")
-			}
-			if test.failCleanup {
-				t.Setenv("TEST_FAIL_CLEANUP", "true")
-			}
 			for _, variable := range []string{"EXAMPLE_VERSION", "FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE"} {
 				t.Setenv(variable, "caller-override")
 			}
@@ -362,10 +336,10 @@ if [ "$1" = run ] && [ "$TEST_FAIL_STAGE" = verify ]; then exit 1; fi
 			if !strings.Contains(string(calls), "kind delete cluster --name renovate-example-1-2\n") {
 				t.Fatalf("temporary cluster was not deleted: %s", calls)
 			}
-			if (test.failInstall || test.failStage != "" && test.failStage != "check") && !strings.Contains(string(calls), "kind export logs ") {
+			if test.failStage != "" && test.failStage != "cleanup" && test.failStage != "check" && !strings.Contains(string(calls), "kind export logs ") {
 				t.Fatalf("failed recording did not collect diagnostics: %s", calls)
 			}
-			if !test.failInstall && test.failStage == "" && !strings.Contains(string(calls), "make verify-recordings test-replay") {
+			if (test.failStage == "" || test.failStage == "cleanup") && !strings.Contains(string(calls), "make verify-recordings test-replay") {
 				t.Fatalf("recording did not reach replay before cleanup: %s", calls)
 			}
 			if _, err := os.Stat(filepath.Join(temp, "renovate-example-kubeconfig")); !errors.Is(err, os.ErrNotExist) {

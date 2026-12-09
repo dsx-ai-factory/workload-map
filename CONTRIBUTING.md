@@ -80,6 +80,12 @@ For more information about the DCO, please visit: https://developercertificate.o
 3. Every pull request must reference at least one open GitHub issue in its description. This ensures that all changes are tracked and linked to project requirements or bug reports.
 4. For major changes, please open an issue first to discuss the proposed changes
 
+An issue labeled `triage/accepted` is ready for implementation. Maintainers
+welcome a pull request that follows the agreed scope.
+
+A maintainer adds this label only after the maintainers agree on the issue's
+scope.
+
 ### Design Proposals
 
 For changes that need design agreement before implementation, follow the

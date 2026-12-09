@@ -41,7 +41,14 @@
     "vitest": "$vitest",
     "@vitest/mocker": "^5.1.2",
     "@vitest/coverage-istanbul": "^5.1.2",
-    "yargs": "^18.2.0"
+    "yargs": "^18.2.0",
+    "tar": "^8.0.2",
+    "terser": "^5.51.3",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.8"
+    },
+    "glob@10": "^15.0.0",
+    "i18next": "^26.3.4"
   },
   "devDependencies": {
     "@kinvolk/headlamp-plugin": "^0.14.0",

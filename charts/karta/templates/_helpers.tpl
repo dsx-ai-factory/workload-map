@@ -142,6 +142,34 @@ prometheus
 /etc/dsx-workload-exporter-otlp
 {{- end -}}
 
+{{/* The CA certificates the ServiceMonitor gives Prometheus for the HTTPS scrape, as JSON with kind, name and key. Empty when the chart does not know them. */}}
+{{- define "karta.exporter.scrapeCA" -}}
+{{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
+{{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
+{{- $ca := dig "ca" dict ($monitor.tlsConfig | default dict) -}}
+{{- range $kind := list "configMap" "secret" -}}
+{{- with index $ca $kind -}}
+{{- if not (and .name .key) -}}
+{{- fail (printf "exporter.serviceMonitor.tlsConfig.ca.%s needs a name and a key" $kind) -}}
+{{- end -}}
+{{- dict "kind" $kind "name" .name "key" .key | toJson -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The name the ServiceMonitor tells Prometheus to verify. Empty when not set. */}}
+{{- define "karta.exporter.scrapeServerName" -}}
+{{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
+{{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
+{{- dig "serverName" "" ($monitor.tlsConfig | default dict) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "karta.exporter.scrapeCADir" -}}
+/etc/dsx-workload-exporter-scrape-ca
+{{- end -}}
+
 {{/* Render GOMEMLIMIT in bytes. Auto reserves 10% of container memory outside Go. */}}
 {{- define "karta.exporter.goMemoryLimit" -}}
 {{- $setting := .Values.exporter.tuning.goMemoryLimit -}}

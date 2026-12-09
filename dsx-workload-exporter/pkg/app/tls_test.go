@@ -42,7 +42,7 @@ func TestServerTLSConfigRejectsUnusablePair(t *testing.T) {
 		"mismatched key":      {certFile, otherKey},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := ServerTLSConfig(files[0], files[1])
+			_, _, err := ServerTLSConfig(files[0], files[1], Scrape{})
 			require.ErrorContains(t, err, "load metrics TLS certificate")
 		})
 	}
@@ -52,7 +52,7 @@ func TestApplicationServesTLSWithRenewedCertificate(t *testing.T) {
 	ca := newTestCA(t)
 	dir := t.TempDir()
 	certFile, keyFile := ca.writeServingPair(t, dir, 2)
-	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile)
+	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile, Scrape{})
 	require.NoError(t, err)
 	address := startTLSApplication(t, tlsConfig, tlsValid)
 
@@ -86,7 +86,7 @@ func TestReadinessRequiresAValidServingCertificate(t *testing.T) {
 	ca := newTestCA(t)
 	dir := t.TempDir()
 	certFile, keyFile := ca.writeServingPairValid(t, dir, 2, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
-	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile)
+	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile, Scrape{})
 	require.NoError(t, err, "with no earlier pair, an expired one is still served")
 	address := startTLSApplication(t, tlsConfig, tlsValid)
 
@@ -118,70 +118,97 @@ func TestReadinessRequiresAValidServingCertificate(t *testing.T) {
 func TestReadinessAgreesWithAClientThatVerifiesTheChain(t *testing.T) {
 	now := time.Now()
 	root := issueCA(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil, nil)
-	oldRoot := issueCA(t, "old root", now.Add(-30*24*time.Hour), now.Add(-2*time.Hour), nil, nil)
+	oldRoot := issueCA(t, "old root", now.Add(-30*24*time.Hour), now.Add(48*time.Hour), nil, nil)
 	expiredCopyOfRoot := issueCA(t, "root", now.Add(-20*24*time.Hour), now.Add(-3*time.Hour), &oldRoot, root.key)
+	futureCopyOfRoot := issueCA(t, "root", now.Add(20*time.Minute), now.Add(48*time.Hour), &oldRoot, root.key)
 	notYetValid := issueCA(t, "intermediate", now.Add(20*time.Minute), now.Add(24*time.Hour), &root, nil)
 	apps := issueCA(t, "apps intermediate", now.Add(-time.Hour), now.Add(24*time.Hour), &root, nil, ".apps.example.test")
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.cert.Raw}), 0o600))
 	server := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	for name, tc := range map[string]struct {
 		issuer   testCA
+		host     string // the name the client verifies, and the leaf's name unless dnsName is set
 		dnsName  string
+		noNames  bool
 		usages   []x509.ExtKeyUsage
 		bundle   []*x509.Certificate
 		verified bool
+		// readyWithoutCA is readiness when the exporter knows neither the CA
+		// nor the name. It differs from verified only where those decide.
+		readyWithoutCA bool
 	}{
-		"a certificate the trusted root issued": {issuer: root, usages: server, verified: true},
+		"a certificate the trusted root issued": {issuer: root, usages: server, verified: true, readyWithoutCA: true},
 		"an expired cross-signed copy of the trusted root": {
 			issuer: root, usages: server, bundle: []*x509.Certificate{expiredCopyOfRoot.cert}, verified: true,
 		},
+		"a cross-signed copy of the trusted root that is not valid yet": {
+			issuer: root, usages: server, bundle: []*x509.Certificate{futureCopyOfRoot.cert}, verified: true,
+		},
 		"an intermediate that is not valid yet": {issuer: notYetValid, usages: server, bundle: []*x509.Certificate{notYetValid.cert}},
 		"a name the intermediate may sign for": {
-			issuer: apps, dnsName: "exporter.apps.example.test", usages: server, bundle: []*x509.Certificate{apps.cert}, verified: true,
+			issuer: apps, host: "exporter.apps.example.test", usages: server, bundle: []*x509.Certificate{apps.cert}, verified: true, readyWithoutCA: true,
 		},
-		"a name the intermediate may not sign for": {
-			issuer: apps, dnsName: "exporter.test", usages: server, bundle: []*x509.Certificate{apps.cert},
-		},
-		"a certificate for client authentication only": {issuer: root, usages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+		"a name the intermediate may not sign for":      {issuer: apps, usages: server, bundle: []*x509.Certificate{apps.cert}},
+		"a certificate for client authentication only":  {issuer: root, usages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+		"a Common Name without names":                   {issuer: root, noNames: true, usages: server},
+		"another name than the one Prometheus verifies": {issuer: root, dnsName: "other.test", usages: server, readyWithoutCA: true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			template := &x509.Certificate{
-				SerialNumber: big.NewInt(2),
-				Subject:      pkix.Name{CommonName: "dsx-workload-exporter"},
-				IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
-				NotBefore:    now.Add(-time.Minute),
-				NotAfter:     now.Add(time.Hour),
-				KeyUsage:     x509.KeyUsageDigitalSignature,
-				ExtKeyUsage:  tc.usages,
-			}
-			if tc.dnsName != "" {
-				template.DNSNames = []string{tc.dnsName}
-			}
-			certFile, keyFile := tc.issuer.writeLeaf(t, t.TempDir(), template, tc.bundle...)
-			tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile)
-			require.NoError(t, err)
-			address := startTLSApplication(t, tlsConfig, tlsValid)
+		if tc.host == "" {
+			tc.host = "exporter.test"
+		}
+		for mode, scrape := range map[string]Scrape{
+			"with the scrape CA and name": {CAFile: caFile, ServerName: tc.host},
+			"without them":                {},
+		} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				template := &x509.Certificate{
+					SerialNumber: big.NewInt(2),
+					Subject:      pkix.Name{CommonName: tc.host},
+					NotBefore:    now.Add(-time.Minute),
+					NotAfter:     now.Add(time.Hour),
+					KeyUsage:     x509.KeyUsageDigitalSignature,
+					ExtKeyUsage:  tc.usages,
+				}
+				if !tc.noNames {
+					template.DNSNames = []string{tc.host}
+					if tc.dnsName != "" {
+						template.DNSNames = []string{tc.dnsName}
+					}
+					template.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
+				}
+				certFile, keyFile := tc.issuer.writeLeaf(t, t.TempDir(), template, tc.bundle...)
+				tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile, scrape)
+				require.NoError(t, err)
+				address := startTLSApplication(t, tlsConfig, tlsValid)
 
-			// Like the kubelet's HTTPS probe, this client does not verify the
-			// certificate. Like Prometheus, the other one trusts only the root.
-			probe := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // as the kubelet probes
-				DisableKeepAlives: true,
-			}}
-			resp, err := probe.Get("https://" + address + "/readyz")
-			require.NoError(t, err)
-			require.NoError(t, resp.Body.Close())
-			scraper := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-				TLSClientConfig:   &tls.Config{RootCAs: root.pool, MinVersion: tls.VersionTLS12},
-				DisableKeepAlives: true,
-			}}
-			scrape, scrapeErr := scraper.Get("https://" + address + "/healthz")
-			if scrapeErr == nil {
-				require.NoError(t, scrape.Body.Close())
-			}
+				// Like the kubelet's HTTPS probe, this client does not verify the
+				// certificate. Like Prometheus, the other one trusts only the root
+				// and verifies the host name.
+				probe := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+					TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // as the kubelet probes
+					DisableKeepAlives: true,
+				}}
+				resp, err := probe.Get("https://" + address + "/readyz")
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				scraper := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+					TLSClientConfig:   &tls.Config{RootCAs: root.pool, ServerName: tc.host, MinVersion: tls.VersionTLS12},
+					DisableKeepAlives: true,
+				}}
+				scrape, scrapeErr := scraper.Get("https://" + address + "/healthz")
+				if scrapeErr == nil {
+					require.NoError(t, scrape.Body.Close())
+				}
 
-			require.Equal(t, tc.verified, scrapeErr == nil, "the verifying client: %v", scrapeErr)
-			require.Equal(t, tc.verified, resp.StatusCode == http.StatusOK, "readiness must agree with the verifying client")
-		})
+				require.Equal(t, tc.verified, scrapeErr == nil, "the verifying client: %v", scrapeErr)
+				ready := tc.verified
+				if mode == "without them" {
+					ready = tc.readyWithoutCA
+				}
+				require.Equal(t, ready, resp.StatusCode == http.StatusOK, "readiness")
+			})
+		}
 	}
 }
 

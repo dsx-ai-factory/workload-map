@@ -11,6 +11,7 @@
 {{- $headers := dig "headers" "secretKeyRef" (dict) $otlp }}
 {{- $ca := dig "tls" "ca" (dict) $otlp }}
 {{- $clientSecret := dig "tls" "clientSecret" "" $otlp }}
+{{- $scrapeCA := include "karta.exporter.scrapeCA" . | default "{}" | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -130,6 +131,11 @@ spec:
               mountPath: {{ include "karta.exporter.otlpDir" . }}/client
               readOnly: true
             {{- end }}
+            {{- if $scrapeCA }}
+            - name: scrape-ca
+              mountPath: {{ include "karta.exporter.scrapeCADir" . }}
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -165,5 +171,18 @@ spec:
         - name: otlp-client
           secret:
             secretName: {{ . | quote }}
+        {{- end }}
+        {{- with $scrapeCA }}
+        - name: scrape-ca
+          {{- if eq .kind "configMap" }}
+          configMap:
+            name: {{ .name | quote }}
+          {{- else }}
+          secret:
+            secretName: {{ .name | quote }}
+          {{- end }}
+            items:
+              - key: {{ .key | quote }}
+                path: ca.crt
         {{- end }}
 {{- end }}

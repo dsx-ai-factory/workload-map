@@ -125,7 +125,9 @@ exporter:
     # Empty values inherit the Prometheus scrape settings.
     interval: ""
     scrapeTimeout: ""
-    # Verification for the HTTPS scrape, such as ca and serverName. Requires
+    # Verification for the HTTPS scrape, such as ca and serverName. The exporter
+    # judges its certificate with the same ca, which the chart mounts when it
+    # names a ConfigMap or Secret, and serverName. Requires
     # metrics.delivery.prometheus.tls.existingSecret.
     tlsConfig: {}
 

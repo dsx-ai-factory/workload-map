@@ -81,7 +81,7 @@ func clientTLSConfig(files config.OTLPTLSConfig) (*tls.Config, error) {
 		}
 	}
 	if files.CertFile != "" {
-		pair, err := tlskeypair.New(files.CertFile, files.KeyFile, x509.ExtKeyUsageClientAuth)
+		pair, err := tlskeypair.New(files.CertFile, files.KeyFile, tlskeypair.Peer{Usage: x509.ExtKeyUsageClientAuth})
 		if err != nil {
 			return nil, fmt.Errorf("load otlp client certificate: %w", err)
 		}

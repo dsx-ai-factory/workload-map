@@ -11,12 +11,25 @@ import (
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/tlskeypair"
 )
 
+// Scrape says how Prometheus verifies the serving certificate, as far as it is
+// known: the CA certificates it trusts and the name it verifies.
+type Scrape struct {
+	CAFile     string
+	ServerName string
+}
+
 // ServerTLSConfig serves the key pair in certFile and keyFile. Each full TLS
 // handshake checks the files again, so a renewed certificate is served without
 // a restart. A client that resumes a session keeps the certificate it verified.
-// valid reports whether the chain served now is valid; see Application.TLSValid.
-func ServerTLSConfig(certFile, keyFile string) (config *tls.Config, valid func() error, err error) {
-	pair, err := tlskeypair.New(certFile, keyFile, x509.ExtKeyUsageServerAuth)
+// A renewed certificate is served once Prometheus can verify it, judged with
+// scrape. valid reports whether Prometheus can verify the certificate served
+// now; see Application.TLSValid.
+func ServerTLSConfig(certFile, keyFile string, scrape Scrape) (config *tls.Config, valid func() error, err error) {
+	pair, err := tlskeypair.New(certFile, keyFile, tlskeypair.Peer{
+		Usage:      x509.ExtKeyUsageServerAuth,
+		RootsFile:  scrape.CAFile,
+		ServerName: scrape.ServerName,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("load metrics TLS certificate: %w", err)
 	}

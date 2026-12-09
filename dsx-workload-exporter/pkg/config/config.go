@@ -94,6 +94,16 @@ type PrometheusDeliveryConfig struct {
 type ServingTLSConfig struct {
 	CertFile string `yaml:"certFile" json:"certFile"`
 	KeyFile  string `yaml:"keyFile" json:"keyFile"`
+	// Scrape says how Prometheus verifies the certificate, when known, so the
+	// exporter judges a certificate as Prometheus will.
+	Scrape ScrapeTLSConfig `yaml:"scrape" json:"scrape"`
+}
+
+// ScrapeTLSConfig holds the CA certificates Prometheus trusts for this
+// endpoint and the name it verifies, as in its tls_config.
+type ScrapeTLSConfig struct {
+	CAFile     string `yaml:"caFile" json:"caFile"`
+	ServerName string `yaml:"serverName" json:"serverName"`
 }
 
 // OTLPDeliveryConfig pushes the gauges every Interval. Endpoint is the full
@@ -392,6 +402,8 @@ func (cfg Config) Validate() error {
 	}
 	if tls := cfg.Metrics.Delivery.Prometheus.TLS; (tls.CertFile == "") != (tls.KeyFile == "") {
 		return errors.New("metrics.delivery.prometheus.tls: certFile and keyFile must be set together")
+	} else if tls.CertFile == "" && tls.Scrape != (ScrapeTLSConfig{}) {
+		return errors.New("metrics.delivery.prometheus.tls.scrape requires certFile and keyFile")
 	}
 	switch delivery := cfg.Metrics.Delivery; delivery.Mode {
 	case "", DeliveryPrometheus:

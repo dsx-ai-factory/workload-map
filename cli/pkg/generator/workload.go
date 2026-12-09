@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/duration"
 	"k8s.io/cli-runtime/pkg/printers"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 // Options controls how a set of workload views is rendered.
@@ -27,7 +27,7 @@ type Options struct {
 	// ByName reports that the request addressed one workload by name.
 	ByName bool
 	// TypeOf fills a TYPE column for a listing across types; nil omits it.
-	TypeOf func(workload.View) string
+	TypeOf func(view.View) string
 	// NoHeaders omits the table's header row, so scripts read only data rows.
 	// It has no effect on the machine formats or the empty-result notice.
 	NoHeaders bool
@@ -36,7 +36,7 @@ type Options struct {
 // RenderWorkloads writes views to out. The machine formats go through Render, so
 // every command emits the same shapes; only the table is specific to a view. The
 // empty-result notice goes to errOut so it cannot corrupt piped output.
-func RenderWorkloads(out, errOut io.Writer, views []workload.View, opts Options) error {
+func RenderWorkloads(out, errOut io.Writer, views []view.View, opts Options) error {
 	format := opts.Output
 	if format == "" {
 		format = OutputTable
@@ -63,7 +63,7 @@ func RenderWorkloads(out, errOut io.Writer, views []workload.View, opts Options)
 // renderWorkloadTable writes views as a kubectl-style table: NAME and NAMESPACE,
 // TYPE when typeOf is set, then PHASE and AGE, plus ORIGIN for -o wide. With
 // noHeaders it writes only the data rows, in the same order.
-func renderWorkloadTable(out io.Writer, views []workload.View, format Output, typeOf func(workload.View) string, noHeaders bool) error {
+func renderWorkloadTable(out io.Writer, views []view.View, format Output, typeOf func(view.View) string, noHeaders bool) error {
 	writer := printers.GetNewTabWriter(out)
 
 	headers := []string{"NAME", "NAMESPACE"}
@@ -79,14 +79,14 @@ func renderWorkloadTable(out io.Writer, views []workload.View, format Output, ty
 	}
 
 	now := time.Now()
-	for _, view := range views {
-		cells := []string{view.Name, view.Namespace}
+	for _, dv := range views {
+		cells := []string{dv.Name, dv.Namespace}
 		if typeOf != nil {
-			cells = append(cells, typeOf(view))
+			cells = append(cells, typeOf(dv))
 		}
-		cells = append(cells, strings.Join(view.Phases, ","), age(now, view.CreatedAt))
+		cells = append(cells, strings.Join(dv.Phases, ","), age(now, dv.CreatedAt))
 		if format == OutputWide {
-			cells = append(cells, view.Origin)
+			cells = append(cells, dv.Origin)
 		}
 		fmt.Fprintln(writer, strings.Join(cells, "\t"))
 	}

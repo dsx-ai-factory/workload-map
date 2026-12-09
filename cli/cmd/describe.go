@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,10 +24,11 @@ import (
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 const (
@@ -187,7 +189,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 
 	// Warnings go out last, after the tree and before main reports any error, so
 	// a long tree cannot scroll them out of view.
-	view, warnings, err := resolveView(ctx, cmd, opts)
+	dv, warnings, err := resolveView(ctx, cmd, opts)
 	defer func() {
 		if writeErr := printWarnings(cmd.ErrOrStderr(), warnings); err == nil {
 			err = writeErr
@@ -197,7 +199,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 		return reportNoDefinition(cmd, format, err)
 	}
 
-	return generator.RenderWorkload(cmd.OutOrStdout(), view, generator.DescribeOptions{
+	return generator.RenderWorkload(cmd.OutOrStdout(), dv, generator.DescribeOptions{
 		Output:         format,
 		PodLimit:       opts.podLimit,
 		ComponentLimit: opts.componentLimit,
@@ -208,7 +210,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 // the caller to print once the view is out.
 func resolveView(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	if opts.file != "" {
 		return describeManifest(ctx, cmd, opts)
 	}
@@ -218,7 +220,7 @@ func resolveView(
 // describeLive reads the named workload and its pods from the cluster.
 func describeLive(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	look, warnings, err := resolveLookup(cmd, &opts.getOptions)
 	if err != nil {
 		return nil, warnings, err
@@ -241,18 +243,18 @@ func describeLive(
 		return nil, warnings, fmt.Errorf("attribute pods: %w", err)
 	}
 
-	view, err := workload.ResolveDescribe(ctx, obj, look.definition, owned)
+	dv, err := view.ResolveDescribe(ctx, obj, look.definition, owned)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s %q: %w", obj.GetKind(), obj.GetName(), err)
 	}
-	return view, warnings, nil
+	return dv, warnings, nil
 }
 
 // describeManifest builds the view from a manifest alone. The kind comes from
 // the manifest, so no discovery is involved and no cluster is required.
 func describeManifest(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
-) (*workload.DescribeView, []string, error) {
+) (*view.DescribeView, []string, error) {
 	obj, err := readManifest(cmd, opts.file)
 	if err != nil {
 		return nil, nil, err
@@ -269,38 +271,40 @@ func describeManifest(
 			"%s declares no apiVersion and kind, so there is nothing to resolve it by", opts.file))
 	}
 
-	target, err := resolver.Resolve(gvk)
-	switch {
-	case err == nil:
-	case errors.Is(err, definitions.ErrAmbiguous):
+	matches, err := resolver.ResolveAnyVersion(gvk)
+	if err != nil {
 		return nil, warnings, usageError(cmd, err)
+	}
+	var target definitions.Definition
+	switch len(matches) {
+	case 0:
+		return nil, warnings, noDefinitionFor(gvk)
+	case 1:
+		target = matches[0]
 	default:
-		// A CRD serves several versions, and a definition covers the kind at
-		// one of them, so a manifest written at another still resolves.
-		var matches []definitions.Definition
-		for _, match := range resolver.ByRootKind(gvk.Kind) {
-			if strings.EqualFold(catalog.RootKey(match.Karta).Group, gvk.Group) {
-				matches = append(matches, match)
-			}
+		// File mode takes no type token, so the retry hint names the
+		// versions to write the manifest at instead.
+		versions := make([]string, 0, len(matches))
+		for _, match := range matches {
+			versions = append(versions, catalog.RootKey(match.Karta).GroupVersion().String())
 		}
-		switch len(matches) {
-		case 0:
-			return nil, warnings, noDefinitionFor(gvk)
-		case 1:
-			target = matches[0]
-		default:
+		slices.Sort(versions)
+		if versions = slices.Compact(versions); len(versions) == 1 {
 			return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
 		}
+		return nil, warnings, usageError(cmd, fmt.Errorf(
+			"%s is at %s, which no Karta definition covers; write it at one of: %s",
+			opts.file, gvk.GroupVersion(), strings.Join(versions, ", ")))
 	}
 
 	// No pods: a manifest that never reached the cluster has none, and inventing
 	// zeroes would read as a workload whose pods have all gone.
-	view, err := workload.ResolveDescribe(ctx, obj, target, nil)
+	dv, err := view.ResolveDescribe(ctx, obj, target, nil)
 	if err != nil {
 		return nil, warnings, fmt.Errorf("describe %s: %w", opts.file, err)
 	}
-	view.FileMode = true
-	return view, warnings, nil
+	dv.FileMode = true
+	return dv, warnings, nil
 }
 
 // readManifest decodes one workload manifest, from stdin when path is "-".
@@ -413,14 +417,15 @@ func getOne(
 	case meta.IsNoMatchError(err):
 		// The type is absent, so the named workload cannot exist.
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s is not installed in this cluster", gvk.Kind)}
+			err: fmt.Errorf("%s is %w", gvk.Kind, workload.ErrNotInstalled)}
 	default:
 		return nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)
 	}
 
 	// A cluster-scoped root is not addressed by namespace.
+	where := " in namespace " + namespace
 	if mapping.Scope.Name() == meta.RESTScopeNameRoot {
-		namespace = ""
+		namespace, where = "", ""
 	}
 
 	obj, err := dyn.Resource(mapping.Resource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -429,7 +434,7 @@ func getOne(
 		return obj, nil
 	case apierrors.IsNotFound(err):
 		return nil, exitError{code: ExitWorkloadNotFound,
-			err: fmt.Errorf("%s %q not found%s", gvk.Kind, name, inNamespace(namespace))}
+			err: fmt.Errorf("%s %q %w%s", gvk.Kind, name, workload.ErrWorkloadNotFound, where)}
 	case apierrors.IsForbidden(err):
 		return nil, fmt.Errorf("not allowed to read %s: %w", gvk.Kind, err)
 	default:

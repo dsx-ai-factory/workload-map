@@ -15,8 +15,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 // completionTimeout bounds each request a TAB press makes: an unreachable cluster
@@ -237,18 +237,25 @@ func completeNames(cmd *cobra.Command, typeToken, prefix string) []string {
 		namespace = ""
 	}
 
-	// Only get has the flag; for describe the lookup fails and the selector stays empty.
+	// Names alone are needed, so the objects are paged through unresolved. Only get
+	// has the selector flag; for describe the lookup fails and the selector stays empty.
 	selector, _ := cmd.Flags().GetString(flagSelector)
-	objects, err := list(cmd.Context(), look.dyn, mapping, namespace, &getOptions{chunkSize: defaultChunkSize, selector: selector})
-	if err != nil {
-		cobra.CompDebugln(err.Error(), true)
-		return nil
-	}
-
 	var names []string
-	for _, object := range objects {
-		if name := object.GetName(); strings.HasPrefix(name, prefix) {
-			names = append(names, name)
+	client := look.dyn.Resource(mapping.Resource).Namespace(namespace)
+	options := metav1.ListOptions{Limit: defaultChunkSize, LabelSelector: selector}
+	for {
+		page, err := client.List(cmd.Context(), options)
+		if err != nil {
+			cobra.CompDebugln(err.Error(), true)
+			return nil
+		}
+		for _, object := range page.Items {
+			if name := object.GetName(); strings.HasPrefix(name, prefix) {
+				names = append(names, name)
+			}
+		}
+		if options.Continue = page.GetContinue(); options.Continue == "" {
+			break
 		}
 	}
 	slices.Sort(names)

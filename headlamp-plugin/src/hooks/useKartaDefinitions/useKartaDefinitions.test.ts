@@ -2,32 +2,63 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useListMock, listCatalog } = vi.hoisted(() => ({
+const { useListMock, listCatalog, useKartaConfig } = vi.hoisted(() => ({
   useListMock: vi.fn(),
   listCatalog: vi.fn(),
+  useKartaConfig: vi.fn(),
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { crd: { makeCustomResourceClass: vi.fn(() => ({ useList: useListMock })) } },
 }));
 vi.mock('../../lib/karta/kartaUtil', () => ({ listCatalog }));
+vi.mock('../../config', () => ({ useKartaConfig }));
 
 import type { Karta } from '../../lib/karta/karta.types';
 import { useKartaDefinitions } from './useKartaDefinitions';
 
-function karta(name: string, kind?: { group: string; version: string; kind: string }): Karta {
+function karta(
+  name: string,
+  kind?: { group: string; version: string; kind: string },
+  experimental?: boolean
+): Karta {
   return {
     apiVersion: 'run.ai/v1alpha1',
     kind: 'Karta',
     metadata: { name },
-    spec: { structureDefinition: { rootComponent: { kind } } },
+    spec: { experimental, structureDefinition: { rootComponent: { kind } } },
   };
 }
 
 const deploymentGVK = { group: 'apps', version: 'v1', kind: 'Deployment' };
+const jobGVK = { group: 'batch', version: 'v1', kind: 'Job' };
+
+beforeEach(() => useKartaConfig.mockReturnValue(undefined));
 
 describe('useKartaDefinitions', () => {
+  it('reacts to the saved experimental setting for catalog and cluster definitions', async () => {
+    const catalogDeployment = karta('catalog-deployment', deploymentGVK, true);
+    const clusterJob = karta('cluster-job', jobGVK, true);
+    listCatalog.mockResolvedValue([catalogDeployment]);
+    useListMock.mockReturnValue([[{ jsonData: clusterJob }], null]);
+
+    const { result, rerender } = renderHook(() => useKartaDefinitions('cluster-a'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.definitions).toEqual([]);
+
+    useKartaConfig.mockReturnValue({ enableExperimental: true });
+    rerender();
+    expect(result.current.definitions).toEqual([
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
+      { karta: clusterJob, origin: 'cluster', rootKind: jobGVK },
+    ]);
+
+    useKartaConfig.mockReturnValue({ enableExperimental: false });
+    rerender();
+    expect(result.current.definitions).toEqual([]);
+  });
+
   // Without this, useList() reads every selected cluster at once, and two
   // clusters each defining Deployment would merge into a single entry.
   it('lists the Karta CRs of the given cluster only', async () => {
@@ -50,7 +81,9 @@ describe('useKartaDefinitions', () => {
     expect(result.current.crdMissing).toBe(true);
     expect(result.current.installed).toBe(false);
     expect(result.current.error).toBeNull();
-    expect(result.current.definitions).toEqual([{ karta: catalogDeployment, origin: 'catalog' }]);
+    expect(result.current.definitions).toEqual([
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
+    ]);
   });
 
   // The catalog alone describes workloads, and cluster CRs only refine it, so
@@ -66,7 +99,7 @@ describe('useKartaDefinitions', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.definitions).toEqual([
-      { karta: catalogDeployment, origin: 'catalog' },
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
     ]);
     // Still unknown whether Karta is installed, which the pending list decides.
     expect(result.current.installed).toBe(false);
@@ -84,7 +117,9 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.installed).toBe(true);
     expect(result.current.crdMissing).toBe(false);
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster' }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
   });
 
   it('keeps the cluster definitions when a refresh fails with a 5xx', async () => {
@@ -99,7 +134,9 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     // The CRs were not deleted, so the workload must not fall back to the
     // catalog definition while the API is briefly unavailable.
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster' }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
     expect(result.current.error).toEqual({ status: 503 });
   });
 
@@ -109,15 +146,14 @@ describe('useKartaDefinitions', () => {
     listCatalog.mockResolvedValue([catalogDeployment]);
     // A dropped connection rejects with a plain Error, so there is no status
     // to classify the failure by.
-    useListMock.mockReturnValue([
-      [{ jsonData: clusterDeployment }],
-      new Error('Failed to fetch'),
-    ]);
+    useListMock.mockReturnValue([[{ jsonData: clusterDeployment }], new Error('Failed to fetch')]);
 
     const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.definitions).toEqual([{ karta: clusterDeployment, origin: 'cluster' }]);
+    expect(result.current.definitions).toEqual([
+      { karta: clusterDeployment, origin: 'cluster', rootKind: deploymentGVK },
+    ]);
     expect(result.current.installed).toBe(true);
   });
 
@@ -131,7 +167,11 @@ describe('useKartaDefinitions', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.crdMissing).toBe(true);
-    expect(result.current.definitions).toEqual([{ karta: catalogDeployment, origin: 'catalog' }]);
+    // The stale list is still served, but it no longer proves the CRD is there.
+    expect(result.current.installed).toBe(false);
+    expect(result.current.definitions).toEqual([
+      { karta: catalogDeployment, origin: 'catalog', rootKind: deploymentGVK },
+    ]);
   });
 
   it('surfaces a non-404 list error instead of silently swallowing it', async () => {
@@ -154,5 +194,76 @@ describe('useKartaDefinitions', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error?.message).toBe('wasm not loaded');
     expect(result.current.definitions).toEqual([]);
+  });
+
+  describe('statusPending', () => {
+    it('is true while the cluster list has neither answered nor failed', async () => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([null, null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.statusPending).toBe(true);
+    });
+
+    it('ends with the list', async () => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([[], null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.statusPending).toBe(false);
+    });
+
+    it.each([
+      ['a missing CRD', { status: 404 }],
+      ['a denied read', { status: 403, message: 'forbidden' }],
+    ])('ends with %s', async (_case, listError) => {
+      listCatalog.mockResolvedValue([]);
+      useListMock.mockReturnValue([null, listError]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.statusPending).toBe(false);
+    });
+
+    // The shared error says nothing about the cluster read, so a consumer that
+    // read it as the end of the wait would stop too early.
+    it('stays true when only the catalog failed', async () => {
+      listCatalog.mockRejectedValue(new Error('catalog unreadable'));
+      useListMock.mockReturnValue([null, null]);
+
+      const { result } = renderHook(() => useKartaDefinitions('cluster-a'));
+      await waitFor(() => expect(result.current.error?.message).toBe('catalog unreadable'));
+
+      expect(result.current.statusPending).toBe(true);
+    });
+  });
+
+  it('reads the catalog again and clears its error when the attempt changes', async () => {
+    listCatalog.mockReset();
+    listCatalog
+      .mockRejectedValueOnce(new Error('engine failed'))
+      .mockResolvedValue([karta('catalog-deployment', deploymentGVK)]);
+    useListMock.mockReturnValue([[], null]);
+
+    const { result, rerender } = renderHook(
+      ({ attempt }) => useKartaDefinitions('cluster-a', attempt),
+      { initialProps: { attempt: 0 } }
+    );
+    await waitFor(() => expect(result.current.error?.message).toBe('engine failed'));
+
+    rerender({ attempt: 0 });
+    expect(listCatalog).toHaveBeenCalledTimes(1);
+
+    rerender({ attempt: 1 });
+    // The rows already shown stay while the catalog is read again.
+    expect(result.current.loading).toBe(false);
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(listCatalog).toHaveBeenCalledTimes(2);
+    expect(result.current.definitions).toHaveLength(1);
   });
 });

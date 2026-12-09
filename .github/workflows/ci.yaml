@@ -42,7 +42,7 @@ jobs:
           make commit-attribution-check
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: 'karta/sdk/go.mod'
           cache: true
@@ -55,9 +55,9 @@ jobs:
             hack/release/go.sum
 
       - name: Install helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.1
+          version: v4.3.2
 
       - name: Cache bin tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -67,6 +67,7 @@ jobs:
             bin/go-licence-detector-*
             bin/golangci-lint-*
             bin/goreleaser-*
+            bin/promtool-*
             bin/setup-envtest-*
             bin/k8s
           key: ${{ runner.os }}-tools-v1-${{ hashFiles('Makefile') }}-${{ hashFiles('karta/sdk/go.mod') }}
@@ -81,6 +82,19 @@ jobs:
         run: |
           build_version="0.0.0-main-${GITHUB_SHA:0:7}"
           make check VERSION="$build_version"
+
+      - name: Select dashboard changes
+        id: dashboard-changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+             ! git diff --quiet "$BASE" HEAD -- dsx-workload-exporter/examples/grafana dsx-workload-exporter/go.mod dsx-workload-exporter/go.sum Makefile .golangci.yml .github/workflows/ci.yaml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test exporter dashboard queries
+        if: steps.dashboard-changes.outputs.run == 'true'
+        run: make test-exporter-dashboard-queries
 
       - name: Lint helm chart
         run: make helm-lint
@@ -113,7 +127,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: 'karta/sdk/go.mod'
           cache: true
@@ -128,7 +142,7 @@ jobs:
           echo "KUBECTL_VERSION=$KUBECTL_VERSION" >> "$GITHUB_ENV"
 
       - name: Install kind and kubectl
-        uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
           version: ${{ env.KIND_VERSION }}
@@ -169,14 +183,95 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: 'karta/sdk/go.mod'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
 
       - name: Build Headlamp plugin
         run: make headlamp-plugin-build
+
+  exporter-e2e:
+    name: Exporter E2E
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select exporter changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+             ! git diff --quiet "$BASE" HEAD -- dsx-workload-exporter karta/sdk docs/catalog charts/karta hack/e2e Makefile .dockerignore .github/workflows/ci.yaml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up Go
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: dsx-workload-exporter/go.mod
+          cache-dependency-path: |
+            dsx-workload-exporter/go.sum
+            karta/sdk/go.sum
+      - name: Install Helm
+        if: steps.changes.outputs.run == 'true'
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - name: Read pinned tool versions
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          . ./hack/e2e/global.env
+          echo "KIND_VERSION=$KIND_VERSION" >> "$GITHUB_ENV"
+          echo "KUBECTL_VERSION=$KUBECTL_VERSION" >> "$GITHUB_ENV"
+      - name: Install Kind and kubectl
+        if: steps.changes.outputs.run == 'true'
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          version: ${{ env.KIND_VERSION }}
+          kubectl_version: ${{ env.KUBECTL_VERSION }}
+      - name: Install and test exporter
+        timeout-minutes: 12
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          started=$SECONDS
+          make exporter-e2e-up
+          make test-exporter-e2e
+          echo "Exporter setup and tests: $((SECONDS - started)) seconds" >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect Kind diagnostics
+        timeout-minutes: 1
+        if: failure() && steps.changes.outputs.run == 'true'
+        env:
+          KUBECONFIG: ${{ github.workspace }}/.artifacts/exporter-e2e/dsx-exporter-e2e/kubeconfig
+        run: |
+          kubectl --request-timeout=10s get pods -A -o wide > .artifacts/exporter-e2e/pods.txt || true
+          kubectl --request-timeout=10s get events -A --sort-by=.lastTimestamp > .artifacts/exporter-e2e/events.txt || true
+          kind export logs .artifacts/exporter-e2e/kind --name dsx-exporter-e2e || true
+      - name: Upload diagnostics
+        if: failure() && steps.changes.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exporter-e2e-artifacts
+          path: |
+            .artifacts/exporter-e2e/**/*.log
+            .artifacts/exporter-e2e/**/*.txt
+            .artifacts/exporter-e2e/kind/
+            .artifacts/exporter-e2e/**/workloads.yaml
+            .artifacts/exporter-e2e/**/kartas.yaml
+          include-hidden-files: true
+      - name: Tear down
+        timeout-minutes: 1
+        if: always() && steps.changes.outputs.run == 'true'
+        run: make exporter-e2e-down

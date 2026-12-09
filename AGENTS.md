@@ -3,7 +3,7 @@
 
 # AGENTS.md - Guide for AI Coding Agents
 
-You are contributing to Karta, an Apache 2.0 open-source Kubernetes project. Stack: Go 1.25, controller-runtime, Helm. Goal: a CRD that lets controllers and platforms inspect, modify, and manage workloads of any type without per-CRD adapters.
+You are contributing to Karta, an Apache 2.0 open-source Kubernetes project. Stack: Go 1.27, controller-runtime, Helm. Goal: a CRD that lets controllers and platforms inspect, modify, and manage workloads of any type without per-CRD adapters.
 
 If you are an AI coding agent (Cursor, Codex, Claude Code, Aider, Continue, Copilot, etc.) opening this repo for the first time, read this file end to end before making changes. For Claude Code, the sibling `CLAUDE.md` imports this file via `@AGENTS.md`.
 
@@ -12,6 +12,7 @@ If you are an AI coding agent (Cursor, Codex, Claude Code, Aider, Continue, Copi
 Always do:
 - Run `make check` before pushing.
 - Sign off commits with `-s` (DCO).
+- Cryptographically sign commits with `-S` using a configured GPG or SSH key.
 - Add SPDX + copyright header to new source and Markdown files.
 - Use Conventional Commits: `feat(scope):`, `fix(scope):`, `refactor(scope):`. Match an existing scope from `git log` when possible.
 - Reference an open GitHub issue in the PR.
@@ -43,7 +44,7 @@ Boundaries for anything touching credentials or security-relevant configuration:
 - Use placeholder values in examples and fixtures. Never paste command output that may embed real cluster endpoints, node names, or internal hostnames.
 - Code that needs a secret reads it from an environment variable or a mounted Kubernetes Secret. Document the variable name, never a value.
 - Do not add new scripts or workflow steps that download and execute unpinned remote code. Pin the exact version, and verify it against the project's published checksums where upstream provides them. The golangci-lint installer the Makefiles invoke is pinned to `GOLANGCI_LINT_VERSION` and follows upstream's recommended install path; hardening it further is welcome as a separate change.
-- Do not weaken webhook TLS or RBAC defaults in the Helm chart to simplify local development. Use the documented certificate modes instead (`docs/Webhook Certificates.md`).
+- Do not weaken webhook TLS or RBAC defaults in the Helm chart to simplify local development. Use the documented certificate modes instead (`docs/configuration/karta-operator/configure-webhook-certificates.md`).
 - A secret committed by mistake is not fixed by a follow-up commit. History must be rewritten and the credential rotated. Report it per `SECURITY.md`.
 
 Good and bad examples:
@@ -66,6 +67,10 @@ For vulnerability handling and disclosure, `SECURITY.md` is authoritative.
 - `charts/` Helm chart (CRDs auto-generated)
 - `docs/` Pre-built Karta definitions and guides
 
+## Documentation
+
+Before you edit, create, or review a page under `docs/`, read [docs/AGENTS.md](docs/AGENTS.md).
+
 ## Build, Test, Lint
 
 One `Makefile` at the repository root is the only one in the repo; there is no per-component Makefile. Use it to build, test, lint, and generate code. `make help` lists everything.
@@ -73,7 +78,7 @@ One `Makefile` at the repository root is the only one in the repo; there is no p
 `make check` is the full Go presubmit and CI runs it verbatim, but CI also runs `helm-lint`, `helm-validate`, `image-lock-verify`, `image-lock-test` and `lint-shell`, so a green `check` alone does not guarantee a green CI. `check` needs `helm` on the PATH for the chart admission tests. `lint` is read-only; `fmt` and the per-component `fmt-*` targets are the only ones that rewrite files. For a single test use `go test` inside the module's directory.
 
 The library is the `karta/sdk/` module, and there is no `go.work`. `cli`, `operator`,
-`karta-wasm`, `test/e2e`, and `docs/examples` require it at `v0.0.0` with a
+`karta-wasm`, `test/e2e`, and the Go tutorials under `docs/tutorials/` require it at `v0.0.0` with a
 relative `replace`, so each module builds against the library in the same
 checkout. Run Go commands from a module's directory. The root `go.mod` is a
 deprecation stub for the library's old path: it has no packages, and nothing may
@@ -107,6 +112,11 @@ recipe, so a workspace would change what you build locally but not what CI build
 
 Commit messages follow Conventional Commits v1.0.0 with a DCO sign-off (`git commit -s`, real name required). The format, allowed types, and scope conventions are documented in `CONTRIBUTING.md` under Commit Messages; that section is the single source of truth. Do not restate the format here.
 
+Each commit also requires a cryptographic signature, which proves that the signing key signed the commit.
+Use `git commit -s -S` to include both the DCO sign-off and the signature.
+Follow [Commit signing](CONTRIBUTING.md#commit-signing) for key setup and GitHub verification guidance.
+Only rewrite commits or force-push when the contributor explicitly requests it.
+
 Use the PR template at `.github/PULL_REQUEST_TEMPLATE.md`. Required: link to an open issue, run `make check`, add or update tests (or explain why none).
 
 ## SPDX Headers
@@ -117,12 +127,14 @@ Exception: a Markdown file whose only content is an `@` import directive (for ex
 
 ## Third-Party Dependencies
 
-Allowed licenses: MIT, BSD-2/3, Apache 2.0, ISC. Disallowed: GPL, LGPL, AGPL, any copyleft. After adding a module:
+Allowed licenses: MIT, BSD-2/3, Apache 2.0, ISC. Disallowed: GPL, LGPL, AGPL, any copyleft. After adding a Go module:
 
 1. `make generate-licenses` to refresh `NOTICE` and `THIRD_PARTY_LICENSES`.
 2. Name the dependency and version in the commit body.
 
 `go-licenses` runs in `make validate` and CI. License drift fails the build.
+
+`NOTICE` and `THIRD_PARTY_LICENSES` list Go modules only. For an npm dependency of `headlamp-plugin/`, check the license against the allowed list above, and name the package, its version and the change in the production bundle size in the PR description and the commit body.
 
 ## Tests
 

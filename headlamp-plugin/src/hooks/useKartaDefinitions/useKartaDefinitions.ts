@@ -2,18 +2,32 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { useEffect, useState } from 'react';
-import { Definition, KartaCR, mergeDefinitions } from '../../lib/karta/definitions';
+import { useKartaConfig } from '../../config';
+import {
+  Definition,
+  KartaCR,
+  listDefinitions,
+  ListedDefinition,
+  mergeDefinitions,
+} from '../../lib/karta/definitions';
 import { Karta } from '../../lib/karta/karta.types';
 import { listCatalog } from '../../lib/karta/kartaUtil';
 
 export interface UseKartaDefinitionsResult {
+  // What workloads are read through: one definition per root kind.
   definitions: Definition[];
+  // Every definition with its status, including the ones `definitions` hides.
+  listed: ListedDefinition[];
   installed: boolean;
   crdMissing: boolean;
   // Whether definitions are usable at all. The catalog alone satisfies that:
   // cluster CRs refine it, so waiting on them would block what is already
   // usable, and an unreachable cluster held the table for 7.3s that way.
   loading: boolean;
+  // True until the cluster's own list has answered or failed. The catalog is
+  // usable before then, but its definitions read as active only because the
+  // cluster CRs that could override them have not arrived.
+  statusPending: boolean;
   error: Error | null;
 }
 
@@ -23,6 +37,7 @@ export interface UseKartaDefinitionsResult {
 // clusters each defining Deployment would collapse into one entry, leaving a
 // workload liable to be read through the other cluster's definition.
 export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefinitionsResult {
+  const enableExperimental = useKartaConfig()?.enableExperimental === true;
   const [catalog, setCatalog] = useState<Karta[]>([]);
   const [catalogError, setCatalogError] = useState<Error | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -71,10 +86,12 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
   const installed = clusterKartas !== null && !crdMissing;
 
   return {
-    definitions: mergeDefinitions(catalog, clusterDefinitions),
+    definitions: mergeDefinitions(catalog, clusterDefinitions, enableExperimental),
+    listed: listDefinitions(catalog, clusterDefinitions, enableExperimental),
     installed,
     crdMissing,
     loading: catalogLoading,
+    statusPending: clusterKartas === null && !clusterError,
     error: catalogError ?? (clusterError && !crdMissing ? clusterError : null),
   };
 }

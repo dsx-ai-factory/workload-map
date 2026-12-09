@@ -11,6 +11,11 @@ interface ClusterPlan {
   warning?: Error | null;
   kinds?: string[];
   failing?: string[];
+  // Kinds that report rows and an error together, as a list does when one
+  // namespace is readable and another is forbidden.
+  partial?: string[];
+  // Kinds whose list failed and then recovered.
+  recovered?: string[];
   pending?: string[];
   discoveryFailures?: Record<string, Error>;
 }
@@ -53,6 +58,13 @@ vi.mock('./ClusterFetcher/ClusterFetcher', () => ({
       for (const kind of kinds) {
         if (plan.failing?.includes(kind)) {
           onError(cluster, kind, new Error(`${kind} failed to list`));
+        } else if (plan.partial?.includes(kind)) {
+          onRows(cluster, kind, [{ id: `${cluster}/${kind}`, name: kind }]);
+          onError(cluster, kind, new Error(`${kind} forbidden in team-b`));
+        } else if (plan.recovered?.includes(kind)) {
+          onError(cluster, kind, new Error(`${kind} failed to list`));
+          onError(cluster, kind, null);
+          onRows(cluster, kind, [{ id: `${cluster}/${kind}`, name: kind }]);
         } else if (!plan.pending?.includes(kind)) {
           onRows(cluster, kind, [{ id: `${cluster}/${kind}`, name: kind }]);
         }
@@ -197,6 +209,31 @@ describe('useWorkloadRows', () => {
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
   });
 
+  // Receiving some rows does not mean every namespace succeeded, so the rows
+  // stay in the table and the error is reported beside them.
+  it('keeps the rows of a kind that listed one namespace and failed another', async () => {
+    plans['cluster-a'] = { kinds: ['deployment'], partial: ['deployment'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
+    expect(harness.current.errorsByKind['cluster-a/deployment']?.message).toBe(
+      'deployment forbidden in team-b'
+    );
+    expect(harness.current.error).toBeNull();
+  });
+
+  it('drops a kind error once the fetcher reports the list recovered', async () => {
+    plans['cluster-a'] = { kinds: ['deployment'], recovered: ['deployment'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
+    expect(harness.current.errorsByKind).toEqual({});
+  });
+
   it('reports a kind whose group discovery failed, naming its cluster', async () => {
     plans['cluster-a'] = {
       kinds: ['deployment'],
@@ -210,6 +247,53 @@ describe('useWorkloadRows', () => {
       'discovery failed for ray.io/v1'
     );
     expect(harness.current.error).toBeNull();
+  });
+
+  // A context name can hold a newline (the URL carries it as %0A). Splitting
+  // the selection on one started a fetcher for each half, for clusters that do
+  // not exist.
+  it('starts one fetcher for a context whose name contains a newline', async () => {
+    clustersRef.current = ['west\nblue'];
+    plans['west\nblue'] = { kinds: ['deployment'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    const fetchers = harness.current.fetchers as { props: { cluster: string } }[];
+    expect(fetchers.map(fetcher => fetcher.props.cluster)).toEqual(['west\nblue']);
+    expect(harness.current.rows).toEqual([{ id: 'west\nblue/deployment', name: 'deployment' }]);
+  });
+
+  // Cluster names are kubeconfig context names the user chose, so they can
+  // collide with Object.prototype members.
+  it('loads a cluster whose name is an Object.prototype member', async () => {
+    clustersRef.current = ['constructor', 'toString'];
+    plans['constructor'] = { kinds: ['deployment'] };
+    plans['toString'] = { kinds: [], error: new Error('toString unreachable') };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(harness.current.rows).toEqual([{ id: 'constructor/deployment', name: 'deployment' }]);
+    expect(harness.current.errorsByCluster['toString']?.message).toBe('toString unreachable');
+    expect(harness.current.errorsByCluster['constructor']).toBeUndefined();
+    expect(harness.current.warningsByCluster['constructor']).toBeUndefined();
+  });
+
+  it('reports the error of a cluster named __proto__', async () => {
+    clustersRef.current = ['__proto__'];
+    Object.defineProperty(plans, '__proto__', {
+      value: { kinds: [], error: new Error('proto unreachable') },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(Object.keys(harness.current.errorsByCluster)).toEqual(['__proto__']);
+    expect(harness.current.error?.message).toBe('proto unreachable');
   });
 
   // useSelectedClusters is empty unless clusters are explicitly selected,
@@ -323,7 +407,7 @@ describe('useWorkloadRows', () => {
 
     // Called again with a new attempt, which is what re-runs the load.
     expect(useKartaWasm.mock.calls.length).toBeGreaterThan(attemptsBefore);
-    expect(useKartaWasm.mock.calls.at(-1)?.[0]).toBe(1);
+    expect(useKartaWasm.mock.calls.slice(-1)[0]?.[0]).toBe(1);
   });
 
   // listCatalog reads through the engine, so a failed load knocks out every

@@ -10,10 +10,14 @@ export interface WorkloadRow {
   cluster: string;
   kind: string;
   apiGroup: string;
+  version: string;
   creationTimestamp: string;
 
   // Karta-normalized phases, in no guaranteed order.
   phases: string[];
+  // Set when the status could not be evaluated, in which case phases is empty
+  // rather than holding the last known result.
+  statusError?: string;
 
   componentsCount: number;
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -29,11 +30,22 @@ type resourceWatch struct {
 	err         error
 	objects     map[objectKey]struct{}
 	cancel      context.CancelFunc
+	// applied is when Replace last finished applying a snapshot. The reflector times
+	// a streaming list's live watch from there, not from its end bookmark.
+	applied time.Time
 }
 type reflectorStore struct {
 	controller *controllerState
 	watch      *resourceWatch
 }
+
+// shortWatch matches the reflector's VeryShortWatchError threshold.
+const shortWatch = time.Second
+
+var (
+	errShortWatch         = errors.New("watch closed before delivering any event")
+	errIncompleteSnapshot = errors.New("watch closed before its initial snapshot completed")
+)
 
 func (r *controllerState) syncWatches(ctx context.Context) error {
 	if r.config.NamespaceSelector != nil {
@@ -41,7 +53,8 @@ func (r *controllerState) syncWatches(ctx context.Context) error {
 			return err
 		}
 	}
-	requests, preparationErr := r.prepareWatchRequests()
+	r.reader.resetMapperIfNeeded(ctx)
+	requests, preparationErr := r.prepareWatchRequests(ctx)
 	if requests == nil {
 		return preparationErr
 	}
@@ -57,13 +70,57 @@ func (r *controllerState) syncWatches(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Prepare definitions before locking state, then commit source changes together.
-// REST mapping and watch startup run after the lock is released.
-func (r *controllerState) prepareWatchRequests() ([]discovery.WatchRequest, error) {
+// prepareWatchRequests confirms API absence before committing source changes together.
+// API discovery runs before the lock; watch startup runs after it.
+func (r *controllerState) prepareWatchRequests(ctx context.Context) ([]discovery.WatchRequest, error) {
 	definitions, sourceErr := r.prepareDefinitions()
+	if sourceErr != nil {
+		r.stateMu.RLock()
+		definitions = r.selectedDefinitions
+		r.stateMu.RUnlock()
+	}
+	absentKinds := map[schema.GroupVersionKind]bool{}
+	var absentErr error
+	var resources []*metav1.APIResourceList
+	var discoveryErr error
+	discoveryChecked := false
+	for _, selection := range definitions {
+		if selection.GVK.Version == "" || selection.GVK.Kind == "" || selection.Explicit || r.requiredWatch(selection.GVK) {
+			continue
+		}
+		if _, err := r.reader.restMapping(ctx, selection.GVK); meta.IsNoMatchError(err) {
+			// A mapper can omit resources after partial discovery. Confirm with
+			// a complete resource list before removing accepted state.
+			if !discoveryChecked {
+				discoveryChecked = true
+				resources, discoveryErr = r.reader.apiResources(ctx)
+			}
+			absentErr = errors.Join(absentErr, err, discoveryErr)
+			if discoveryErr != nil {
+				continue
+			}
+			installed := false
+			for _, list := range resources {
+				gv, parseErr := schema.ParseGroupVersion(list.GroupVersion)
+				if parseErr != nil {
+					discoveryErr = parseErr
+					break
+				}
+				for _, resource := range list.APIResources {
+					if gv.Group == selection.GVK.Group && resource.Kind == selection.GVK.Kind {
+						installed = true
+					}
+				}
+			}
+			if !installed && discoveryErr == nil {
+				absentKinds[selection.GVK] = true
+			}
+		}
+	}
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
 	definitionErr := r.refreshDefinitions(definitions, sourceErr)
+	r.absentKinds = absentKinds
 	if r.config.NamespaceSelector != nil {
 		namespaceWatchReady := false
 		admittedNamespaces := map[string]bool{}
@@ -95,16 +152,16 @@ func (r *controllerState) prepareWatchRequests() ([]discovery.WatchRequest, erro
 	}
 	kinds := map[schema.GroupVersionKind]bool{podGVK: true}
 	for _, selection := range r.selectedDefinitions {
-		if selection.GVK.Version != "" && selection.GVK.Kind != "" {
+		if selection.GVK.Version != "" && selection.GVK.Kind != "" && !absentKinds[selection.GVK] {
 			kinds[selection.GVK] = true
 		}
 	}
 	for _, gvk := range r.config.RequiredKinds {
 		kinds[gvk] = true
 	}
-	// Sources encountered during traversal live for the admitted namespace's lifetime.
+	// Sources live while their API and namespace remain available.
 	for key, w := range r.watches {
-		if key.Namespace != "" && !r.scopes[key.Namespace] {
+		if absentKinds[w.gvk] || (key.Namespace != "" && !r.scopes[key.Namespace]) {
 			r.retireWatch(w)
 			if replacement := r.replacements[key]; replacement != nil {
 				replacement.cancel()
@@ -113,9 +170,19 @@ func (r *controllerState) prepareWatchRequests() ([]discovery.WatchRequest, erro
 		}
 	}
 	for request := range r.watchFailures {
-		if request.Namespace != "" && !r.scopes[request.Namespace] {
+		if absentKinds[request.GVK] || (request.Namespace != "" && !r.scopes[request.Namespace]) {
 			delete(r.watchFailures, request)
 			r.deps.Publications.RemoveDiscoveryFailure(sourceFailureUID(request.GVK, request.Namespace))
+		}
+	}
+	for uid, root := range r.roots {
+		if absentKinds[root.ref.GVK] {
+			r.removeRoot(uid)
+		}
+	}
+	for key := range r.selectedObjectRoots {
+		if absentKinds[key.Object.GVK] {
+			r.removeSelectedObjectMembership(key)
 		}
 	}
 	requests := make([]discovery.WatchRequest, 0, len(kinds)*len(scopes))
@@ -124,7 +191,7 @@ func (r *controllerState) prepareWatchRequests() ([]discovery.WatchRequest, erro
 			requests = append(requests, discovery.WatchRequest{GVK: gvk, Namespace: namespace})
 		}
 	}
-	return requests, definitionErr
+	return requests, errors.Join(definitionErr, absentErr)
 }
 
 func (r *controllerState) ensureWatch(ctx context.Context, gvk schema.GroupVersionKind, namespace string, metadataOnly bool) (watchKey, error) {
@@ -208,7 +275,6 @@ func (r *controllerState) updateWatchHealth(w *resourceWatch, err error) {
 	if !r.isTrackedWatch(w) {
 		return
 	}
-	recovered := w.err != nil && err == nil
 	w.err = err
 	if r.watches[w.key] == w {
 		r.sources[w.key] = cacheSource{gvk: w.gvk, hasFullObject: w.full, synced: w.ready, err: err}
@@ -216,14 +282,12 @@ func (r *controllerState) updateWatchHealth(w *resourceWatch, err error) {
 	if r.replacements[w.key] == nil || r.replacements[w.key] == w {
 		r.deps.Publications.SetSourceHealth(w.key, store.SourceHealth{GVK: w.gvk, Synced: w.ready, Error: failureReason(err)})
 	}
-	if recovered {
-		r.enqueueScopeRefresh(w.key.Namespace)
-		for uid := range r.roots {
-			r.workloadQueue.Add(workloadJobKey{RootUID: uid})
-		}
-	}
+	// A recovery queues no work. Saved results check source health when they are read,
+	// failed jobs retry through their workqueue, and a relist refreshes its scope in Replace.
 	if w.gvk == namespaceGVK {
 		r.watchSyncQueue.Add("sources")
+	} else if apierrors.IsNotFound(err) {
+		r.watchSyncQueue.AddAfter("sources", mapperResetInterval)
 	}
 }
 
@@ -297,17 +361,40 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 	if needsDynamicWatch {
 		stream, err = r.reader.clients.Dynamic.Resource(w.key.Resource).Namespace(w.key.Namespace).Watch(ctx, options)
 	}
+	var first *watch.Event
+	if err == nil {
+		first, err = peekWatchStart(stream)
+	}
 	r.recordWatchStart(ctx, w, options, err)
 	if err != nil {
 		return nil, err
 	}
 	events := make(chan watch.Event)
 	monitored := watch.NewProxyWatcher(events)
+	started := time.Now()
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
 		defer close(events)
 		defer stream.Stop()
+		received := false
+		streaming := options.SendInitialEvents != nil && *options.SendInitialEvents
+		snapshotPending := streaming
+		// A streaming list ends its snapshot with the initial-events-end bookmark.
+		// Snapshot events are not live activity, so they do not count as received.
+		observe := func(event watch.Event) {
+			if isInitialEventsEnd(event) {
+				received, snapshotPending = false, false
+				return
+			}
+			received = true
+		}
+		if first != nil {
+			if !r.forwardWatchEvent(ctx, w, *first, events, monitored.StopChan()) {
+				return
+			}
+			observe(*first)
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -316,32 +403,95 @@ func (r *controllerState) watchResource(ctx context.Context, w *resourceWatch, o
 				return
 			case event, ok := <-stream.ResultChan():
 				if !ok {
-					if ctx.Err() == nil && !monitored.Stopping() {
-						r.setWatchHealth(w, errors.New("watch closed"))
-					}
-					return
-				}
-				if event.Type == watch.Error {
-					r.setWatchHealth(w, apierrors.FromObject(event.Object))
-				} else {
-					object, conversionErr := prepareWatchObject(event.Object, w.gvk, w.full)
-					if conversionErr != nil {
-						r.setWatchHealth(w, conversionErr)
+					// Read the clock before any lock: time spent waiting for stateMu is not
+					// time the watch was open.
+					closed := time.Now()
+					if ctx.Err() != nil || monitored.Stopping() {
 						return
 					}
-					event.Object = object
-				}
-				select {
-				case <-ctx.Done():
+					// The reflector discards a streaming list that ends before its bookmark and
+					// keeps the old cache, whatever the stream delivered or how long it lasted.
+					if snapshotPending {
+						r.setWatchHealth(w, errIncompleteSnapshot)
+						return
+					}
+					// The server ends watches routinely after minutes, and the reflector resumes or
+					// relists. An end within shortWatch without events is a failed connection, as in
+					// client-go's VeryShortWatchError. After a streaming list the reflector starts
+					// that clock once Replace returns, so an end while Replace still runs is short too.
+					if !received && r.isShortWatch(w, streaming, started, closed) {
+						r.setWatchHealth(w, errShortWatch)
+					}
 					return
-				case <-monitored.StopChan():
-					return
-				case events <- event:
 				}
+				if !r.forwardWatchEvent(ctx, w, event, events, monitored.StopChan()) {
+					return
+				}
+				observe(event)
 			}
 		}
 	}()
 	return monitored, nil
+}
+
+// isShortWatch reports whether a watch that ended at closed, without live events,
+// ended within shortWatch of the point the reflector times it from. A Replace that
+// finishes after closed leaves a negative duration, so it counts as short.
+func (r *controllerState) isShortWatch(w *resourceWatch, streaming bool, started, closed time.Time) bool {
+	if !streaming {
+		return closed.Sub(started) < shortWatch
+	}
+	r.stateMu.RLock()
+	defer r.stateMu.RUnlock()
+	return w.applied.Before(started) || closed.Sub(w.applied) < shortWatch
+}
+
+// peekWatchStart treats an already closed watch as a failed start: client-go returns
+// one, with no error, after some connection failures. A waiting event is consumed,
+// so the caller must forward it.
+func peekWatchStart(stream watch.Interface) (*watch.Event, error) {
+	select {
+	case event, ok := <-stream.ResultChan():
+		if !ok {
+			stream.Stop()
+			return nil, errShortWatch
+		}
+		return &event, nil
+	default:
+		return nil, nil
+	}
+}
+
+// isInitialEventsEnd reports the bookmark that ends the initial events of a streaming list.
+func isInitialEventsEnd(event watch.Event) bool {
+	if event.Type != watch.Bookmark {
+		return false
+	}
+	object, err := meta.Accessor(event.Object)
+	return err == nil && object.GetAnnotations()[metav1.InitialEventsAnnotationKey] == "true"
+}
+
+// forwardWatchEvent returns false when the stream must end. An error event is still
+// forwarded after it marks the source unhealthy: the reflector ends the watch on it.
+func (r *controllerState) forwardWatchEvent(ctx context.Context, w *resourceWatch, event watch.Event, events chan<- watch.Event, stop <-chan struct{}) bool {
+	if event.Type == watch.Error {
+		r.setWatchHealth(w, apierrors.FromObject(event.Object))
+	} else {
+		object, err := prepareWatchObject(event.Object, w.gvk, w.full)
+		if err != nil {
+			r.setWatchHealth(w, err)
+			return false
+		}
+		event.Object = object
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-stop:
+		return false
+	case events <- event:
+		return true
+	}
 }
 
 func (r *controllerState) recordWatchStart(ctx context.Context, w *resourceWatch, options metav1.ListOptions, err error) {
@@ -423,7 +573,15 @@ func (s *reflectorStore) Replace(values []any, _ string) error {
 		r.queueObjectChange(old, object)
 	}
 	w.ready = true
-	r.updateWatchHealth(w, nil)
+	defer func() { w.applied = time.Now() }()
+	// A streaming list delivers its snapshot on the watch stream, and the reflector
+	// applies it after that stream may already have failed. The snapshot keeps that
+	// failure; the next watch start reports the recovery.
+	var healthErr error
+	if errors.Is(w.err, errShortWatch) {
+		healthErr = w.err
+	}
+	r.updateWatchHealth(w, healthErr)
 	r.enqueueScopeRefresh(w.key.Namespace)
 	return nil
 }
@@ -488,6 +646,22 @@ func (r *controllerState) queueObjectChange(old, current *unstructured.Unstructu
 		object = old
 	}
 	gvk := object.GroupVersionKind()
+	if gvk == r.associationTarget {
+		for _, target := range []*unstructured.Unstructured{old, current} {
+			if target == nil {
+				continue
+			}
+			for _, owner := range target.GetOwnerReferences() {
+				if owner.APIVersion != "v1" || owner.Kind != "Pod" || owner.Name == "" || owner.UID == "" {
+					continue
+				}
+				pod := r.objects[objectKey{GVK: podGVK, Namespace: target.GetNamespace(), Name: owner.Name}].object
+				if pod != nil && pod.GetUID() == owner.UID {
+					r.enqueuePod(pod)
+				}
+			}
+		}
+	}
 	if gvk == namespaceGVK && r.config.NamespaceSelector != nil {
 		r.watchSyncQueue.Add("sources")
 	}
@@ -522,10 +696,16 @@ func (r *controllerState) queueObjectChange(old, current *unstructured.Unstructu
 			}
 		}
 	}
-	objectMembershipChanged := old != nil && current != nil && r.objectSelector.Matches(labelsFor(old)) != r.objectSelector.Matches(labelsFor(current))
-	ancestorOwnershipChanged := ownershipChanged && ancestor
-	if ancestorOwnershipChanged || objectMembershipChanged {
+	objectMembershipChanged := old != nil && current != nil && r.isObjectSelected(old) != r.isObjectSelected(current)
+	// An owner change or deletion of an existing object reroutes everything below it,
+	// and nothing records those descendants, so the namespace is rescanned. Their own
+	// events can arrive later from other watches. A created object can only complete
+	// chains that stopped at it, so only the jobs waiting for it are requeued.
+	switch {
+	case objectMembershipChanged || (ancestor && ownershipChanged && old != nil):
 		r.enqueueScopeRefresh(object.GetNamespace())
+	case current != nil && ownershipChanged:
+		r.enqueueOwnerWaiters(current.GetUID())
 	}
 }
 

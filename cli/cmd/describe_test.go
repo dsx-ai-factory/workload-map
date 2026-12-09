@@ -492,6 +492,26 @@ func TestDescribeFileModeNeedsNoCluster(t *testing.T) {
 	}
 }
 
+func TestDescribeFileModeCatalogOnly(t *testing.T) {
+	isolateConfig(t)
+	restore := clusterAccess
+	clusterAccess = func() genericclioptions.RESTClientGetter {
+		t.Fatal("catalog-only file mode must not load cluster access")
+		return nil
+	}
+	t.Cleanup(func() { clusterAccess = restore })
+
+	out, errOut, code := runDescribeCmd(t, "-f", writeManifest(t, jobSetManifest), "--catalog-only")
+	if code != 0 || errOut != "" || !strings.Contains(out, "JobSet/preprocess") {
+		t.Fatalf("exit %d, stdout %s, stderr %s", code, out, errOut)
+	}
+
+	_, errOut, code = runDescribeCmd(t, "jobsets/preprocess", "--catalog-only")
+	if code != ExitUsage || !strings.Contains(errOut, "--catalog-only requires --file") {
+		t.Fatalf("expected usage error, got exit %d, stderr %s", code, errOut)
+	}
+}
+
 func TestDescribeFileModeReadsStdin(t *testing.T) {
 	noCluster(t)
 
@@ -720,7 +740,7 @@ func TestDescribeStructuredNoDefinitionNamesTheTypeToken(t *testing.T) {
 func TestDescribeEmptyDefinitionSetEmitsNoPayload(t *testing.T) {
 	describeCluster(t)
 	restore := loadDefinitions
-	loadDefinitions = func(context.Context, genericclioptions.RESTClientGetter) (*definitions.Resolver, []definitions.Warning) {
+	loadDefinitions = func(context.Context, genericclioptions.RESTClientGetter, bool) (*definitions.Resolver, []definitions.Warning) {
 		return definitions.New(nil, nil), nil
 	}
 	t.Cleanup(func() { loadDefinitions = restore })

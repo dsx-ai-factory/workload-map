@@ -45,6 +45,13 @@ func TestOperatorGroups(t *testing.T) {
 		t.Fatal("checker has no operator inventory")
 	}
 	want := strings.Fields(string(match[1]))
+	for _, manual := range []string{"kueue", "argo-rollouts", "openkruise", "volcano"} {
+		i := slices.Index(want, manual)
+		if i < 0 {
+			t.Fatalf("checker inventory missing manually recorded group %q", manual)
+		}
+		want = slices.Delete(want, i, i+1)
+	}
 	got, err := operatorGroups("all")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("operatorGroups(all) = %v, %v; want %v, nil", got, err, want)

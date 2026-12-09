@@ -38,7 +38,7 @@ The plugin adds three views for v1:
 | View            | Route                                      | Description                                                                                                            |
 | --------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Workloads       | `/karta/workloads`                         | Unified table across all Karta-described kinds: Name, Kind, Namespace, Status chips, Age                               |
-| Workload Detail | `/karta/workloads/:gvk/:namespace/:name` | Header with status chips, vitals tiles (pods, GPUs, CPU, memory, runtime), interactive flow graph, flat resource table |
+| Workload Detail | `/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name` | Header with status chips, vitals tiles (pods, GPUs, CPU, memory, runtime), interactive flow graph, flat resource table |
 | Definitions     | `/karta/definitions`                       | Karta CRs table: Name, Workload Kind, Components, Instances (live count), Ready (operator condition), Age              |
 
 
@@ -135,7 +135,7 @@ headlamp-plugin/
     ├── lib/
     │   └── engine.ts                 # WASM module loader & bindings
     ├── components/
-    │   ├── StatusPhaseChips/
+    │   ├── dataTable/                # shared table pieces (StatusCell, InstancesCell, filters)
     │   ├── workloads/                # R1 — unified workloads table
     │   ├── workload-detail/          # R2 — detail page (flow graph, vitals, resource table)
     │   └── definitions/              # R5 — definitions view
@@ -160,7 +160,7 @@ A single table showing all live workload instances across all Karta-described ki
   1. **Karta installed** — kinds are discovered from the `kartas.run.ai` CRs in the cluster and merged with the embedded catalog bundled in the WASM engine (see 4.1's merge behavior).
   2. **Karta not installed** — kinds are discovered from the embedded catalog (`docs/catalog/`) bundled in the WASM engine.
   In both cases, workload instances are fetched via `useList()` from `@kinvolk/headlamp-plugin`, one call per kind, and rendered using MUI `Table`.
-- **Status chips** — evaluated by calling `EvaluatePhases()` from the WASM engine (`pkg/status`), rendered as `StatusPhaseChips` component.
+- Status chips: evaluated by calling `EvaluatePhases()` from the WASM engine (`pkg/status`), rendered with the shared `StatusCell`.
 - **Hook isolation** — since the number of kinds is data-driven, a dedicated `<KindFetcher>` child component is rendered per kind, each owning exactly one `useList()` call (satisfies React's Rules of Hooks).
 - **Built-in kind resolution** — native Kubernetes kinds (batch/v1 Job, apps/v1 Deployment, v1 Pod) are not displayed. Only Karta-described kinds are shown.
 
@@ -168,9 +168,9 @@ A single table showing all live workload instances across all Karta-described ki
 
 ### 4.4 R2 — Workload Detail Page
 
-A detail page for a single workload, reached from the workloads table at `/karta/workloads/:gvk/:namespace/:name`. Composed of four parts:
+A detail page for a single workload, reached from the workloads table at `/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name`. An empty group or namespace is written as `_`. When Headlamp's detail drawer is enabled, the same view opens in the drawer instead of navigating. The header links to the native resource page (only for a user who may `get` the workload), to the YAML view, and to the map with the workload namespace (only for kinds the map shows by default). Composed of four parts:
 
-- **Header** — kind icon, name, namespace, status chips, age. Workload object fetched via `useGet()` from `@kinvolk/headlamp-plugin`; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
+- **Header** — kind icon, name, namespace, status chips, age. Workload object read with a list filtered by name and polled every 10 seconds, because a watch never recovers from an expired resource version, so a delete and re-create shows within one interval; it needs `list` permission and the namespace must be allowed on the cluster; a failed refresh keeps the last state under a stale-data warning, except access denied, which replaces the view; status chips evaluated via `EvaluatePhases()` from the WASM engine (`pkg/status`).
 - **Vitals tiles** — pods (with per-component breakdown), GPUs, CPU, memory, runtime:
   1. **Pod counts and ready rollups** — computed via `AttributePods()` and `RollupReadyCounts()` from the WASM engine (`pkg/resource`).
   2. **Resource usage (CPU, memory, GPU)** — fetched from `metrics.k8s.io` via `useList()`. Tiles show `n/a` when metrics-server is absent — never 0.
@@ -179,23 +179,44 @@ A detail page for a single workload, reached from the workloads table at `/karta
 
 ![Workload detail page](workload-details-page.png)
 
-### 4.5 R5 — Definitions View
+### 4.5 R5 - Definitions View
 
-A table listing all Karta CRs in the cluster, giving users visibility into which workload kinds are defined and their live instance counts.
+A table listing every Karta definition that applies to the selected clusters, giving users visibility into which workload kinds are defined and their live instance counts. Each definition is one row per cluster.
 
-**Columns:** Name · Workload Kind · Components · Instances (live count) · Ready · Age
+Columns: Name, Workload Kind, Components, Instances (live count), Ready, Age. Two more appear when they apply: Origin (catalog or cluster) when at least one selected cluster has the Karta CRD, and Cluster when more than one cluster is selected. Ready is hidden when no selected cluster has the CRD. In that case every row is a catalog row, so the Origin column would repeat one value. The page says it once instead, in a line above the table: "Showing definitions from the embedded catalog".
 
-- **Karta CRs list:**
-  1. **Karta installed** — fetched via `useList()` from `@kinvolk/headlamp-plugin` for the `kartas.run.ai` CRD, rendered using MUI `Table`.
-  2. **Karta not installed** — definitions are sourced from the embedded catalog (`docs/catalog/`) and displayed with a "source: embedded catalog" label to make it clear they are not cluster CRs.
-- **Components column** — parsed directly from the Karta CR spec (no engine call needed).
-- **Instances (live count)** — for each Karta CR, a nested `<InstancesCell>` child component calls `useList()` for that workload kind and returns the live count. Uses the same two-component hook pattern as R1 to satisfy React's Rules of Hooks.
-- **Ready** — operator condition chip read from the Karta CR status, rendered as a `StatusPhaseChips` component. Three states: green when the operator is running and the condition is Ready; red with a reason + message tooltip when the condition is not Ready; grey "Unknown" with an "operator may not be running" hint when no status condition is present on the CR. The Karta operator is not required for cluster support — the plugin uses this condition when present, never requires it.
-- **Error states** — RBAC failure and CRD missing are shown as distinct states, visually different from each other and from zero instances. RBAC failure is an error state (something is wrong). CRD missing is an informational state — expected when using catalog-embedded definitions on a cluster where that workload CRD has not been installed yet (e.g. no operator deployed it); it is not treated as a failure.
+- Definitions list:
+  1. Cluster definitions: the Karta CRs of the cluster, fetched via `useList()` from `@kinvolk/headlamp-plugin` for the `kartas.run.ai` CRD.
+  2. Catalog definitions: the embedded catalog (`docs/catalog/`) is always listed, whether or not the CRD is installed. A catalog definition and a cluster definition for the same workload kind are both shown. The Origin column tells them apart. When no selected cluster has the CRD, the Origin column is hidden and a line above the table states that the definitions come from the embedded catalog.
+- Components column: parsed directly from the Karta definition spec (no engine call needed).
+- Instances (live count): the number of root workloads of the definition's kind.
+  - Discovery (`/apis`) tells which group/versions the cluster serves and supplies the plural name and scope of each kind.
+  - A nested `InstancesCell` child component per row calls `useList()` for that kind. It leaves out objects a controller owns.
+  - It uses the same two-component hook pattern as R1 to satisfy React's Rules of Hooks.
+  - The list refreshes once a minute and opens no watch.
+  - A row settles as soon as its own group/version has answered.
+  - Cell states: loading dots, the count, and "Error" when discovery or the list failed.
+  - "Not authorized" (HTTP 403 on API discovery) is informational.
+  - A dash with a tooltip means the count is not a cluster total. It is HTTP 403 on the instance list, or a namespace restriction on the cluster that limits the list to some namespaces or leaves nothing to list.
+  - An info icon means the workload CRD is not installed.
+  - An info icon in place of the count means another definition overrides this one.
+- Ready: read from the Ready condition of the Karta CR status and rendered with `StatusCell`.
+  - Ready.
+  - Not Ready: red, with a reason and message tooltip.
+  - Pending: the operator has not yet observed the latest spec generation.
+  - Unknown: no condition on the CR, so the operator may not be running.
+  - N/A for catalog definitions. They are not CRs and no operator reports on them. They read N/A as plain text with no color and no border, whether or not an operator is installed or the cluster answers.
+  - The Karta operator is not required for cluster support. The plugin uses the condition when present and never requires it.
+- Error states:
+  - A 403 is informational, not a fault.
+  - Other failures show a warning alert per cluster ("Partial results for cluster X" or "Unable to count instances on cluster X").
+  - The rows that did load stay visible.
+  - A Retry button reloads only the clusters that failed. The others keep their rows.
+  - A missing CRD is informational. It is expected when only catalog definitions are in use, and it is not treated as a failure.
 
 ### 4.6 Multi-cluster
 
-The plugin operates per-cluster — each cluster has its own Karta CRs, workload instances, and engine state. No cross-cluster aggregation is in scope for v1.
+The plugin operates per-cluster. Each cluster has its own Karta CRs, workload instances, and engine state. The Definitions view lists the definitions of every selected cluster, one row per definition per cluster with a Cluster column, and never merges rows across clusters. No cross-cluster aggregation (such as totals) is in scope for v1.
 
 ---
 
@@ -203,7 +224,7 @@ The plugin operates per-cluster — each cluster has its own Karta CRs, workload
 
 ### 5.1 Security considerations
 
-The plugin uses the user's own Kubernetes credentials and Headlamp's existing list/watch hooks. No extra service account, ClusterRole, or RoleBinding is required. No secrets are stored or transmitted by the plugin. If the user lacks permissions to list some resources, those resources produce empty output — no explicit error is shown for what they cannot access. Partial access is handled naturally: a user with access to only a subset of namespaces sees only the workloads in those namespaces.
+The plugin uses the user's own Kubernetes credentials and Headlamp's existing list/watch hooks. No extra service account, ClusterRole, or RoleBinding is required. No secrets are stored or transmitted by the plugin. If the user lacks permissions to list some resources, those resources produce empty output. The Definitions view shows the Instances of such a kind as a dash with a tooltip, an informational state, because the count is cluster-wide and a user limited to some namespaces may still see those workloads in the Workloads table. Partial access is handled naturally: a user with access to only a subset of namespaces sees only the workloads in those namespaces.
 
 ### 5.2 Privacy and data handling
 
@@ -216,8 +237,8 @@ N/A — the plugin reads only Kubernetes resource metadata through the user's ow
 | ------------------------------------- | ------------------------------------------------------------------------ |
 | WASM engine fails to load             | Tree views show an error state; workload table phases show "unavailable" |
 | `metrics.k8s.io` absent               | Vitals usage tiles show "n/a" — never 0                                  |
-| Workload CRD not installed in cluster | Instances column shows `—` with tooltip                                  |
-| RBAC blocks a workload kind           | Error state shown for that kind — visually distinct from zero results    |
+| Workload CRD not installed in cluster | Instances column shows an info icon with tooltip                         |
+| RBAC blocks a workload kind           | A dash with a tooltip (informational), distinct from zero                |
 
 
 ### 5.4 Performance and scalability
@@ -232,7 +253,7 @@ Memoization per `(definition resourceVersion, workload resourceVersion)` keeps r
 | Level       | What                                                                                                                           | How                            |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
 | Unit        | Pure logic modules (`flowLayout.ts`, `quantities.ts`, `hierarchyRows.ts`)                                                      | Vitest                         |
-| Component   | `StatusPhaseChips` (all 9 phases + severity order), `InstancesCell` (loading / resolved / CRD missing / error)                 | Vitest + React Testing Library |
+| Component   | `StatusCell` and the phase table (all 9 phases + severity order), `InstancesCell` (loading / resolved / CRD missing / error)   | Vitest + React Testing Library |
 | Integration | Plugin loaded in Headlamp against a real cluster with Karta CRs                                                                | TBD                             |
 | E2E         | Acceptance checks: workloads appear, detail page renders, definitions show live counts, engine produces correct tree | TBD                             |
 

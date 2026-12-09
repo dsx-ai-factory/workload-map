@@ -9,9 +9,9 @@ const { dataTableProps, clustersRef } = vi.hoisted(() => ({
   clustersRef: { current: ['cluster-a'] as string[] },
 }));
 
-vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  K8s: { useSelectedClusters: () => clustersRef.current },
-}));
+vi.mock('../../hooks/useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
+// The name cell pulls in the detail page, which this test does not exercise.
+vi.mock('./WorkloadNameLink', () => ({ WorkloadNameLink: () => null }));
 vi.mock('../dataTable/DataTable', () => ({
   DataTable: (props: any) => {
     dataTableProps.push(props);
@@ -49,16 +49,27 @@ describe('WorkloadsTable', () => {
   it('opens sorted newest first', () => {
     render(<WorkloadsTable rows={[]} loading={false} />);
 
-    expect(dataTableProps.at(-1)?.initialSortColumnId).toBe('age');
-    expect(dataTableProps.at(-1)?.initialSortDesc).toBe(false);
+    expect(dataTableProps.slice(-1)[0]?.initialSortColumnId).toBe('age');
+    expect(dataTableProps.slice(-1)[0]?.initialSortDesc).toBe(false);
+  });
+
+  // Cells are keyed by row id, and the default id is the position: when a row
+  // above one with an open tooltip disappears, the tooltip would move to the
+  // row that took its place.
+  it('identifies each row by the workload it shows, not by its position', () => {
+    render(<WorkloadsTable rows={[]} loading={false} />);
+
+    const getRowId = dataTableProps.slice(-1)[0]?.getRowId;
+    expect(getRowId({ id: 'cluster-a/team/build', name: 'build' })).toBe('cluster-a/team/build');
+    expect(getRowId({ id: 'cluster-a/team/serve', name: 'serve' })).toBe('cluster-a/team/serve');
   });
 
   it('shows the cluster column only when more than one cluster is selected', () => {
     render(<WorkloadsTable rows={[]} loading={false} />);
-    expect(dataTableProps.at(-1)?.columns.some((c: any) => c.id === 'cluster')).toBe(false);
+    expect(dataTableProps.slice(-1)[0]?.columns.some((c: any) => c.id === 'cluster')).toBe(false);
 
     clustersRef.current = ['cluster-a', 'cluster-b'];
     render(<WorkloadsTable rows={[]} loading={false} />);
-    expect(dataTableProps.at(-1)?.columns.some((c: any) => c.id === 'cluster')).toBe(true);
+    expect(dataTableProps.slice(-1)[0]?.columns.some((c: any) => c.id === 'cluster')).toBe(true);
   });
 });

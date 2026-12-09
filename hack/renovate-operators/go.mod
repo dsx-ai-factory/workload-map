@@ -3,4 +3,4 @@
 
 module github.com/dsx-ai-factory/workload-map/hack/renovate-operators
 
-go 1.27.3
+go 1.27.4

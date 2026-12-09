@@ -22,6 +22,21 @@ watches for Pods, selected Karta kinds and configured required kinds. Each
 client-go Reflector runs LIST/WATCH in its own goroutine. Its callbacks accept
 objects into the cache and enqueue keys independently of the sources worker.
 
+Before expanding selected kinds across namespaces, the sources worker checks API
+discovery. An absent API is skipped unless its type was selected with
+`kartaDefinitionSource.catalog.include`, `kartaDefinitionSource.cluster.include`
+or `selection.requiredWatchKinds`. Skipped types are retried with the existing queue backoff.
+Discovery is refreshed at most once every 45 seconds so newly installed APIs can
+start watches. A missing API response from an existing watch schedules another
+refresh. Absence requires successful discovery of all API resources and no
+served version of the group and kind. A version mismatch remains a visible
+failure. Successful resource discovery is cached for 45 seconds. Failed refreshes are
+retried on the next source sync. Incomplete discovery preserves watches and
+workload results.
+Confirmed absence removes that type's watch and stale workload results.
+Permission, discovery, LIST/WATCH and evaluation failures remain visible. A live
+Pod that still references an absent owner API also retains its observation error.
+
 ## Which worker handles what?
 
 Queues hold identities, not object snapshots. Workers read current cached data.
@@ -41,8 +56,8 @@ also queues that root UID.
 A discovered workload remains published while its root exists and stays in scope,
 even after its last Pod or Karta disappears. Karta removal drops status mapping;
 generic workload metrics remain. Watches also discover roots without Pods or a
-Karta in kinds already being observed, including `requiredKinds`. Types with no
-watch still need a selected Karta, `requiredKinds`, or discovery through an owner
+Karta in kinds already being observed, including `selection.requiredWatchKinds`. Types with no
+watch still need a selected Karta, `selection.requiredWatchKinds`, or discovery through an owner
 chain. Namespace and Karta infrastructure objects are not workload inputs.
 
 Worker counts are configurable. Repeated identical keys are combined. One key
@@ -58,6 +73,7 @@ Different keys can run concurrently.
 | Karta create, update or delete | Refresh sources; requeue workloads and Pods when the selected definition, spec or health changes |
 | Namespace labels change (with namespace selection configured) | Sources refresh to recompute watched namespaces |
 | Intermediate owner references or root-selector membership change | Namespace rescan |
+| Object created | Pod and object jobs whose owner chain stopped at it as a missing owner |
 
 Discovery requests watches for newly encountered ancestor kinds while resolving
 ownership.

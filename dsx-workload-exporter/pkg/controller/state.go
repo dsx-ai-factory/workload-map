@@ -39,11 +39,16 @@ type controllerState struct {
 	watches       map[watchKey]*resourceWatch
 	replacements  map[watchKey]*resourceWatch
 	watchFailures map[discovery.WatchRequest]error
+	absentKinds   map[schema.GroupVersionKind]bool
 	scopes        map[string]bool
 
 	roots        map[types.UID]*rootState
 	podRoots     map[types.UID]types.UID
 	ancestorPods map[types.UID]bool
+	// ownerWaiters holds the jobs whose owner chain stopped at a missing owner, by that
+	// owner's UID. Creating the owner requeues them instead of its whole namespace.
+	ownerWaiters map[types.UID]map[ownerWaiter]struct{}
+	waitingOn    map[ownerWaiter]types.UID
 	// Watched workload objects can discover themselves or an ancestor as root.
 	// A zero outcome keeps the object tracked until discovery succeeds.
 	selectedObjectRoots map[objectJobKey]selectedObjectOutcome
@@ -52,8 +57,11 @@ type controllerState struct {
 	definitionInventoryErr error
 	definitionVersion      uint64
 	namespaceSelector      labels.Selector
-	objectSelector         labels.Selector
+	objectSelectors        map[schema.GroupVersionKind]labels.Selector
 	podSelector            labels.Selector
+	workloadMetricSelector labels.Selector
+	associationSelector    labels.Selector
+	associationTarget      schema.GroupVersionKind
 
 	ctx context.Context
 	wg  sync.WaitGroup
@@ -87,16 +95,20 @@ type rootState struct {
 
 func newControllerState(objects *objectCache) *controllerState {
 	return &controllerState{
-		objectCache:         objects,
-		watches:             map[watchKey]*resourceWatch{},
-		replacements:        map[watchKey]*resourceWatch{},
-		watchFailures:       map[discovery.WatchRequest]error{},
-		roots:               map[types.UID]*rootState{},
-		podRoots:            map[types.UID]types.UID{},
-		ancestorPods:        map[types.UID]bool{},
-		selectedObjectRoots: map[objectJobKey]selectedObjectOutcome{},
-		selectedDefinitions: map[schema.GroupKind]selectedDefinition{},
-		scopes:              map[string]bool{},
+		objectCache:            objects,
+		watches:                map[watchKey]*resourceWatch{},
+		replacements:           map[watchKey]*resourceWatch{},
+		watchFailures:          map[discovery.WatchRequest]error{},
+		absentKinds:            map[schema.GroupVersionKind]bool{},
+		roots:                  map[types.UID]*rootState{},
+		podRoots:               map[types.UID]types.UID{},
+		ancestorPods:           map[types.UID]bool{},
+		ownerWaiters:           map[types.UID]map[ownerWaiter]struct{}{},
+		waitingOn:              map[ownerWaiter]types.UID{},
+		selectedObjectRoots:    map[objectJobKey]selectedObjectOutcome{},
+		selectedDefinitions:    map[schema.GroupKind]selectedDefinition{},
+		scopes:                 map[string]bool{},
+		workloadMetricSelector: labels.Everything(),
 	}
 }
 
@@ -120,6 +132,7 @@ func (r *controllerState) namespaceAdmitted(namespace string) bool {
 func (r *controllerState) unregisterPod(key objectJobKey) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
+	r.clearOwnerWait(ownerWaiter{key: key})
 	if root := r.roots[r.podRoots[key.UID]]; root != nil {
 		delete(root.pods, key.UID)
 		r.workloadQueue.Add(workloadJobKey{RootUID: root.ref.UID})
@@ -151,6 +164,10 @@ func (r *controllerState) failPodEvaluation(key objectJobKey, path []discovery.O
 func (r *controllerState) failSelectedObjectDiscovery(key objectJobKey, err error) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
+	if r.absentKinds[key.Object.GVK] {
+		r.removeSelectedObjectMembership(key)
+		return
+	}
 	r.deps.Publications.SetDiscoveryFailure(storedRef(key.ref()), failureReason(err))
 }
 
@@ -163,6 +180,10 @@ func (r *controllerState) failWorkload(uid types.UID, ref discovery.ObjectRef, c
 	defer r.stateMu.Unlock()
 	if r.roots[uid] == nil {
 		return nil
+	}
+	if entry := r.objects[keyOf(ref)]; entry.object != nil && entry.object.GetUID() == uid && !r.workloadMetricSelector.Matches(labelsFor(entry.object)) {
+		r.deps.Publications.RemoveWorkload(uid)
+		return cause
 	}
 	next := store.WorkloadResult{
 		Record:          store.WorkloadRecord{UID: uid, Ref: storedRef(ref)},
@@ -210,7 +231,7 @@ func (r *controllerState) watchFailed(ref discovery.ObjectRef) bool {
 	return failed
 }
 
-func (r *controllerState) publishPod(path []discovery.ObjectRef, rootRef discovery.ObjectRef, selection selectedDefinition, next store.PodResult, labelFailed bool) error {
+func (r *controllerState) publishPod(path []discovery.ObjectRef, rootRef discovery.ObjectRef, selection selectedDefinition, next store.PodResult, labelFailed bool, association ...podAssociationSnapshot) error {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
 	if !r.isPathCurrent(path) || !r.hasRootOwnership(rootRef) || !r.isDefinitionCurrent(rootRef, selection) {
@@ -219,11 +240,22 @@ func (r *controllerState) publishPod(path []discovery.ObjectRef, rootRef discove
 	if current, _, err := r.lookupObject(rootRef, false); err != nil || current.GetResourceVersion() != rootRef.ResourceVersion {
 		return discovery.ErrStale
 	}
+	for _, snapshot := range association {
+		if snapshot.target.GVK.Empty() {
+			continue
+		}
+		current, _, err := r.lookupObject(snapshot.target, true)
+		if current != snapshot.object || failureReason(err) != snapshot.readReason {
+			return discovery.ErrStale
+		}
+	}
 	if labelFailed {
-		next.Error = store.ReasonEvaluationFailed
+		if next.Error == "" {
+			next.Error = store.ReasonEvaluationFailed
+		}
 		if previous := r.deps.Publications.Pod(next.Record.UID); previous != nil && previous.HasValue {
 			isDefinitionRemoved := selection.Definition == nil && previous.Record.Karta != ""
-			if !isDefinitionRemoved {
+			if !isDefinitionRemoved && previous.Record.Workload.UID == next.Record.Workload.UID {
 				next.Record = previous.Record
 				next.Sources = appendSources(previous.Sources, next.Sources)
 			}
@@ -248,6 +280,17 @@ func (r *controllerState) requeueScope(namespace string) error {
 		}
 	}
 	return nil
+}
+
+// unregisterAbsentObject removes membership only after API absence is confirmed.
+func (r *controllerState) unregisterAbsentObject(key objectJobKey) bool {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if !r.absentKinds[key.Object.GVK] {
+		return false
+	}
+	r.removeSelectedObjectMembership(key)
+	return true
 }
 
 func (r *controllerState) trackSelectedObject(key objectJobKey) {
@@ -327,6 +370,7 @@ func (r *controllerState) excludeSelectedObject(key objectJobKey, workload *disc
 func (r *controllerState) unregisterSelectedObject(key objectJobKey) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
+	r.clearOwnerWait(ownerWaiter{key: key, selectedObject: true})
 	r.removeSelectedObjectMembership(key)
 }
 
@@ -366,6 +410,10 @@ func (r *controllerState) publishWorkload(uid types.UID, ref discovery.ObjectRef
 	}
 	if !r.isDefinitionCurrent(ref, selection) {
 		return discovery.ErrStale
+	}
+	if !r.workloadMetricSelector.Matches(labelsFor(r.objects[keyOf(ref)].object)) {
+		r.deps.Publications.RemoveWorkload(uid)
+		return nil
 	}
 	if next.StatusError != "" {
 		if previous := r.deps.Publications.Workload(uid); previous != nil && previous.HasValue {
@@ -416,6 +464,50 @@ func (r *controllerState) removeRoot(uid types.UID) {
 	}
 	delete(r.roots, uid)
 	r.deps.Publications.RemoveWorkload(uid)
+}
+
+// setOwnerWait records the missing owner a discovery error names, or clears the wait.
+func (r *controllerState) setOwnerWait(waiter ownerWaiter, err error) {
+	var missing *discovery.MissingOwnerError
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.clearOwnerWait(waiter)
+	if !errors.As(err, &missing) || missing.Owner.UID == "" {
+		return
+	}
+	waiters := r.ownerWaiters[missing.Owner.UID]
+	if waiters == nil {
+		waiters = map[ownerWaiter]struct{}{}
+		r.ownerWaiters[missing.Owner.UID] = waiters
+	}
+	waiters[waiter] = struct{}{}
+	r.waitingOn[waiter] = missing.Owner.UID
+}
+
+// clearOwnerWait requires the caller to hold stateMu in write mode.
+func (r *controllerState) clearOwnerWait(waiter ownerWaiter) {
+	owner, waiting := r.waitingOn[waiter]
+	if !waiting {
+		return
+	}
+	delete(r.waitingOn, waiter)
+	delete(r.ownerWaiters[owner], waiter)
+	if len(r.ownerWaiters[owner]) == 0 {
+		delete(r.ownerWaiters, owner)
+	}
+}
+
+// enqueueOwnerWaiters requires the caller to hold stateMu in write mode.
+func (r *controllerState) enqueueOwnerWaiters(owner types.UID) {
+	for waiter := range r.ownerWaiters[owner] {
+		delete(r.waitingOn, waiter)
+		if waiter.selectedObject {
+			r.workloadQueue.Add(workloadJobKey{SelectedObject: waiter.key})
+		} else {
+			r.podQueue.Add(waiter.key)
+		}
+	}
+	delete(r.ownerWaiters, owner)
 }
 
 func (r *controllerState) enqueueScopeRefresh(namespace string) {

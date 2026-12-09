@@ -10,6 +10,7 @@ name: Renovate
 on:
   schedule:
     - cron: "0 3 * * 0"
+    - cron: "0 3 1 1,4,7,10 *"
   workflow_dispatch:
     inputs:
       log-level:
@@ -34,11 +35,11 @@ jobs:
     timeout-minutes: 60
     env:
       # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 44.202.1
+      RENOVATE_VERSION: 44.264.1
     steps:
       - name: Mint GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -60,13 +61,13 @@ jobs:
 
       # postUpgradeTasks run make and go on this runner (binarySource=global).
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: karta/sdk/go.mod
           cache: false
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
@@ -111,8 +112,8 @@ jobs:
           RENOVATE_BINARY_SOURCE: global
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
           RENOVATE_FORCE: ${{ steps.branches.outputs.force }}
-          # The second command is the regeneration on release branches, which
-          # keep the make target names from before the karta/sdk move.
-          RENOVATE_ALLOWED_COMMANDS: '["^make lib-generate lib-manifests lib-generate-mocks generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
+          # Every PR regenerates licenses. Go updates also run the generation
+          # command for their branch layout, including older release branches.
+          RENOVATE_ALLOWED_COMMANDS: '["^make generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
           LOG_LEVEL: ${{ inputs.log-level || 'info' }}
         run: npx --yes "renovate@${RENOVATE_VERSION}"

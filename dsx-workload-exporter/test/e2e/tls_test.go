@@ -129,16 +129,29 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 			started, err := kubectl("", "get", "pod", pod, "-n", tlsRelease, "-o", "jsonpath={.status.containerStatuses[0].state.running.startedAt}")
 			return err == nil && started != ""
 		})
-		forwarded := portForward(tlsRelease)
+		// A started container may not listen yet, and kubectl port-forward
+		// exits when it cannot reach the Pod, so each request may need a new
+		// one. Pod readiness cannot be awaited: the certificate keeps it unready.
+		forwarded := &forward{namespace: tlsRelease, start: startPortForward}
+		DeferCleanup(forwarded.close)
+		eventually("the new Pod's listener answering /healthz", func() bool {
+			return forwarded.retry("/healthz", func(address string) error {
+				code, _, err := probe(address, "/healthz")
+				if err == nil && code != http.StatusOK {
+					err = fmt.Errorf("status %d", code)
+				}
+				return err
+			})
+		})
 
 		By("checking that the certificate is the reason the new Pod is not ready")
 		eventually("/readyz naming the certificate's start time", func() bool {
-			code, body, err := probe(forwarded, "/readyz")
-			if err != nil {
-				fmt.Fprintf(GinkgoWriter, "retrying /readyz: %v\n", err)
-				return false
-			}
-			return code == http.StatusServiceUnavailable && strings.Contains(body, "not valid until")
+			var code int
+			var body string
+			return forwarded.retry("/readyz", func(address string) (err error) {
+				code, body, err = probe(address, "/readyz")
+				return err
+			}) && code == http.StatusServiceUnavailable && strings.Contains(body, "not valid until")
 		})
 		Expect(podReady(pod)).To(BeFalse(), "the kubelet must not count the Pod as ready")
 
@@ -147,8 +160,12 @@ var _ = Describe("HTTPS scrape", Serial, Ordered, func() {
 		// The kubelet updates a mounted Secret on its sync period, about a minute.
 		Eventually(func() bool { return podReady(pod) }, 3*time.Minute, time.Second).Should(BeTrue(),
 			"the Pod ready once it serves the valid certificate")
-		_, err := httpsGet(forwarded, "/readyz", trusted)
-		Expect(err).NotTo(HaveOccurred(), "the served certificate verifies against the test CA")
+		eventually("the served certificate verifying against the test CA", func() bool {
+			return forwarded.retry("/readyz with verification", func(address string) error {
+				_, err := httpsGet(address, "/readyz", trusted)
+				return err
+			})
+		})
 	})
 })
 
@@ -215,16 +232,29 @@ const portForwardStartup = 30 * time.Second
 // and returns the address kubectl opened, IPv4 or IPv6.
 func portForward(namespace string) string {
 	GinkgoHelper()
+	address, stop, err := startPortForward(namespace)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(stop)
+	return address
+}
+
+// startPortForward starts a kubectl port-forward to the exporter Service in
+// namespace and returns the address it opened and a function that stops it.
+func startPortForward(namespace string) (string, func(), error) {
 	cmd := exec.Command("kubectl", "port-forward", "-n", namespace, "service/dsx-workload-exporter", ":8080")
 	var stderr lockedBuffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
-	Expect(err).NotTo(HaveOccurred())
-	Expect(cmd.Start()).To(Succeed())
-	DeferCleanup(func() {
+	if err != nil {
+		return "", nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", nil, err
+	}
+	stop := func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-	})
+	}
 	output := bufio.NewReader(stdout)
 	type firstLine struct {
 		text string
@@ -239,14 +269,58 @@ func portForward(namespace string) string {
 	select {
 	case line = <-read:
 	case <-time.After(portForwardStartup):
-		Fail(fmt.Sprintf("kubectl port-forward reported no address within %s; stderr: %s", portForwardStartup, stderr.String()))
+		stop()
+		return "", nil, fmt.Errorf("kubectl port-forward reported no address within %s; stderr: %s", portForwardStartup, stderr.String())
 	}
-	Expect(line.err).NotTo(HaveOccurred(), "kubectl port-forward stopped before forwarding; stderr: %s", stderr.String())
+	if line.err != nil {
+		stop()
+		return "", nil, fmt.Errorf("kubectl port-forward stopped before forwarding: %w; stderr: %s", line.err, stderr.String())
+	}
 	address, err := forwardedAddress(line.text)
-	Expect(err).NotTo(HaveOccurred(), "stderr: %s", stderr.String())
+	if err != nil {
+		stop()
+		return "", nil, fmt.Errorf("%w; stderr: %s", err, stderr.String())
+	}
 	// kubectl logs every forwarded connection; keep reading so it never blocks.
 	go func() { _, _ = io.Copy(io.Discard, output) }()
-	return address
+	return address, stop, nil
+}
+
+// forward keeps a port-forward to the exporter Service in namespace, and
+// starts a new one after a request through it fails, since kubectl exits when
+// it cannot reach the Pod.
+type forward struct {
+	namespace string
+	start     func(namespace string) (string, func(), error)
+	address   string
+	stop      func()
+}
+
+// retry makes request through the port-forward, starting one first if there
+// is none, and reports whether it succeeded. After a failure the port-forward
+// is stopped, so the next call starts a new one.
+func (f *forward) retry(what string, request func(address string) error) bool {
+	if f.stop == nil {
+		address, stop, err := f.start(f.namespace)
+		if err != nil {
+			fmt.Fprintf(GinkgoWriter, "retrying %s: %v\n", what, err)
+			return false
+		}
+		f.address, f.stop = address, stop
+	}
+	if err := request(f.address); err != nil {
+		fmt.Fprintf(GinkgoWriter, "retrying %s with a new port-forward: %v\n", what, err)
+		f.close()
+		return false
+	}
+	return true
+}
+
+func (f *forward) close() {
+	if f.stop != nil {
+		f.stop()
+		f.stop = nil
+	}
 }
 
 // forwardedAddress returns the local address in a kubectl port-forward line

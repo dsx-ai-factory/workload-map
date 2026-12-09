@@ -5,7 +5,13 @@
 
 package e2e
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestForwardedAddress(t *testing.T) {
 	for line, want := range map[string]string{
@@ -26,4 +32,34 @@ func TestForwardedAddress(t *testing.T) {
 			t.Errorf("forwardedAddress(%q) = %q, want an error", line, got)
 		}
 	}
+}
+
+func TestForwardStartsANewPortForwardAfterAFailedRequest(t *testing.T) {
+	started, stopped := 0, 0
+	f := &forward{namespace: "ns", start: func(namespace string) (string, func(), error) {
+		started++
+		if started == 1 {
+			return "", nil, errors.New("kubectl port-forward stopped before forwarding")
+		}
+		return fmt.Sprintf("127.0.0.1:%d", started), func() { stopped++ }, nil
+	}}
+	var used []string
+	failFirst := true
+	request := func(address string) error {
+		used = append(used, address)
+		if failFirst {
+			failFirst = false
+			return errors.New("connection refused")
+		}
+		return nil
+	}
+
+	require.False(t, f.retry("/healthz", request), "the port-forward did not start")
+	require.False(t, f.retry("/healthz", request), "the request through it failed")
+	require.Equal(t, 1, stopped, "the port-forward that failed a request is stopped")
+	require.True(t, f.retry("/healthz", request), "a new port-forward is started")
+	require.True(t, f.retry("/readyz", request), "and kept while requests succeed")
+	require.Equal(t, []string{"127.0.0.1:2", "127.0.0.1:3", "127.0.0.1:3"}, used)
+	f.close()
+	require.Equal(t, 2, stopped)
 }

@@ -53,7 +53,12 @@ vi.mock('../workloadMap/WorkloadMap', () => ({
 vi.mock('../workloadHeader/WorkloadHeader', () => ({
   WorkloadHeader: (props: any) => {
     headerProps.push(props);
-    return <div data-testid="header">{props.phases?.join(',')}</div>;
+    return (
+      <div data-testid="header-box">
+        <div data-testid="header">{props.phases?.join(',')}</div>
+        {props.children}
+      </div>
+    );
   },
 }));
 
@@ -159,15 +164,24 @@ describe('WorkloadView', () => {
     );
   });
 
-  it('shows the vitals tiles under the header, with the workload creation time and status', async () => {
+  it('shows the vitals tiles in the header, with the workload creation time and status', async () => {
     render(<WorkloadView workload={routeRef()} />);
 
     const vitals = await screen.findByTestId('vitals');
     expect(vitals.textContent).toBe('2026-01-01T00:55:00Z|Running||');
   });
 
+  it('puts the vitals tiles inside the header, above the workload map', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    const vitals = await screen.findByTestId('vitals');
+    const map = await screen.findByTestId('map');
+    expect(screen.getByTestId('header-box').contains(vitals)).toBe(true);
+    expect(vitals.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('tells the vitals that the status is still being evaluated', async () => {
-    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    buildTree.mockReturnValue(new Promise(() => {}));
     render(<WorkloadView workload={routeRef()} />);
 
     expect((await screen.findByTestId('vitals')).textContent).toBe(
@@ -176,7 +190,7 @@ describe('WorkloadView', () => {
   });
 
   it('passes the evaluation error to the vitals, with no phases', async () => {
-    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+    buildTree.mockRejectedValue(new Error('wasm down'));
     render(<WorkloadView workload={routeRef()} />);
 
     await waitFor(() =>

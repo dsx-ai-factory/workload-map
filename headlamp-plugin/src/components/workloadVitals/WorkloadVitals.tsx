@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
@@ -93,10 +92,8 @@ export function WorkloadVitals({
   }
 
   return (
-    <SectionBox>
-      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap data-testid="workload-vitals">
-        <VitalsTileCard title="Runtime" value={runtime} source={source} />
-      </Stack>
-    </SectionBox>
+    <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap data-testid="workload-vitals">
+      <VitalsTileCard title="Runtime" value={runtime} source={source} />
+    </Stack>
   );
 }

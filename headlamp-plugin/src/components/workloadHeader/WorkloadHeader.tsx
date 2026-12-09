@@ -3,19 +3,14 @@
 
 import { Icon } from '@iconify/react';
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
-import {
-  DateLabel,
-  Link,
-  SectionBox,
-  ViewButton,
-} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { DateLabel, Link, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type CheckState, reviewState } from '../../lib/karta/accessReview';
 import type { Definition } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
@@ -24,6 +19,7 @@ import { StatusCell } from '../dataTable/cells/StatusCell';
 import { ClusterDefinitionName } from '../definitionName/DefinitionNameLink';
 import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
+import { YamlLink } from './YamlLink';
 
 // What the header reads of the live object: the object itself supplies what the
 // YAML view shows.
@@ -46,6 +42,8 @@ export interface WorkloadHeaderProps {
   // Set where the view is a drawer: closes it. A link that leaves for another
   // page would otherwise leave the drawer open over that page.
   onClose?: () => void;
+  // Shown between the title line and the meta line, such as the vitals tiles.
+  children?: ReactNode;
 }
 
 interface NativeResourceLinkProps {
@@ -168,6 +166,7 @@ export function WorkloadHeader({
   phases,
   statusError,
   onClose,
+  children,
 }: WorkloadHeaderProps) {
   const { group, kind } = definition.rootKind;
   const { name, uid } = workload.metadata;
@@ -197,7 +196,7 @@ export function WorkloadHeader({
     // On the page, back is the browser's history, so the table keeps its filters.
     // The drawer has the table behind it and closes instead.
     <SectionBox backLink={!onClose}>
-      <Stack spacing={1}>
+      <Stack spacing={2}>
         <Stack direction="row" spacing={1.5} useFlexGap alignItems="center" flexWrap="wrap">
           <Icon aria-hidden icon="mdi:cube-outline" width="1.75rem" height="1.75rem" />
           <Typography variant="h1" component="h1" sx={{ fontSize: '1.5rem', fontWeight: 600 }}>
@@ -231,6 +230,8 @@ export function WorkloadHeader({
           </Typography>
         </Stack>
 
+        {children}
+
         <Stack
           direction="row"
           spacing={2}
@@ -262,7 +263,7 @@ export function WorkloadHeader({
               item={yamlItem}
             />
           )}
-          <ViewButton item={yamlItem} />
+          <YamlLink item={yamlItem} />
           {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. The namespace narrows its lists to the one the user may read, as an all-namespaces list can be denied. */}
           {uid && isShownOnMapByDefault(group, kind) && (
             <Link

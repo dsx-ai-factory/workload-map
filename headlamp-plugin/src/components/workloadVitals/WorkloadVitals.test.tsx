@@ -3,11 +3,6 @@
 
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ children }: any) => <div>{children}</div>,
-}));
-
 import { WorkloadVitals } from './WorkloadVitals';
 
 const created = '2026-01-01T00:55:00Z';

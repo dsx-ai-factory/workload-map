@@ -236,7 +236,12 @@ function WorkloadDetail({
   const workload = item?.jsonData as Workload | undefined;
   const { tree, error: treeError } = useWorkloadTree(definition, workload);
   const status = useMemo(
-    () => ({ phases: tree?.Status?.Phases ?? [], error: treeError }),
+    () => ({
+      phases: tree?.Status?.Phases ?? [],
+      error: treeError,
+      // Until the tree is built or has failed, the phases say nothing yet.
+      pending: !tree && !treeError,
+    }),
     [tree, treeError]
   );
   const mapRoot = useMemo(
@@ -297,15 +302,16 @@ function WorkloadDetail({
         onClose={onBack}
         definition={definition}
         plural={plural}
-        phases={tree || treeError ? status.phases : undefined}
+        phases={status.pending ? undefined : status.phases}
         statusError={status.error}
-      />
-      <WorkloadVitals
-        creationTimestamp={item.metadata?.creationTimestamp}
-        phases={status.phases}
-        statusError={status.error}
-        statusPending={status.pending}
-      />
+      >
+        <WorkloadVitals
+          creationTimestamp={item.metadata?.creationTimestamp}
+          phases={status.phases}
+          statusError={status.error}
+          statusPending={status.pending}
+        />
+      </WorkloadHeader>
       <WorkloadMap tree={tree} treeError={treeError} root={mapRoot} />
     </>
   );

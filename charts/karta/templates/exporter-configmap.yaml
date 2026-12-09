@@ -22,6 +22,17 @@
 {{- if include "karta.exporter.tlsSecret" . }}
   {{- $dir := include "karta.exporter.tlsDir" . }}
   {{- $tls := dict "certFile" (printf "%s/tls.crt" $dir) "keyFile" (printf "%s/tls.key" $dir) }}
+  {{- /* How Prometheus verifies the certificate, so the exporter judges it the same way. */}}
+  {{- $scrape := dict }}
+  {{- if include "karta.exporter.scrapeCA" . }}
+    {{- $_ := set $scrape "caFile" (printf "%s/ca.crt" (include "karta.exporter.scrapeCADir" .)) }}
+  {{- end }}
+  {{- with include "karta.exporter.scrapeServerName" . }}
+    {{- $_ := set $scrape "serverName" . }}
+  {{- end }}
+  {{- if $scrape }}
+    {{- $_ := set $tls "scrape" $scrape }}
+  {{- end }}
   {{- $_ := set $metrics "delivery" (dict "prometheus" (dict "tls" $tls)) }}
 {{- end }}
 apiVersion: v1

@@ -4,6 +4,7 @@
 {{- if and .Values.exporter .Values.exporter.enabled }}
 {{- $fipsMode := include "karta.fipsMode" . }}
 {{- $tlsSecret := include "karta.exporter.tlsSecret" . }}
+{{- $scrapeCA := include "karta.exporter.scrapeCA" . | default "{}" | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -106,6 +107,11 @@ spec:
               mountPath: {{ include "karta.exporter.tlsDir" . }}
               readOnly: true
             {{- end }}
+            {{- if $scrapeCA }}
+            - name: scrape-ca
+              mountPath: {{ include "karta.exporter.scrapeCADir" . }}
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -120,5 +126,18 @@ spec:
         - name: tls
           secret:
             secretName: {{ . | quote }}
+        {{- end }}
+        {{- with $scrapeCA }}
+        - name: scrape-ca
+          {{- if eq .kind "configMap" }}
+          configMap:
+            name: {{ .name | quote }}
+          {{- else }}
+          secret:
+            secretName: {{ .name | quote }}
+          {{- end }}
+            items:
+              - key: {{ .key | quote }}
+                path: ca.crt
         {{- end }}
 {{- end }}

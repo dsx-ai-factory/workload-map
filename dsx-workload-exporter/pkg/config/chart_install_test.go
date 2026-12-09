@@ -341,6 +341,58 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 		}))
 	})
 
+	ginkgo.DescribeTable("mounts the CA the ServiceMonitor gives Prometheus and passes it with the name it verifies",
+		func(kind string, source corev1.VolumeSource) {
+			t := ginkgo.GinkgoT()
+			out := renderExporterChart(t, "",
+				"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
+				"--set", "exporter.serviceMonitor.enabled=true",
+				"--set", "exporter.serviceMonitor.tlsConfig.ca."+kind+".name=dsx-exporter-ca",
+				"--set", "exporter.serviceMonitor.tlsConfig.ca."+kind+".key=ca.crt",
+				"--set", "exporter.serviceMonitor.tlsConfig.serverName=dsx-workload-exporter.karta-system.svc")
+			pod := exporterDeployment(t, out).Spec.Template.Spec
+			Expect(pod.Volumes).To(ContainElement(corev1.Volume{Name: "scrape-ca", VolumeSource: source}))
+			Expect(pod.Containers[0].VolumeMounts).To(ContainElement(corev1.VolumeMount{
+				Name: "scrape-ca", MountPath: "/etc/dsx-workload-exporter-scrape-ca", ReadOnly: true,
+			}))
+			cfg, err := loadConfig(exporterConfigFile(t, out), nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{
+				CAFile:     "/etc/dsx-workload-exporter-scrape-ca/ca.crt",
+				ServerName: "dsx-workload-exporter.karta-system.svc",
+			}))
+		},
+		ginkgo.Entry("from a ConfigMap", "configMap", corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "dsx-exporter-ca"},
+			Items:                []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+		}}),
+		ginkgo.Entry("from a Secret", "secret", corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName: "dsx-exporter-ca",
+			Items:      []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+		}}),
+	)
+
+	ginkgo.It("passes only the name when the ServiceMonitor gives no CA", func() {
+		t := ginkgo.GinkgoT()
+		out := renderExporterChart(t, "",
+			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
+			"--set", "exporter.serviceMonitor.enabled=true",
+			"--set", "exporter.serviceMonitor.tlsConfig.serverName=exporter.test")
+		Expect(exporterDeployment(t, out).Spec.Template.Spec.Volumes).To(HaveLen(2), "the config and the serving Secret")
+		cfg, err := loadConfig(exporterConfigFile(t, out), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{ServerName: "exporter.test"}))
+	})
+
+	ginkgo.It("passes no scrape settings without the ServiceMonitor", func() {
+		t := ginkgo.GinkgoT()
+		out := renderExporterChart(t, "", "--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
+			"--set", "exporter.serviceMonitor.tlsConfig.ca.configMap.name=dsx-exporter-ca",
+			"--set", "exporter.serviceMonitor.tlsConfig.ca.configMap.key=ca.crt")
+		Expect(exporterDeployment(t, out).Spec.Template.Spec.Volumes).To(HaveLen(2))
+		Expect(exporterConfigFile(t, out)).NotTo(ContainSubstring("scrape"))
+	})
+
 	ginkgo.It("keeps plain HTTP by default", func() {
 		t := ginkgo.GinkgoT()
 		out := renderExporterChart(t, "")
@@ -378,5 +430,8 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 			"--set", "exporter.metrics.delivery.prometheus.tls.certFile=/tls/tls.crt"),
 		ginkgo.Entry("a Secret name given as a number", "existingSecret",
 			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=123"),
+		ginkgo.Entry("a ServiceMonitor CA without its key", "exporter.serviceMonitor.tlsConfig.ca.configMap needs a name and a key",
+			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls", "--set", "exporter.serviceMonitor.enabled=true",
+			"--set", "exporter.serviceMonitor.tlsConfig.ca.configMap.name=dsx-exporter-ca"),
 	)
 })

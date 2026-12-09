@@ -212,6 +212,18 @@ var _ = Describe("Prometheus delivery TLS", func() {
 		Expect(cfg.Metrics.Delivery.Prometheus.TLS).To(Equal(ServingTLSConfig{CertFile: "/tls/tls.crt", KeyFile: "/tls/tls.key"}))
 	})
 
+	It("loads how Prometheus verifies the certificate", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, serverName: exporter.test}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}))
+	})
+
+	It("rejects scrape settings without a certificate", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {scrape: {caFile: /ca/ca.crt}}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring("tls.scrape requires certFile and keyFile")))
+	})
+
 	DescribeTable("rejects a certificate without its key and the reverse",
 		func(content string) {
 			_, err := loadConfig(content, nil)

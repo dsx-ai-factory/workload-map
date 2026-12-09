@@ -138,7 +138,7 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
-| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
@@ -277,25 +277,35 @@ until it starts a new session. Until both files hold a matching pair,
 handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
 before `tls.key` does not interrupt scrapes.
 
-A renewed certificate is served only once it passes the check Prometheus makes,
-as far as the exporter can see it. The exporter verifies the server certificate
-with Go's certificate verifier, which Prometheus also uses, against each
-certificate in `tls.crt` that issued it. That covers their dates, server
-authentication in their extended key usage, name constraints and the other
-restrictions they carry. If the issuer is not valid yet, the renewal is served
-once it is. A renewal that can never pass is never served, for example one that
-has expired, is for client authentication only, or names a host its issuer may
-not sign for. The exporter logs why it keeps the old pair. Certificates in
-`tls.crt` that did not issue the server certificate are ignored.
+A renewed certificate is served only once it passes the check Prometheus makes.
+The exporter verifies it with Go's certificate verifier, which Prometheus also
+uses: its dates and those of the certificates that issued it, server
+authentication in their extended key usage, name constraints, the name
+Prometheus verifies, and the other restrictions they carry. A renewal that is
+not valid yet is served once it is. One that can never pass is never served,
+for example one that has expired, is for client authentication only, names a
+host its issuer may not sign for, or names no host at all. The working
+certificate is kept meanwhile, and the exporter logs why.
 
-The exporter cannot see which CA Prometheus trusts, so it does not check the
-certificates above the issuer: Prometheus stops at the CA it trusts, which can
-be any of them. It also skips an issuer that has expired, as the verifier does.
-If Prometheus verifies such a chain, it trusts that key through another
-certificate, for example the root itself when `tls.crt` carries an expired
-cross-signed copy of it. With no issuer left in `tls.crt`, only the server
-certificate is checked. So a restriction or an expired certificate above the
-issuer is not caught, and neither is an expired issuer that Prometheus needs.
+How exactly the exporter can judge depends on what it knows about Prometheus:
+
+- When `serviceMonitor.tlsConfig.ca` names a ConfigMap or Secret, the chart
+  mounts that key into the exporter Pod, and the exporter verifies the
+  certificate against that CA exactly as Prometheus does, with the other
+  certificates in `tls.crt` as intermediates. A cross-signed copy of the root
+  in `tls.crt` that has expired or is not valid yet then does not matter, since
+  Prometheus stops at the root it trusts. A new CA in the ConfigMap or Secret
+  is read again with the certificate.
+- Without the CA, which CA Prometheus trusts cannot be seen. The exporter
+  verifies the server certificate against each certificate in `tls.crt` that
+  issued it, as if Prometheus trusted that issuer or a CA above it, and does
+  not judge the certificates above it. So an issuer in `tls.crt` that has
+  expired, or is not valid yet, keeps a renewal waiting, even when Prometheus
+  trusts another copy of it. With no issuer in `tls.crt`, only the server
+  certificate is checked.
+- When `serviceMonitor.tlsConfig.serverName` is set, the certificate must be
+  valid for that name. Without it, it must name at least one DNS name or IP
+  address, since Prometheus then verifies the address it scrapes.
 
 A Pod reports ready only while the certificate it serves passes the same check.
 The kubelet's HTTPS probe does not check the certificate. Without this, a new
@@ -304,7 +314,8 @@ authentication only would count as available, and a rollout could remove the
 Pod Prometheus can still scrape. `/readyz` names the reason, and the exporter
 logs it.
 
-A standalone exporter sets both file paths instead:
+A standalone exporter sets the file paths instead, and, if known, how
+Prometheus verifies the certificate:
 
 ```yaml
 metrics:
@@ -313,6 +324,9 @@ metrics:
       tls:
         certFile: /etc/dsx-workload-exporter/tls.crt
         keyFile: /etc/dsx-workload-exporter/tls.key
+        scrape:
+          caFile: /etc/dsx-workload-exporter/ca.crt
+          serverName: dsx-workload-exporter.karta-system.svc
 ```
 
 A writer that keeps the private key and replaces only `tls.crt` should write

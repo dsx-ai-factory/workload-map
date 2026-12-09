@@ -26,6 +26,9 @@ import (
 const (
 	marker   = "<!-- karta:pr-issue-gate -->"
 	botLogin = "github-actions[bot]"
+	// maxIssueReferences limits the issue requests of one run. The author
+	// controls the description, and every edit starts a new run.
+	maxIssueReferences = 10
 )
 
 // gate checks one pull request through the GitHub REST API.
@@ -197,8 +200,12 @@ func (g *gate) check(ctx context.Context, number int) error {
 	}
 
 	var problems []string
-	if len(numbers) == 0 {
+	switch {
+	case len(numbers) == 0:
 		problems = append(problems, "The description has no closing keyword with an issue of this repository, such as `Fixes #123`.")
+	case len(numbers) > maxIssueReferences:
+		problems = append(problems, fmt.Sprintf("The check reads only the first %d issue references. It ignores the rest.", maxIssueReferences))
+		numbers = numbers[:maxIssueReferences]
 	}
 	issuePrefix := strings.ToLower(fmt.Sprintf("https://github.com/%s/%s/issues/", g.owner, g.repo))
 	for _, n := range numbers {

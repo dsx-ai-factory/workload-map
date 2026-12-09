@@ -31,6 +31,7 @@ type fakeGitHub struct {
 	perms      map[string]string
 	permStatus int
 	issues     map[int]map[string]any
+	issueGets  int
 	events     []map[string]any
 	pageSize   int
 	comments   []map[string]any
@@ -114,6 +115,7 @@ func (f *fakeGitHub) server() *httptest.Server {
 		reply(w, in)
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}", func(w http.ResponseWriter, r *http.Request) {
+		f.issueGets++
 		n, _ := strconv.Atoi(r.PathValue("number"))
 		is, ok := f.issues[n]
 		if !ok {
@@ -266,6 +268,22 @@ var _ = Describe("check", func() {
 		Expect(log).To(ContainSubstring("::notice::Dry run: #42 would be closed."))
 		Expect(summary).To(ContainSubstring("### #42 fails the issue gate"))
 		Expect(summary).To(ContainSubstring(`PR_GATE_ENFORCE is not "true"`))
+	})
+
+	It("reads only the first issue references", func() {
+		var body strings.Builder
+		for n := 1; n <= maxIssueReferences+1; n++ {
+			fmt.Fprintf(&body, "Fixes #%d\n", n)
+		}
+		f, _, _, err := run(gateCase{
+			body:   body.String() + "Fixes #1\n",
+			issues: map[int]map[string]any{maxIssueReferences + 1: assignedTo("outsider", nil)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.issueGets).To(Equal(maxIssueReferences))
+		Expect(f.closed).To(BeTrue())
+		Expect(f.posted).To(HaveLen(1))
+		Expect(f.posted[0]).To(ContainSubstring("The check reads only the first 10 issue references."))
 	})
 
 	It("posts the full recovery comment and sends the token", func() {

@@ -3,23 +3,23 @@
 
 import { Icon } from '@iconify/react';
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
-import {
-  DateLabel,
-  Link,
-  SectionBox,
-  ViewButton,
-} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { DateLabel, Link, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import type { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
+import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
+import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { type Definition, KartaCR } from '../../lib/karta/definitions';
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CheckState, reviewState } from '../../lib/karta/accessReview';
+import type { Definition } from '../../lib/karta/definitions';
 import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
 import { statusItems } from '../../lib/karta/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
+import { ClusterDefinitionName } from '../definitionName/DefinitionNameLink';
 import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
+import { YamlLink } from './YamlLink';
 
 // What the header reads of the live object: the object itself supplies what the
 // YAML view shows.
@@ -36,11 +36,14 @@ export interface WorkloadHeaderProps {
   definition: Definition;
   // The plural that discovery reported, which names the workload's CRD.
   plural: string;
-  phases: string[];
+  // Undefined while the status is still being evaluated.
+  phases?: string[];
   statusError?: string;
   // Set where the view is a drawer: closes it. A link that leaves for another
   // page would otherwise leave the drawer open over that page.
   onClose?: () => void;
+  // Shown between the title line and the meta line, such as the vitals tiles.
+  children?: ReactNode;
 }
 
 interface NativeResourceLinkProps {
@@ -60,7 +63,6 @@ interface NativeResourceLinkProps {
 // A denial is an answer and is kept. A check that failed is not an answer: it is
 // asked again once a refresh brings a new workload object, which is a sign the
 // cluster is reachable, and not on a timer of its own.
-type CheckState = 'allowed' | 'denied' | 'failed';
 
 function useCanGet(
   item: KubeObject,
@@ -113,18 +115,7 @@ function useCanGet(
     pending.current = key;
     Promise.resolve()
       .then(() => itemRef.current.getAuthorization('get'))
-      .then((review): CheckState => {
-        const status = review?.status;
-        if (typeof status?.allowed !== 'boolean') {
-          return 'failed';
-        }
-        if (status.allowed) {
-          return 'allowed';
-        }
-        // An authorizer that could not decide, such as a webhook that timed out,
-        // also says not allowed, with an evaluation error, unless it denied.
-        return status.evaluationError && status.denied !== true ? 'failed' : 'denied';
-      })
+      .then(reviewState)
       .catch((): CheckState => 'failed')
       .then(state => {
         if (pending.current === key) {
@@ -165,32 +156,6 @@ function NativeResourceLink({ cluster, crd, namespace, name, item }: NativeResou
   );
 }
 
-// Linked only once both the Karta CR and its CRD have been read: Headlamp's
-// custom resource page reads the CRD first, which is a separate permission, so
-// a user who may read the CR alone would land on its error page.
-function ClusterDefinitionName({ cluster, name }: { cluster: string; name: string }) {
-  const [karta] = KartaCR.useGet(name, undefined, { cluster });
-  const [kartaCRD] = K8s.ResourceClasses.CustomResourceDefinition.useGet(
-    'kartas.run.ai',
-    undefined,
-    {
-      cluster,
-    }
-  );
-  if (!karta || !kartaCRD) {
-    return <>{name}</>;
-  }
-  return (
-    <RouteLink
-      routeName="customresource"
-      params={{ crd: 'kartas.run.ai', namespace: '-', crName: name }}
-      cluster={cluster}
-    >
-      {name}
-    </RouteLink>
-  );
-}
-
 // Name and namespace live in the title line only: the meta line carries what
 // the title does not, so nothing is shown twice.
 export function WorkloadHeader({
@@ -201,6 +166,7 @@ export function WorkloadHeader({
   phases,
   statusError,
   onClose,
+  children,
 }: WorkloadHeaderProps) {
   const { group, kind } = definition.rootKind;
   const { name, uid } = workload.metadata;
@@ -230,22 +196,46 @@ export function WorkloadHeader({
     // On the page, back is the browser's history, so the table keeps its filters.
     // The drawer has the table behind it and closes instead.
     <SectionBox backLink={!onClose}>
-      <Stack spacing={1}>
-        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+      <Stack spacing={2}>
+        <Stack direction="row" spacing={1.5} useFlexGap alignItems="center" flexWrap="wrap">
           <Icon aria-hidden icon="mdi:cube-outline" width="1.75rem" height="1.75rem" />
           <Typography variant="h1" component="h1" sx={{ fontSize: '1.5rem', fontWeight: 600 }}>
             {name}
           </Typography>
           {namespace && <Chip size="small" variant="outlined" label={namespace} />}
-          <StatusCell items={statusItems(phases, statusError)} />
+          <Box role="status">
+            {phases === undefined && statusError === undefined ? (
+              <>
+                <Skeleton variant="rounded" width={72} height={24} data-testid="status-loading" />
+                <Box
+                  component="span"
+                  sx={{
+                    position: 'absolute',
+                    width: 1,
+                    height: 1,
+                    overflow: 'hidden',
+                    clip: 'rect(0 0 0 0)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Loading status
+                </Box>
+              </>
+            ) : (
+              <StatusCell items={statusItems(phases ?? [], statusError)} />
+            )}
+          </Box>
           <Typography variant="body2" color="text.secondary" component="span">
             <DateLabel date={workload.metadata.creationTimestamp} format="mini" />
           </Typography>
         </Stack>
 
+        {children}
+
         <Stack
           direction="row"
           spacing={2}
+          useFlexGap
           alignItems="center"
           flexWrap="wrap"
           role="group"
@@ -273,7 +263,7 @@ export function WorkloadHeader({
               item={yamlItem}
             />
           )}
-          <ViewButton item={yamlItem} />
+          <YamlLink item={yamlItem} />
           {/* The map opens with only some sources on and a link cannot change that, so a kind it would not show has no link. The namespace narrows its lists to the one the user may read, as an all-namespaces list can be denied. */}
           {uid && isShownOnMapByDefault(group, kind) && (
             <Link

@@ -15,6 +15,10 @@ const FAILURE_MESSAGES = {
     forbidden: 'Not allowed to count instances on',
     other: 'Unable to count instances on',
   },
+  links: {
+    forbidden: 'Not allowed to read the Karta CRD on',
+    other: 'Unable to link definition names on',
+  },
 };
 
 // Route target for /karta/definitions: one row per definition per selected
@@ -27,6 +31,9 @@ export function DefinitionsPage() {
     discoveryByCluster,
     hasKartaCRD,
     retry,
+    crdAttempts,
+    reportCRDError,
+    reportAccessError,
     reportInstancesError,
     fetchers,
   } = useDefinitionRows();
@@ -67,6 +74,9 @@ export function DefinitionsPage() {
         hasKartaCRD={hasKartaCRD}
         loading={loading}
         onInstancesError={reportInstancesError}
+        onCRDError={reportCRDError}
+        onAccessError={reportAccessError}
+        crdAttempts={crdAttempts}
       />
     </SectionBox>
   );

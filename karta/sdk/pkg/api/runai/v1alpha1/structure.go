@@ -101,7 +101,7 @@ type SpecDefinition struct {
 	PodSpecPath *string `json:"podSpecPath,omitempty" jq:"validate"`
 
 	// MetadataPath is the JQ path to the component metadata
-	// May be used only with PodSpecPath, in cases where pod spec and metadata are separated
+	// May be used alone, or with PodSpecPath or FragmentedPodSpecDefinition when pod spec and metadata are separated
 	// +kubebuilder:validation:Optional
 	MetadataPath *string `json:"metadataPath,omitempty" jq:"validate"`
 

@@ -457,11 +457,12 @@ func TestOperatorUpdatesStandaloneBuild(t *testing.T) {
 	defer cancel()
 	command := exec.CommandContext(ctx, "bash", filepath.Join(fixture, "hack", "e2e", "operators", "jobset", "check-updates.sh"))
 	command.Dir = t.TempDir()
+	// The fake git only supports tag lookup, so skip VCS stamping if the build runs inside a checkout.
 	command.Env = append(os.Environ(),
 		"PATH="+fixture+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"E2E_OPERATOR_UPDATES_BIN=", "JOBSET_VERSION=v1.0.0", "GO_VERSION="+strings.TrimPrefix(runtime.Version(), "go"),
 		"GOWORK="+workspace, "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local",
-		"GOFLAGS=-mod=readonly", "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+		"GOFLAGS=-mod=readonly -buildvcs=false", "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run standalone wrapper: %v\n%s", err, output)

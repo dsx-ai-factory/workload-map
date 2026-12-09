@@ -141,18 +141,19 @@ childComponents:
 
 ## specDefinition
 
-The `specDefinition` field tells Workload Map where a component stores its pods. The patterns are mutually exclusive. Use exactly one for each component:
+The `specDefinition` field tells Workload Map where a component stores its pods. The three pod-spec selectors (`podTemplateSpecPath`, `podSpecPath`, and `fragmentedPodSpecDefinition`) are mutually exclusive; use at most one per component. `metadataPath` is independent and may be used alone or alongside `podSpecPath` or `fragmentedPodSpecDefinition`:
 
-| Pattern | Use case | Example path |
+| Field | Use case | Example path |
 | --- | --- | --- |
 | `podTemplateSpecPath` | The resource embeds a full pod template. | `.spec.pytorchReplicaSpecs.Master.template` |
-| `podSpecPath` and `metadataPath` | The resource embeds a pod spec, an object metadata, or both. | `.spec.jobTemplate.spec` and `.spec.jobTemplate.metadata` |
+| `podSpecPath` | The resource embeds a bare pod spec. | `.spec.jobTemplate.spec` |
 | `fragmentedPodSpecDefinition` | The pod fields are scattered across the resource. | See the following table. |
+| `metadataPath` | The resource stores pod metadata separately, or only metadata is needed. On its own it gives access to pod metadata but does not make the component pod-bearing. | `.spec.jobTemplate.metadata` |
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `fragmentedPodSpecDefinition` | object | No | Defines how to extract individual pod spec fields when they are scattered across different paths in the component. |
-| `metadataPath` | string | No | The JQ path to the component metadata. Use it only with PodSpecPath, when the pod spec and the metadata are separate. |
+| `metadataPath` | string | No | The JQ path to the component metadata. May be used alone, or with `podSpecPath` or `fragmentedPodSpecDefinition` when the pod spec and metadata are separate. |
 | `podSpecPath` | string | No | The JQ path to a complete PodSpec object. |
 | `podTemplateSpecPath` | string | No | The JQ path to a complete PodTemplateSpec object. |
 

@@ -261,9 +261,8 @@
       "enabled": false
     },
     {
-      "description": "Regenerate SDK code, CRDs, SDK and exporter mocks, catalog files, and licenses after Go module or build tool updates.",
+      "description": "Regenerate SDK code, CRDs, SDK and exporter mocks, catalog files, and licenses after build tool updates.",
       "matchManagers": [
-        "gomod",
         "custom.regex"
       ],
       "postUpgradeTasks": {
@@ -307,9 +306,8 @@
       }
     },
     {
-      "description": "Release branch 0.3 has the karta/sdk layout but predates the exporter module, so its regeneration skips the exporter mocks target it does not have. From 0.4 on a release branch carries the same targets as main and falls through to the rule above. Drop this rule once 0.3 ages out of the base branches renovate.yaml selects.",
+      "description": "Regenerate SDK code, CRDs, SDK mocks, catalog files, and licenses after build tool updates on version 0.3, which predates the exporter.",
       "matchManagers": [
-        "gomod",
         "custom.regex"
       ],
       "matchBaseBranches": [

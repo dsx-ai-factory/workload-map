@@ -15,7 +15,7 @@ The documentation site is built with Fern from the pages listed in `fern/docs.ym
 |---|---|
 | Overview | What Workload Map is, its concepts, its features, and its architecture. No steps. |
 | Getting Started | What to have in place, how to install each component, and the first run: the quickstarts and the first tutorial. |
-| Observability | How to see workloads with the `kli` CLI and the Headlamp plugin. |
+| Observability | How to inspect workloads with the `kli` CLI and the Headlamp plugin, and how to collect and query workload metrics with the DSX workload exporter. |
 | Building on Workload Map | How to write a definition for a workload type, and how to build a controller with the Go library. |
 | Configuration | How to set up and tune a component after it is installed. Today this is the Karta Operator only. |
 | Reference | Facts to look up: commands, flags, fields, values, and the catalog. |
@@ -37,6 +37,7 @@ The following table lists where a change goes. Update every page in the row, in 
 | Changes the output, a flag, or the behavior of a command that a quickstart runs, or a Go call or the example code that a quickstart quotes | Getting Started > Quickstarts, so the output and the code that the page shows stay exact |
 | Adds or changes a `kli` command, flag, column, or output | Reference > CLI Command Reference, and Observability > Inspect Workloads with the CLI when a task changes |
 | Changes the Headlamp plugin | Observability > Inspect Workloads in Headlamp |
+| Changes the DSX workload exporter | Observability > DSX Workload Exporter. Update Installation for Helm setup, Configuration for settings and defaults, and Query Examples for metric labels and joins |
 | Adds or changes a field of the `Karta` resource | Reference > Workload Definition Spec, and Building on Workload Map > Define a Workload Type when the steps change |
 | Adds or changes a catalog definition | Reference > Catalog of Definitions. Do not edit `docs/catalog/` |
 | Adds or changes a Helm chart value | Reference > Helm Chart Values |

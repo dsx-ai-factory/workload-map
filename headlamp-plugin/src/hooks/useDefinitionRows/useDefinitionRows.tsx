@@ -2,6 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReportCRDError } from '../../components/definitionName/KartaCRDFetcher';
 import { buildDefinitionRow, type DefinitionRow } from '../../components/definitions/definitionRow';
 import type { ReportInstancesError } from '../../components/definitions/InstancesErrorContext';
 import { isForbidden } from '../../lib/karta/isForbidden';
@@ -12,9 +13,8 @@ import {
   DefinitionsFetcher,
 } from './DefinitionsFetcher';
 
-// What failed: the definitions themselves, or only the discovery behind the
-// Instances column, which leaves the definitions readable.
-export type FailureScope = 'definitions' | 'instances';
+// What failed: the definitions, the Instances discovery, or the Karta CRD behind the name links.
+export type FailureScope = 'definitions' | 'instances' | 'links';
 
 export interface UseDefinitionRowsResult {
   // null until every selected cluster has answered once. After that, rows of
@@ -32,10 +32,34 @@ export interface UseDefinitionRowsResult {
   // columns depend on.
   hasKartaCRD: boolean;
   retry: () => void;
+  // The retry attempt of the CRD read of each cluster that failed.
+  crdAttempts: ReadonlyMap<string, number>;
+  reportCRDError: ReportCRDError;
+  // For the table to say that access checks of a cluster failed, or recovered.
+  reportAccessError: ReportCRDError;
   // For the Instances cells to say that a list of theirs failed.
   reportInstancesError: ReportInstancesError;
   // Must be rendered: the per-cluster work lives in them.
   fetchers: ReactNode;
+}
+
+// The errors with the one of a cluster set, or cleared with null. The same map
+// is returned when nothing changes.
+function withError(
+  previous: ReadonlyMap<string, Error>,
+  cluster: string,
+  error: Error | null
+): ReadonlyMap<string, Error> {
+  if ((previous.get(cluster) ?? null) === error) {
+    return previous;
+  }
+  const next = new Map(previous);
+  if (error) {
+    next.set(cluster, error);
+  } else {
+    next.delete(cluster);
+  }
+  return next;
 }
 
 // A cluster's state once it has reported and finished loading, else undefined.
@@ -50,6 +74,10 @@ function settledState(states: ReadonlyMap<string, ClusterDefinitions>, cluster: 
 export function useDefinitionRows(): UseDefinitionRowsResult {
   // One counter per cluster, so a retry restarts only the ones that failed.
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(new Map());
+  // Its own counter, so a CRD-only retry does not reload fine definitions.
+  const [crdAttempts, setCrdAttempts] = useState<ReadonlyMap<string, number>>(new Map());
+  const [crdErrors, setCrdErrors] = useState<ReadonlyMap<string, Error>>(new Map());
+  const [accessErrors, setAccessErrors] = useState<ReadonlyMap<string, Error>>(new Map());
   const clusters = useClusters();
   const [states, setStates] = useState<ReadonlyMap<string, ClusterDefinitions>>(new Map());
   // Lists the Instances cells could not read, by cluster and then by kind and
@@ -82,6 +110,14 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
         return next;
       });
     },
+    []
+  );
+  const reportCRDError = useCallback<ReportCRDError>(
+    (cluster, error) => setCrdErrors(previous => withError(previous, cluster, error)),
+    []
+  );
+  const reportAccessError = useCallback<ReportCRDError>(
+    (cluster, error) => setAccessErrors(previous => withError(previous, cluster, error)),
     []
   );
   const onState = useCallback(
@@ -202,8 +238,14 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
         };
       }
     }
+    for (const cluster of clusters) {
+      const error = crdErrors.get(cluster) ?? accessErrors.get(cluster);
+      if (error) {
+        failed.push({ cluster, scope: 'links', error });
+      }
+    }
     return failed;
-  }, [clusters, states, listErrors]);
+  }, [clusters, states, listErrors, crdErrors, accessErrors]);
 
   // Remounting a fetcher restarts the hooks inside it, and dropping its state
   // puts that cluster back in its first-load state. Clusters that answered are
@@ -212,17 +254,38 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
   // its list query again, and that requests the list again even when it loaded
   // earlier and then failed to refresh: a retry restores its rows without
   // waiting for the cache to go stale.
+  //
+  // A CRD-only failure restarts just that read and keeps the rows.
   const retry = useCallback(() => {
-    const failed = new Set(failures.map(failure => failure.cluster));
-    const targets = failed.size > 0 ? failed : new Set(clusters);
-    setStates(previous => new Map([...previous].filter(([cluster]) => !targets.has(cluster))));
-    setAttempts(previous => {
+    const scopes = new Map<string, Set<FailureScope>>();
+    failures.forEach(failure =>
+      scopes.set(failure.cluster, (scopes.get(failure.cluster) ?? new Set()).add(failure.scope))
+    );
+    const reload =
+      scopes.size > 0
+        ? new Set(
+            [...scopes]
+              .filter(([, kinds]) => [...kinds].some(kind => kind !== 'links'))
+              .map(([cluster]) => cluster)
+          )
+        : new Set(clusters);
+    const relink = new Set(
+      [...scopes].filter(([, kinds]) => kinds.has('links')).map(([cluster]) => cluster)
+    );
+    const bump = (targets: Set<string>) => (previous: ReadonlyMap<string, number>) => {
       const next = new Map(previous);
       for (const cluster of targets) {
         next.set(cluster, (previous.get(cluster) ?? 0) + 1);
       }
       return next;
-    });
+    };
+    if (reload.size > 0) {
+      setStates(previous => new Map([...previous].filter(([cluster]) => !reload.has(cluster))));
+      setAttempts(bump(reload));
+    }
+    if (relink.size > 0) {
+      setCrdAttempts(bump(relink));
+    }
   }, [failures, clusters]);
 
   const discoveryByCluster = useMemo(
@@ -248,6 +311,9 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     hasKartaCRD:
       clusters.length === 0 || !clusters.every(cluster => states.get(cluster)?.crdMissing),
     retry,
+    crdAttempts,
+    reportCRDError,
+    reportAccessError,
     reportInstancesError,
     fetchers,
   };

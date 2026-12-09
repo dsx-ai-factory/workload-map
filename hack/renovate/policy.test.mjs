@@ -252,15 +252,26 @@ test('all ecosystems retain license generation and permitted commands', async (t
           const dependency = await dependencyConfig({ manager, datasource, baseBranch, isVulnerabilityAlert, updateType: 'patch' });
           const commands = dependency.postUpgradeTasks.commands;
           const syncCommands = commands.filter((command) => command.startsWith(synchronize));
+          const expectedFilters = ['**/go.mod', '**/go.sum'];
+          if (['gomod', 'custom.regex'].includes(manager)) {
+            if (/^(v|release-)0\.[0-2]$/.test(baseBranch)) {
+              expectedFilters.push('pkg/**', 'charts/karta/crds/**');
+            } else {
+              expectedFilters.push('karta/sdk/**');
+              if (!/^(v|release-)0\.3$/.test(baseBranch)) {
+                expectedFilters.push('dsx-workload-exporter/**/*_mock.go');
+              }
+              expectedFilters.push('charts/karta/crds/**', 'docs/catalog/**');
+            }
+          }
+          expectedFilters.push('NOTICE', 'THIRD_PARTY_LICENSES');
+          assert.deepEqual(dependency.postUpgradeTasks.fileFilters, expectedFilters, `${manager} on ${baseBranch}`);
+          assert.equal(dependency.postUpgradeTasks.executionMode, 'branch');
           if (manager === 'gomod' && !/^(v|release-)0\.[0-2]$/.test(baseBranch)) {
             const modules = ['v0.3', 'release-0.3'].includes(baseBranch)
               ? ['karta/sdk', 'cli', 'karta-wasm'] : inventoryModules;
             assert.equal(commands[0], `${synchronize} ${modules.join(' ')}`);
             assert.equal(syncCommands.length, 1);
-            assert.equal(dependency.postUpgradeTasks.executionMode, 'branch');
-            for (const filter of ['**/go.mod', '**/go.sum', 'NOTICE', 'THIRD_PARTY_LICENSES']) {
-              assert(dependency.postUpgradeTasks.fileFilters.includes(filter), filter);
-            }
           } else {
             assert.equal(syncCommands.length, 0, `${manager} on ${baseBranch} must not synchronize modules`);
           }

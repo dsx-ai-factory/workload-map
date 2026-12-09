@@ -32,7 +32,8 @@ jobs:
           cache: false
 
       - name: Test Go module synchronization
-        run: python3 -B -m unittest discover -s hack/renovate -p 'test_sync_go_modules.py' -v
+        working-directory: hack/renovate
+        run: go test ./...
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

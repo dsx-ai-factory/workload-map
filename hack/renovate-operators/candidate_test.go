@@ -102,6 +102,20 @@ func TestPrepareCandidate(t *testing.T) {
 	}
 }
 
+func TestPrepareCandidatePreservesCommentedAssignment(t *testing.T) {
+	fixture, plan := candidateFixture(t)
+	fixture.write(pinsPath, "# "+verificationBefore+verificationBefore)
+	fixture.base = fixture.commit(true, false)
+	fixture.write(pinsPath, "# "+verificationBefore+verificationAfter)
+	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err != nil {
+		t.Fatal(err)
+	}
+	fixture.write(pinsPath, "# "+verificationAfter+verificationAfter)
+	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err == nil || !strings.Contains(err.Error(), "other than") {
+		t.Fatalf("prepareCandidate(changed comment) = %v", err)
+	}
+}
+
 func TestPrepareCandidateErrors(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -223,12 +237,30 @@ func TestCandidateArtifacts(t *testing.T) {
 	if string(data) != string(again) {
 		t.Fatal("addRecordingHeaders() is not idempotent")
 	}
-	if err := validateCandidateChanges(t.Context(), fixture.root, value); err != nil {
+	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err != nil {
 		t.Fatal(err)
 	}
 	fixture.write("unexpected", "unrelated")
-	if err := validateCandidateChanges(t.Context(), fixture.root, value); err == nil || !strings.Contains(err.Error(), "unexpected changed") {
+	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err == nil || !strings.Contains(err.Error(), "unexpected changed") {
 		t.Fatalf("validateCandidateChanges(extra file) = %v, want rejection", err)
+	}
+}
+
+func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
+	for _, name := range []string{pinsPath, verificationExisting} {
+		t.Run(name, func(t *testing.T) {
+			fixture, plan := candidateFixture(t)
+			c, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(fixture.root, name)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := validateCandidateChanges(t.Context(), fixture.root, c, true); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("deleting %s after recording: got %v, want path error", name, err)
+			}
+		})
 	}
 }
 
@@ -325,7 +357,7 @@ func TestValidateCandidateChangesErrors(t *testing.T) {
 			fixture.write(verificationRecording, verificationBytes)
 			test.change(fixture)
 			value.Base = fixture.base
-			if err := validateCandidateChanges(t.Context(), fixture.root, value); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("validateCandidateChanges() = %v, want %q", err, test.want)
 			}
 		})

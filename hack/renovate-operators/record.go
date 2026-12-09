@@ -15,6 +15,12 @@ import (
 )
 
 func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, candidate candidate, exec executor) (result error) {
+	env := environment(exec.env)
+	for _, pin := range []string{"KIND_VERSION", "KUBECTL_VERSION", "HELM_VERSION"} {
+		if installed := env[pin]; installed == "" || installed != candidate.Defaults[pin] {
+			return fmt.Errorf("installed %s is %q, candidate requires %q; rerun the operator update against the current base", pin, installed, candidate.Defaults[pin])
+		}
+	}
 	if err := writeJSONFile(filepath.Join(opts.Artifacts, "candidate.json"), candidate); err != nil {
 		return err
 	}
@@ -26,7 +32,6 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 
 	cluster := "renovate-" + opts.Group + "-" + opts.RunID + "-" + opts.RunAttempt
 	kubeconfig := filepath.Join(opts.RunnerTemp, "renovate-"+opts.Group+"-kubeconfig")
-	env := environment(exec.env)
 	for key := range env {
 		if strings.HasSuffix(key, "_VERSION") {
 			delete(env, key)
@@ -116,7 +121,8 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 		return err
 	}
 
-	return validateCandidateChanges(ctx, opts.Root, candidate)
+	_, err = validateCandidateChanges(ctx, opts.Root, candidate, true)
+	return err
 }
 
 func collectClusterEvidence(ctx context.Context, exec executor, artifacts string) error {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,12 +135,14 @@ func TestCheckoutCandidateUsesCurrentBase(t *testing.T) {
 }
 
 func TestNeedsRecording(t *testing.T) {
+	fullPage := "[" + strings.Repeat(`{"context":"other"},`, 99) + `{"context":"other"}]`
 	for _, test := range []struct {
 		name, statuses               string
 		draft, failDraft, need, undo bool
 	}{
 		{"verifiedDraft", `[{"context":"e2e/operator-recording","state":"success"}]`, true, false, false, false},
 		{"verifiedReady", `[{"context":"e2e/operator-recording","state":"success"}]`, false, false, false, false},
+		{"pageTwoSuccess", fullPage, false, false, false, false},
 		{"unverifiedDraft", `[]`, true, false, true, false},
 		{"unverifiedReady", `[]`, false, false, true, true},
 		{"latestFailure", `[{"context":"e2e/operator-recording","state":"failure"},{"context":"e2e/operator-recording","state":"success"}]`, true, false, true, false},
@@ -159,7 +162,8 @@ printf '%s\n' "$*" >> "$TEST_COMMAND_LOG"
 case "$1 $2" in
   'pr ready') test "$TEST_DRAFT_FAIL" = false ;;
   api*) case "$2" in
-    */commits/*/statuses) printf '%s\n' "$TEST_STATUSES" ;;
+    */commits/*/statuses\?per_page=100\&page=2) printf '%s\n' '[{"context":"e2e/operator-recording","state":"success"}]' ;;
+    */commits/*/statuses\?per_page=100\&page=1) printf '%s\n' "$TEST_STATUSES" ;;
     */statuses/*) ;;
     *) exit 2 ;;
   esac ;;
@@ -174,6 +178,9 @@ esac
 			calls, err := os.ReadFile(log)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(string(calls), "&page=2") != (test.name == "pageTwoSuccess") {
+				t.Fatalf("unexpected status pages: %s", calls)
 			}
 			if strings.Contains(string(calls), "pr ready --undo") != test.undo {
 				t.Fatalf("draft conversion calls: %s", calls)
@@ -196,7 +203,28 @@ func installTestCommands(t *testing.T, scripts map[string]string) {
 	t.Setenv("PATH", binaries+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+func TestRecordUpdateRejectsMismatchedTools(t *testing.T) {
+	pins := map[string]string{"KIND_VERSION": "v0.30.0", "KUBECTL_VERSION": "v1.34.0", "HELM_VERSION": "v3.16.4"}
+	for key, version := range pins {
+		t.Run(key, func(t *testing.T) {
+			installed := maps.Clone(pins)
+			installed[key] = version + "-old"
+			err := recordUpdate(t.Context(), updateOptions{}, updatePlan{}, candidate{Defaults: pins}, executor{env: environmentList(installed)})
+			if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "rerun") {
+				t.Fatalf("recordUpdate() = %v, want rerun for %s", err, key)
+			}
+		})
+	}
+}
+
 func TestRecordPullRequestLifecycle(t *testing.T) {
+	const toolPins = `KIND_VERSION="${KIND_VERSION:-v0.30.0}"
+KUBECTL_VERSION="${KUBECTL_VERSION:-v1.34.0}"
+HELM_VERSION="${HELM_VERSION:-v3.16.4}"
+`
+	t.Setenv("KIND_VERSION", "v0.30.0")
+	t.Setenv("KUBECTL_VERSION", "v1.34.0")
+	t.Setenv("HELM_VERSION", "v3.16.4")
 	for _, test := range []struct {
 		name        string
 		failInstall bool
@@ -215,8 +243,13 @@ func TestRecordPullRequestLifecycle(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newVerificationFixture(t)
 			fixture.write(".gitignore", "hack/e2e/operators/.installed-versions-*\n")
+			fixture.write(pinsPath, toolPins+verificationBefore)
+			retired := filepath.Join(filepath.Dir(verificationRecording), "retired.yaml")
+			fixture.write(retired, verificationBytes)
 			fixture.base = fixture.commit(true, false)
-			fixture.write(pinsPath, verificationAfter)
+			fixture.write(pinsPath, toolPins+verificationAfter)
+			retiredInPR := filepath.Join(filepath.Dir(verificationRecording), "old-pr-flow.yaml")
+			fixture.write(retiredInPR, verificationBytes)
 			head := fixture.commit(true, false)
 			plan := updatePlan{Group: "example", Branch: "renovate-operators/example/update", Pins: []operatorPin{{Variable: "EXAMPLE_VERSION"}}, Workloads: []string{"example"}, WebhookMode: "auto", Recordings: []recordingPlan{{Operator: "example", VersionVariables: []string{"EXAMPLE_VERSION"}}}}
 			remote := filepath.Join(t.TempDir(), "remote.git")
@@ -363,6 +396,9 @@ if [ "$1" = run ] && [ "$TEST_FAIL_STAGE" = verify ]; then exit 1; fi
 			}
 			if test.want != "" {
 				return
+			}
+			if got := fixture.git("ls-tree", "-r", "--name-only", got, "--", retired, retiredInPR); got != "" {
+				t.Fatalf("published commit retained retired recordings: %s", got)
 			}
 			data, err = os.ReadFile(filepath.Join(fixture.root, verificationRecording))
 			if err != nil {

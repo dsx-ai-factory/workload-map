@@ -170,6 +170,9 @@ jobs:
           tar -xzf "$archive" linux-amd64/helm
           mv linux-amd64/helm helm
           chmod +x kind kubectl helm
+          for pin in KIND_VERSION KUBECTL_VERSION HELM_VERSION; do
+            echo "$pin=${!pin}" >> "$GITHUB_ENV"
+          done
 
       - name: Install pinned Renovate
         run: |

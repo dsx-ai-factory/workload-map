@@ -61,7 +61,6 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 	changes := make(map[string]pinChange)
 	keys := maps.Clone(old)
 	maps.Copy(keys, updated)
-	expected := string(before)
 	for key := range keys {
 		oldValue, hadOld := old[key]
 		newValue, hasNew := updated[key]
@@ -74,15 +73,19 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 		if !hadOld || !hasNew || !safeVersion.MatchString(newValue) {
 			return result, fmt.Errorf("invalid candidate version for %q: %q", key, newValue)
 		}
-		previous := fmt.Sprintf(`%s="${%s:-%s}"`, key, key, oldValue)
-		next := fmt.Sprintf(`%s="${%s:-%s}"`, key, key, newValue)
-		expected = strings.ReplaceAll(expected, previous, next)
 		changes[key] = pinChange{Before: oldValue, After: newValue}
 	}
 	if len(changes) == 0 {
 		return result, fmt.Errorf("no changed pins for operator group %q", plan.Group)
 	}
-	if expected != string(after) {
+	expected := defaultPattern.ReplaceAllFunc(before, func(assignment []byte) []byte {
+		key, _, _ := bytes.Cut(assignment, []byte("="))
+		if change, ok := changes[string(key)]; ok {
+			return fmt.Appendf(nil, `%s="${%s:-%s}"`, key, key, change.After)
+		}
+		return assignment
+	})
+	if !bytes.Equal(expected, after) {
 		return result, fmt.Errorf("global.env contains changes other than the selected version pins")
 	}
 	versions := make(map[string]string, len(plan.Recordings))
@@ -117,7 +120,8 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 		return result, fmt.Errorf("operator group %q has no recording coverage", plan.Group)
 	}
 	result = candidate{Base: base, Group: plan.Group, Versions: versions, Directories: directories, Pins: changes, Defaults: updated}
-	return result, validateCandidateChanges(ctx, root, result)
+	_, err = validateCandidateChanges(ctx, root, result, false)
+	return result, err
 }
 
 func verifyInstalled(candidate candidate, plan updatePlan, path string) error {
@@ -237,11 +241,17 @@ func addRecordingHeaders(root string, candidate candidate) error {
 	return nil
 }
 
-func validateCandidateChanges(ctx context.Context, root string, candidate candidate) error {
-	for _, args := range [][]string{{"diff", "--name-only", "--no-renames", "-z", candidate.Base}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+func validateCandidateChanges(ctx context.Context, root string, candidate candidate, allowRecordingDeletions bool) ([]string, error) {
+	var deleted []string
+	base := candidate.Base
+	if allowRecordingDeletions {
+		// Stage changes relative to the PR head, including retired recordings added by the PR.
+		base = "HEAD"
+	}
+	for _, args := range [][]string{{"diff", "--name-only", "--no-renames", "-z", base}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
 		changed, err := gitOutput(ctx, root, args...)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for name := range strings.SplitSeq(strings.TrimSuffix(string(changed), "\x00"), "\x00") {
 			if name == "" {
@@ -256,20 +266,24 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 				}
 			}
 			if !allowed {
-				return fmt.Errorf("unexpected changed file: %s", name)
+				return nil, fmt.Errorf("unexpected changed file: %s", name)
 			}
 			path, err := candidatePath(root, name)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			info, err := os.Lstat(path)
+			if allowRecordingDeletions && args[0] == "diff" && name != pinsPath && os.IsNotExist(err) {
+				deleted = append(deleted, name)
+				continue
+			}
 			if err != nil {
-				return fmt.Errorf("inspect changed file %s: %w", name, err)
+				return nil, fmt.Errorf("inspect changed file %s: %w", name, err)
 			}
 			if !info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0 {
-				return fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
+				return nil, fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
 			}
 		}
 	}
-	return nil
+	return deleted, nil
 }

@@ -162,17 +162,9 @@ func runUpdates(ctx context.Context, opts updateOptions, binary string, commands
 }
 
 func needsRecording(ctx context.Context, opts updateOptions, pr updatePR, commands executor) (bool, error) {
-	var statuses []struct{ Context, State string }
-	if err := commands.outputJSON(ctx, &statuses, "gh", "api", "repos/"+opts.Repository+"/commits/"+pr.HeadRefOid+"/statuses"); err != nil {
+	succeeded, err := recordingSucceeded(ctx, opts.Repository, pr.HeadRefOid, commands)
+	if err != nil || succeeded {
 		return false, err
-	}
-	for _, status := range statuses {
-		if status.Context == "e2e/operator-recording" {
-			if status.State == "success" {
-				return false, nil
-			}
-			break
-		}
 	}
 	// Renovate's draftPR setting applies only when a PR is first created.
 	if !pr.IsDraft {
@@ -181,6 +173,25 @@ func needsRecording(ctx context.Context, opts updateOptions, pr updatePR, comman
 		}
 	}
 	return true, nil
+}
+
+func recordingSucceeded(ctx context.Context, repository, head string, commands executor) (bool, error) {
+	const pageSize = 100
+	for page := 1; ; page++ {
+		var statuses []struct{ Context, State string }
+		url := fmt.Sprintf("repos/%s/commits/%s/statuses?per_page=%d&page=%d", repository, head, pageSize, page)
+		if err := commands.outputJSON(ctx, &statuses, "gh", "api", url); err != nil {
+			return false, err
+		}
+		for _, status := range statuses {
+			if status.Context == "e2e/operator-recording" {
+				return status.State == "success", nil
+			}
+		}
+		if len(statuses) < pageSize {
+			return false, nil
+		}
+	}
 }
 
 func checkoutCandidate(ctx context.Context, baseBranch, head string, commands executor) (string, error) {
@@ -241,13 +252,15 @@ func recordPullRequest(ctx context.Context, opts updateOptions, plan updatePlan,
 }
 
 func commitRecordings(ctx context.Context, opts updateOptions, candidate candidate, commands executor) error {
-	if err := validateCandidateChanges(ctx, opts.Root, candidate); err != nil {
+	deleted, err := validateCandidateChanges(ctx, opts.Root, candidate, true)
+	if err != nil {
 		return err
 	}
 	files, err := candidateFiles(opts.Root, candidate)
 	if err != nil {
 		return err
 	}
+	files = append(files, deleted...)
 	if err := commands.run(ctx, append([]string{"git", "add", "--"}, files...)...); err != nil {
 		return err
 	}

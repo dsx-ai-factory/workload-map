@@ -752,7 +752,7 @@ Configuration has a shared part, read by discovery, and one part per consumer. A
 | Grouping (shared) | Rules that link workloads to a parent: a Pod selector, the parent's kind, and the Pod label holding the parent's name | No rules. Today's exporter Pod association maps to one rule |
 | CR exporter | On or off; whether Karta results go into the CR; labels and annotations to copy | Off. When on: every workload, GPU and CPU |
 | Metrics exporter | On or off; the exporter's current metric settings | Same as today's exporter's default |
-| Karta enricher | On or off; where Karta definitions come from: the built-in catalog always, Karta objects in the cluster only when enabled | On when the metrics exporter is on, or when the CR exporter includes Karta. Cluster definitions off: only the built-in catalog is used |
+| Karta enricher | On or off; where Karta definitions come from: the built-in catalog always, Karta objects in the cluster only when enabled | On when the metrics exporter is on, or when the CR exporter includes Karta. Cluster definitions off: only the built-in catalog is used. The release that replaces today's exporter keeps them on (open question 9) |
 
 Wrapper kinds live in the shared discovery part, not in a consumer's settings, because they change which object is the root for every consumer.
 
@@ -760,16 +760,19 @@ Wrapper kinds live in the shared discovery part, not in a consumer's settings, b
 
 The unified controller replaces both KWD and the exporter's discovery in steps, so the Workload CR stays available to its readers throughout.
 
-1. Build the controller in the Karta repo with discovery, the tree and the metrics exporter. It replaces today's exporter with the same metrics.
+1. Build the controller in the Karta repo with discovery, the tree and the metrics exporter. It replaces today's exporter with the same metrics, so Karta definitions from the cluster stay on in this release, as they are in today's exporter (open question 9).
 2. Carry today's exporter Pod association setting over as a grouping rule, so its metrics keep the same workload identity.
 3. Add the CR exporter, off by default. Run it beside KWD on a test cluster and compare the CRs both produce.
 4. Measure at 30K Pods: API load, memory, time to reflect changes, drain and recovery after restart.
 5. Switch clusters from KWD to the CR exporter, one at a time; then retire KWD.
 6. Move kli and Headlamp to the shared discovery logic.
+7. In a later release, switch Karta definitions from the cluster to off by default (open question 9).
 
 KWD's in-flight work (KWD PR #134, in-memory discovery) is not lost: its compact Pod cache and metadata-only owner watches move into the unified controller.
 
 One reader-visible change needs planning before clusters switch from KWD (step 5): status.lastReconcileTime. KWD updates it on every reconcile pass, including passes that change nothing, and its API documents it as a liveness signal for the controller. The CR exporter has no per-CR heartbeat, so on a quiet cluster the field stops moving, and a reader that treats a frozen value as "controller down" would raise false alarms. Proposed: the CR exporter sets the field only when it writes the CR, the field is documented as "last written", and readers that use it for liveness move to the controller-level freshness signal (open question 5). Find those readers before step 5.
+
+One metrics-visible change needs planning before step 7: Karta definitions from the cluster. Today's exporter reads them by default, and the unified controller's final default is the built-in catalog only. An exporter user with custom definitions or catalog overrides in the cluster would see Karta status and component metrics change when the default flips. Open question 9 proposes how to stage it.
 
 ## Alternatives Considered
 
@@ -807,7 +810,7 @@ Decided:
 | Where it runs | A new controller |
 | Per-CR heartbeat | None. CRs are written only when they differ from the tree; freshness comes from one controller-level signal (open question 5) |
 | Grouping bare Pods | A generic parent and child link between workloads, from configured rules in the shared discovery. The child stores the link; the parent keeps a count. Today's exporter Pod association becomes one rule |
-| Karta definitions | Built-in catalog only by default. Karta objects in the cluster are off; enabling them is a setting, and then a cluster definition overrides the catalog one. Decided after the design review |
+| Karta definitions | Built-in catalog only by default. Karta objects in the cluster are off; enabling them is a setting, and then a cluster definition overrides the catalog one. Decided after the design review. The release that replaces today's exporter keeps them on, and a later release flips the default (open question 9) |
 
 Still open:
 
@@ -819,3 +822,8 @@ Still open:
 6. Grouping limits and naming. Are one level, one parent per workload, a real parent object, and no component on children's Pods enough for the first version? Kueue pod groups and today's Pod association fit them. Should the parent also show expected against present children while a group forms (Kueue's pod-group-total-count)? Proposed: not in the first version. And our CRD and Kueue's are both kind Workload, so kubectl get workloads is ambiguous: keep the name and give ours a distinct short name, or rename the kind?
 7. Building the tree: separated or combined (see Karta enricher). Two writers (discovery and the Karta enricher) or one builder that takes both inputs? Proposed: separated, with shared watches, a revision guard on Karta results, and definitions as an optional source of grouping rules later.
 8. Per-Pod matching. KWD's CR has status.pods\[\].matching: whether the Pod matches the controller's device filters, true for every Pod when no filter is set. The CR exporter covers every workload, GPU and CPU. Should the field stay, filled from a shared device filter setting, so readers can still pick out GPU Pods; be always true; or be dropped? Proposed: keep it, filled from the device use the tree already holds for metrics. Dropping it or making it always true would break readers that filter on it.
+9. Cluster definitions when replacing today's exporter. Today's exporter reads Karta definitions from the cluster by default; the unified controller's default is the built-in catalog only. Options: flip the default at the switch and document it; keep the old default only for upgrades from the exporter chart; detect Karta objects at install time with Helm lookup, which returns nothing under GitOps tools that render templates without cluster access; or stage the change over two releases. Proposed: stage it, with a check.
+   - The release that replaces today's exporter keeps cluster definitions on, so migration step 1 changes no metrics. When the setting is on by default rather than set explicitly, the controller logs a deprecation warning that says the default changes in a later release.
+   - A kli check lists the Karta objects in the cluster and the workloads they match, so a user can see whether to set the option before the flip. The chart's install notes point to it.
+   - A later release flips the default to the built-in catalog only. A user who still needs cluster definitions sets the option; everyone else stops paying for the Karta watch and its RBAC.
+   Still to decide: the release that flips the default, and whether the warning also fires when cluster definitions are on but the cluster has no Karta objects.

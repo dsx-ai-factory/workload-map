@@ -62,14 +62,15 @@ Each entry holds:
 - the Pods that belong to the workload, with the fields consumers need (phase, node, device use). Finished Pods (Failed, Succeeded) are left out by default; a shared setting keeps them until they are deleted;
 - Karta results, when the Karta enricher is on: the matched definition and what it adds to the tree.
 
-An entry is created from two sources:
+An entry is created from three sources:
 
 - discovery, when a Pod maps to a root that has no entry yet;
+- grouping, part of discovery, when a grouping rule links a workload to a parent that has no entry yet. The parent's entry has no Pods of its own, and it exists whether or not the Karta enricher is on;
 - the Karta enricher, when Karta knows a workload that has no Pods yet, for example a suspended or pending job.
 
-Both sources key the entry by the same root, so a workload that Karta found first and whose Pods appear later stays one entry.
+All sources key the entry by the same root, so a workload that Karta found first and whose Pods appear later stays one entry.
 
-Two parts write to the tree: discovery writes the owner chain and the Pods, and the Karta enricher writes Karta results and the workloads Karta knows without Pods. Consumers only read it. The tree is rebuilt from the cluster on every start. Whether to also save it for a quicker recovery is an open question.
+Two parts write to the tree: discovery writes the owner chain, the Pods, the parent links and the grouping parents, and the Karta enricher writes Karta results and the workloads Karta knows without Pods. Consumers only read it. The tree is rebuilt from the cluster on every start. Whether to also save it for a quicker recovery is an open question.
 
 ### Tree API
 
@@ -111,10 +112,10 @@ type Workload struct {
 	Root     ObjectRef
 	Owners   []OwnerNode  // merged owner tree, from the root down to the Pods
 	Pods     []Pod        // finished Pods only when configured
-	Karta    *KartaResult // nil when the enricher is off or no definition matched
+	Karta    *KartaResult // nil when the enricher is off or has not evaluated the workload yet
 	Parent   *ParentLink  // set on a grouped child
 	Children ChildrenInfo // set on a parent: count and rule, not the list
-	Sources  SourceSet    // who created the entry: Discovery, Karta, or both
+	Sources  SourceSet    // who created or keeps the entry: Discovery, Grouping, Karta
 	Revision uint64       // bumped on every change; lets a consumer skip work it already did
 }
 
@@ -132,7 +133,7 @@ type Pod struct {
 }
 
 type KartaResult struct {
-	Definition DefinitionRef // source (Catalog or Cluster) and name
+	Definition DefinitionRef // source (Catalog or Cluster) and name; empty when no definition matched
 	Components []Component
 	Links      []ObjectRef
 	Phases     []string
@@ -222,10 +223,14 @@ type DiscoveryWriter interface {
 	RemovePod(ctx context.Context, podUID types.UID) error
 
 	// RemoveRoot drops the entry when its root is deleted, unless Karta still
-	// knows it; then only the discovery part goes.
+	// knows it; then only the discovery part goes. A grouping parent's entry
+	// goes the same way when the parent object is deleted; its children stay,
+	// with the link cleared.
 	RemoveRoot(ctx context.Context, root Key) error
 
 	// SetParent links or unlinks a child (nil link) after a grouping rule runs.
+	// Linking creates the parent's entry if it has none, with source Grouping.
+	// Unlinking the last child keeps the parent's entry while the parent object exists.
 	SetParent(ctx context.Context, child Key, link *ParentLink) error
 
 	// MarkSynced is called once after the initial rebuild; it flips Ready.
@@ -324,7 +329,7 @@ var vllm = &Workload{
 			{Name: "leader", Instances: []Instance{{Key: "0", Replicas: 1}, {Key: "1", Replicas: 1}}},
 			{Name: "worker", Instances: []Instance{{Key: "0", Replicas: 2}, {Key: "1", Replicas: 2}}},
 		},
-		Phases:    []string{"Initializing"}, // vllm-1-2 still Pending, so not all replicas are ready
+		Phases:    []string{"Initializing"}, // the LeaderWorkerSet reports Progressing True while vllm-1-2 is Pending
 		Evaluated: metav1.Condition{Type: "KartaEvaluated", Status: metav1.ConditionTrue, Reason: "Matched"},
 	},
 	Sources:  SourceSet{Discovery: true, Karta: true},
@@ -338,7 +343,7 @@ What the example shows:
 - No grouping rule is needed. The owner chain alone reaches the LeaderWorkerSet, so it is one entry and one CR with all six Pods.
 - Instances come from Karta, not from the tree. The tree has two worker StatefulSets; "group 0" and "group 1" come from the definition: the group-index label gives the instance, worker-index "0" marks the leader, and the leader-name annotation marks workers.
 - A leader restart keeps the entry. Deleting leader Pod vllm-0 makes Kubernetes delete its worker StatefulSet and Pods, and the LeaderWorkerSet recreates the group. The root is unchanged, so only the entry's Pods and owner nodes change, and the events collapse to a few updates for vllm.
-- With vllm-1-2 Pending, the definition maps the workload to Initializing; once it runs, Running.
+- Phases come from the LeaderWorkerSet's status, not from the Pods. While vllm-1-2 is Pending, the LeaderWorkerSet reports Progressing True, which the definition maps to Initializing. Once every group is ready, it reports Available True, which maps to Running.
 
 The example fills in two shapes the API above leaves open: KartaComponent has an instance, and Component lists its instances with their replicas, matching the CR's instances list.
 
@@ -361,7 +366,7 @@ How it works, at a high level:
 Three things are added to the exporter's logic for this design:
 
 - keeping the merged owner tree, not only the root and the Pods;
-- reacting only to Pod changes that can move a Pod to another workload;
+- reacting only to the Pod changes that matter to the tree: changes that can move a Pod to another workload, and changes to the Pod fields the tree stores (phase, node, device use);
 - finding a changed owner's descendants directly, instead of rescanning the namespace.
 
 With finished Pods off (the default), a Pod that moves to Failed or Succeeded leaves its workload, and the workload gets an event. A bare Pod is its own root, so its workload is removed when it finishes; if it was grouped, its parent's child count drops.
@@ -387,12 +392,15 @@ Limits for the first version (open question 6):
 - At most one parent per workload, and no cycles.
 - The parent is a real object with a UID.
 - A rule applies only to Pods with no controller owner. A Pod owned by a Job or another controller keeps its root.
+- A parent's Karta definition sets no component on its children's Pods. The enricher writes only the parent's entry, so the revision check on that one entry covers the result. Today's catalog needs nothing more: the Kueue definition has only a root component. If a definition later gives children's Pods a component, the tree can bump a parent's revision whenever a child changes and keep those components on the parent's entry, so the single-entry write and its revision check still hold.
 
 Lifecycle follows the owner rules:
 
 - A parent created after its children: the children wait, with Grouped False and reason ParentMissing, as discovery waits for an owner created after its Pod. With Kueue this is the normal path, since Kueue creates its Workload after it sees the Pods.
 - A parent with no owner reference back to the Pod: Grouped False with reason ParentInvalid, and the Pod stays its own workload.
-- A deleted parent: the children stay, with the link cleared.
+- The first linked child creates the parent's entry, with Karta on or off. The parent object is read from discovery's watch on the rule's parent kind, which is also how discovery checks its owner references.
+- A parent whose children are all gone keeps its entry while the parent object exists, as open question 1 proposes for workloads whose Pods all went away.
+- A deleted parent: its entry goes, unless Karta still knows it, and the children stay, with the link cleared.
 - A child that stops matching the rule, for example after a label change, is unlinked.
 
 Grouping rules live in the shared discovery library, so all four tools group Pods alike, not only find the same roots.
@@ -523,7 +531,7 @@ CR exporter rules:
 - No per-CR heartbeat. It writes a CR only when the CR differs from the tree, so a quiet cluster makes no per-workload writes. Readers learn that the CRs are current from one controller-level freshness signal instead (see open question 5).
 - It does not start deleting CRs until discovery has rebuilt the tree after a start; otherwise a restart would delete every CR.
 - It changes only the CRs it manages, marked with its own label. It never deletes a CR it did not create, such as one KWD wrote, just because the workload is missing from the tree. Taking over KWD's CRs during migration is a separate, explicit step.
-- A workload that has no Pods gets a CR only when the Karta enricher is on (see open question 1).
+- A workload that has no Pods gets a CR only when it is a grouping parent or the Karta enricher is on (see open question 1).
 
 How the CR exporter handles events, step by step:
 
@@ -671,7 +679,7 @@ status:
   pods:
     - name: train-a-head
       phase: Running
-      karta: { component: workload }                 # from the parent's definition
+      # no karta: today's Kueue definition has no Pod component
   conditions:
     - { type: Ready, status: "True", reason: Reconciled }
     - { type: Grouped, status: "True", reason: RuleMatched }   # new
@@ -695,23 +703,22 @@ spec:
     karta:
       definition: { source: Catalog, name: kueue-x-k8s-io-workload-v1beta2 }
       components:
-        - name: workload
-          kind: { version: v1, kind: Pod }
-          instances: [ { replicas: 2 } ]
+        - name: workload                            # the root, the only component today
+          kind: { group: kueue.x-k8s.io, version: v1beta2, kind: Workload }
     resources: []                                   # owns no Pods directly
 status:
   children: { count: 2, rule: kueue-pod-group }     # new: a count, not the list
   pods: []                                          # the Pods stay on the children
   karta:
-    phases: [Running]                               # evaluated over the children's Pods
+    phases: [Running]                               # Admitted and PodsReady are True on train-a
   conditions:
     - { type: Ready, status: "True", reason: Reconciled }
     - { type: KartaEvaluated, status: "True", reason: Matched }
 ```
 
 - Each Pod is in exactly one CR, its child's. The parent's status.pods stays empty.
-- The Karta enricher evaluates the parent's definition over its children's Pods: phases go on the parent, each Pod's component on its child.
-- Before Kueue admits the group, the Pods exist but are held by Kueue's scheduling gate. The children show Pending Pods; the parent's phase says the group is queued.
+- The Karta enricher evaluates the parent's definition against the Kueue Workload's own conditions, and the phases go on the parent. Today's definition has only the root component, so the child Pods get no Karta component. Giving them one needs a definition change, like the membership field in step 4 of the build comparison.
+- Before Kueue admits the group, the Pods exist but are held by Kueue's scheduling gate. The children show Pending Pods, and the parent is Initializing, because train-a has Admitted False.
 - A Kueue Workload for a Job needs no grouping: Kueue makes it a child of the Job, and the Job stays the root, in today's CR shape.
 - Normal workloads (Jobs, PyTorchJobs, Deployments) have no spec.parent and no status.children.
 
@@ -804,11 +811,11 @@ Decided:
 
 Still open:
 
-1. Workloads with no Pods when Karta is off. Proposed: follow KWD today. KWD never creates a workload that has never had Pods, and keeps a workload whose Pods all went away while its root still exists (scale to zero), on by default; it removes it when the root is deleted. With Karta on, the enricher covers workloads that have not had Pods yet.
+1. Workloads with no Pods when Karta is off. Proposed: follow KWD today. KWD never creates a workload that has never had Pods, and keeps a workload whose Pods all went away while its root still exists (scale to zero), on by default; it removes it when the root is deleted. With Karta on, the enricher covers workloads that have not had Pods yet. Grouping parents are an exception either way: they never have Pods of their own, and get an entry from their first linked child.
 2. Metrics with several replicas. Proposed: every replica builds the tree, so a standby is warm; only the leader serves workload metrics and writes CRs. Other replicas expose no workload series, so Prometheus never sees duplicates, and failover takes a leader switch, not a rebuild.
 3. Saving the tree for a quick recovery. Should the controller save the in-memory tree to a file or a ConfigMap, and load it on start before discovery finishes rebuilding? Today a rebuild took 46 s at 10K Pods (the exporter's load test); 2-3 min is estimated at 30K. Points to weigh: a ConfigMap holds at most 1 MiB, so a 30K-Pod tree would need splitting or compression; a file needs a persistent volume to survive a Pod moving to another node; a saved tree is stale on load, so it can only be a starting point, and the CR exporter must still wait for discovery to confirm before deleting CRs. When the CR exporter is on, the Workload CRs could serve as the saved copy instead (KWD restores from them today). A saved copy in a ConfigMap has a second use: when the CR exporter is off, kli and Headlamp can read the tree from it instead of running discovery themselves. A file on the controller's volume does not help them, since they cannot read it. They need read access to that ConfigMap, and they should show how old the saved copy is. The saved copy records when it was saved; whether the controller is still running comes from the freshness signal of open question 5.
 4. Today's exporter's store. Does the Karta enricher keep it as a private cache of Karta results, or does the tree replace it?
 5. Freshness signal in one place. Instead of KWD's per-CR heartbeat, one small object, renewed by the leader, records the last time the controller confirmed that discovery is ready, its watches are healthy, and the CRs match the tree. The tree is kept current by events, not by periodic scans, so the timestamp means "confirmed current at", not "last full scan". A stalled or stopped controller stops renewing, so readers notice. kli, Headlamp and any other CR reader check it once: recent enough, they trust every managed CR; missing or old, they run discovery themselves. Cost: one write per renew period, whatever the cluster size. Still to decide: the object kind (a Lease, or a small ConfigMap that can also carry the controller version and the enabled consumers), the renew period, and the age at which readers stop trusting the CRs. Proposed: keep it apart from the saved tree of open question 3. The saved tree is large and changes with the cluster; this signal is a few fields rewritten on a timer, and mixing them would make every renew rewrite the whole tree.
-6. Grouping limits and naming. Are one level, one parent per workload, and a real parent object enough for the first version? Kueue pod groups and today's Pod association fit them. Should the parent also show expected against present children while a group forms (Kueue's pod-group-total-count)? Proposed: not in the first version. And our CRD and Kueue's are both kind Workload, so kubectl get workloads is ambiguous: keep the name and give ours a distinct short name, or rename the kind?
+6. Grouping limits and naming. Are one level, one parent per workload, a real parent object, and no component on children's Pods enough for the first version? Kueue pod groups and today's Pod association fit them. Should the parent also show expected against present children while a group forms (Kueue's pod-group-total-count)? Proposed: not in the first version. And our CRD and Kueue's are both kind Workload, so kubectl get workloads is ambiguous: keep the name and give ours a distinct short name, or rename the kind?
 7. Building the tree: separated or combined (see Karta enricher). Two writers (discovery and the Karta enricher) or one builder that takes both inputs? Proposed: separated, with shared watches, a revision guard on Karta results, and definitions as an optional source of grouping rules later.
 8. Per-Pod matching. KWD's CR has status.pods\[\].matching: whether the Pod matches the controller's device filters, true for every Pod when no filter is set. The CR exporter covers every workload, GPU and CPU. Should the field stay, filled from a shared device filter setting, so readers can still pick out GPU Pods; be always true; or be dropped? Proposed: keep it, filled from the device use the tree already holds for metrics. Dropping it or making it always true would break readers that filter on it.

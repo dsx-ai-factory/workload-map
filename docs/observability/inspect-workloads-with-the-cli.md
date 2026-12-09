@@ -96,6 +96,13 @@ To see how a workload would look before you submit it, run `kli describe` with `
 kli describe -f jobset.yaml
 ```
 
+To preview a manifest using only built-in definitions, add `--catalog-only`.
+This skips cluster access and any definitions installed in the cluster.
+
+```bash
+kli describe -f jobset.yaml --catalog-only
+```
+
 The following output is for the JobSet manifest in the [CLI quickstart](../getting-started/quickstarts/quickstart-cli.md):
 
 ```text

@@ -75,6 +75,9 @@ It answers what a workload would look like before it is submitted.`
   # Preview a manifest before submitting it, no cluster needed
   kli describe -f jobset.yaml
 
+  # Preview using only built-in definitions without contacting a cluster
+  kli describe -f jobset.yaml --catalog-only
+
   # Machine output for scripting or agents
   kli describe pytorchjob/llama-finetune -o json`
 
@@ -99,6 +102,7 @@ type describeOptions struct {
 	podLimit       int
 	componentLimit int
 	file           string
+	catalogOnly    bool
 }
 
 // machineError is the shape a failure takes in the machine formats. Only the
@@ -129,6 +133,9 @@ func newDescribeCommand() *cobra.Command {
 		Long:    describeLong,
 		Example: describeExample,
 		Args: usageArgs(func(cmd *cobra.Command, args []string) error {
+			if opts.catalogOnly && opts.file == "" {
+				return fmt.Errorf("--%s requires --%s", flagCatalogOnly, flagFile)
+			}
 			if opts.file != "" {
 				if len(args) > 0 {
 					return fmt.Errorf(
@@ -178,6 +185,8 @@ func newDescribeCommand() *cobra.Command {
 	cmd.Flags().IntVar(&opts.podLimit, flagPodLimit, 0, usagePodLimit)
 	cmd.Flags().IntVar(&opts.componentLimit, flagComponentLimit, 0, usageComponentLimit)
 	cmd.Flags().StringVarP(&opts.file, flagFile, "f", "", usageFile)
+	cmd.Flags().BoolVar(&opts.catalogOnly, flagCatalogOnly, false,
+		"Use only built-in definitions with --file, without contacting the cluster")
 
 	return cmd
 }
@@ -258,10 +267,15 @@ func describeManifest(
 		return nil, nil, err
 	}
 
-	// Read best-effort: an unreachable cluster degrades to the embedded catalog,
-	// which is what lets file mode work with no cluster at all.
-	resolver, loadWarnings := loadDefinitionsForCommand(cmd, clusterAccess())
-	warnings := warningMessages(loadWarnings)
+	var resolver *definitions.Resolver
+	var warnings []string
+	if opts.catalogOnly {
+		resolver = definitions.LoadCatalog(isExperimentalEnabled(cmd))
+	} else {
+		var loadWarnings []definitions.Warning
+		resolver, loadWarnings = loadDefinitionsForCommand(cmd, clusterAccess())
+		warnings = warningMessages(loadWarnings)
+	}
 
 	gvk := obj.GroupVersionKind()
 	if gvk.Kind == "" || gvk.Version == "" {

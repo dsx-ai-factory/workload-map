@@ -18,6 +18,34 @@ const PHASES = [
   ['Undefined', ''],
 ] as const satisfies readonly (readonly [string, StatusItem['status']])[];
 
+type KartaPhase = (typeof PHASES)[number][0];
+
+// A workload in one of these phases has ended: it has nothing running to
+// measure. Typed against the table, so a name that is not a phase does not
+// compile.
+const ENDED_PHASES: readonly KartaPhase[] = ['Completed', 'Failed'];
+
+export function hasEnded(phases: readonly string[]): boolean {
+  return phases.some(phase => (ENDED_PHASES as readonly string[]).includes(phase));
+}
+
+// Phases in which the workload's pods are doing their work.
+const RUNNING_PHASES: readonly KartaPhase[] = ['Running', 'Degraded'];
+
+const SUSPENDED_PHASES: readonly KartaPhase[] = ['Suspending', 'Suspended', 'Resuming'];
+
+// A suspended workload is not doing its work even when it is also Degraded.
+export function isRunning(phases: readonly string[]): boolean {
+  return (
+    !isSuspended(phases) &&
+    phases.some(phase => (RUNNING_PHASES as readonly string[]).includes(phase))
+  );
+}
+
+export function isSuspended(phases: readonly string[]): boolean {
+  return phases.some(phase => (SUSPENDED_PHASES as readonly string[]).includes(phase));
+}
+
 // Shown in place of the phases when they could not be evaluated.
 export const STATUS_UNAVAILABLE_LABEL = 'Unavailable';
 

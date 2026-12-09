@@ -25,12 +25,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -302,6 +302,40 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 
 .PHONY: check-operator-updates
 check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
+
+##@ PR issue gate (nested module)
+
+.PHONY: fmt-pr-issue-gate
+fmt-pr-issue-gate: ## Format the PR issue gate
+	cd hack/pr-issue-gate && go fmt ./...
+
+.PHONY: fmt-check-pr-issue-gate
+fmt-check-pr-issue-gate: ## Check PR issue gate formatting
+	@set -e; \
+	cd hack/pr-issue-gate; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-pr-issue-gate
+vet-pr-issue-gate: ## Vet the PR issue gate
+	cd hack/pr-issue-gate && go vet ./...
+
+.PHONY: lint-pr-issue-gate
+lint-pr-issue-gate: golangci-lint ## Lint the PR issue gate
+	cd hack/pr-issue-gate && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-pr-issue-gate
+test-pr-issue-gate: ## Test the PR issue gate against a fake GitHub API
+	cd hack/pr-issue-gate && go test ./...
+
+.PHONY: modules-check-pr-issue-gate
+modules-check-pr-issue-gate: ## Verify PR issue gate module metadata
+	cd hack/pr-issue-gate && go mod tidy -diff
+	cd hack/pr-issue-gate && go mod verify
+
+.PHONY: check-pr-issue-gate
+check-pr-issue-gate: fmt-check-pr-issue-gate vet-pr-issue-gate lint-pr-issue-gate modules-check-pr-issue-gate test-pr-issue-gate ## Full PR issue gate presubmit
 
 ##@ CLI
 

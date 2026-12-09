@@ -75,11 +75,15 @@ export interface ComponentNode {
   Instances: InstanceNode[];
 }
 
+// What the engine reads off the workload for one instance. Nothing in it is
+// read here yet.
+export type ExtractedInstance = Record<string, unknown>;
+
 export interface InstanceNode {
   InstanceKey: string | null;
   ReplicaKey: string | null;
   Scale: Scale | null;
-  ExtractedInstance: unknown;
+  ExtractedInstance: ExtractedInstance | null;
   Children: ComponentNode[];
 }
 

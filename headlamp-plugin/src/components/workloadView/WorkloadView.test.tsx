@@ -10,7 +10,8 @@ const {
   useServedKinds,
   useList,
   makeWorkloadClass,
-  evaluatePhases,
+  buildTree,
+  mapProps,
   headerProps,
   routeParams,
 } = vi.hoisted(() => ({
@@ -19,7 +20,8 @@ const {
   useServedKinds: vi.fn(),
   useList: vi.fn(),
   makeWorkloadClass: vi.fn(),
-  evaluatePhases: vi.fn(),
+  buildTree: vi.fn(),
+  mapProps: [] as any[],
   headerProps: [] as any[],
   routeParams: { current: {} as Record<string, string> },
 }));
@@ -41,12 +43,36 @@ vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
   groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
 }));
 vi.mock('../../lib/karta/workloads', () => ({ makeWorkloadClass }));
-vi.mock('../../lib/karta/kartaUtil', () => ({ evaluatePhases }));
+vi.mock('../../lib/karta/kartaUtil', () => ({ buildTree }));
+vi.mock('../workloadMap/WorkloadMap', () => ({
+  WorkloadMap: (props: any) => {
+    mapProps.push(props);
+    return <div data-testid="map" />;
+  },
+}));
 vi.mock('../workloadHeader/WorkloadHeader', () => ({
   WorkloadHeader: (props: any) => {
     headerProps.push(props);
-    return <div data-testid="header">{props.phases.join(',')}</div>;
+    return (
+      <div data-testid="header-box">
+        <div data-testid="header">{props.phases?.join(',')}</div>
+        {props.children}
+      </div>
+    );
   },
+}));
+
+vi.mock('../workloadVitals/WorkloadVitals', () => ({
+  WorkloadVitals: (props: any) => (
+    <div data-testid="vitals">
+      {[
+        props.creationTimestamp,
+        props.phases.join(','),
+        props.statusError ?? '',
+        props.statusPending ? 'pending' : '',
+      ].join('|')}
+    </div>
+  ),
 }));
 
 import { fromWorkloadRouteParams } from './workloadRoute';
@@ -64,7 +90,13 @@ function item(
   name = 'bert',
   namespace: string | undefined = 'ml'
 ) {
-  const metadata = { name, namespace, uid, resourceVersion };
+  const metadata = {
+    name,
+    namespace,
+    uid,
+    resourceVersion,
+    creationTimestamp: '2026-01-01T00:55:00Z',
+  };
   return { metadata, jsonData: { metadata } };
 }
 
@@ -105,7 +137,8 @@ beforeEach(() => {
   useList.mockImplementation(({ namespace, fieldSelector }: any) =>
     list([item('1', 'uid-1', fieldSelector.replace('metadata.name=', ''), namespace)])
   );
-  evaluatePhases.mockResolvedValue(['Running']);
+  buildTree.mockResolvedValue({ Status: { Phases: ['Running'] }, Children: [] });
+  mapProps.length = 0;
 });
 
 // What the page hands the view: the reference decoded from the address.
@@ -128,6 +161,40 @@ describe('WorkloadView', () => {
       { group: 'kubeflow.org', version: 'v1', kind: 'PyTorchJob' },
       'pytorchjobs',
       true
+    );
+  });
+
+  it('shows the vitals tiles in the header, with the workload creation time and status', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    const vitals = await screen.findByTestId('vitals');
+    expect(vitals.textContent).toBe('2026-01-01T00:55:00Z|Running||');
+  });
+
+  it('puts the vitals tiles inside the header, above the workload map', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    const vitals = await screen.findByTestId('vitals');
+    const map = await screen.findByTestId('map');
+    expect(screen.getByTestId('header-box').contains(vitals)).toBe(true);
+    expect(vitals.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('tells the vitals that the status is still being evaluated', async () => {
+    buildTree.mockReturnValue(new Promise(() => {}));
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect((await screen.findByTestId('vitals')).textContent).toBe(
+      '2026-01-01T00:55:00Z|||pending'
+    );
+  });
+
+  it('passes the evaluation error to the vitals, with no phases', async () => {
+    buildTree.mockRejectedValue(new Error('wasm down'));
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('vitals').textContent).toBe('2026-01-01T00:55:00Z||wasm down|')
     );
   });
 
@@ -351,23 +418,74 @@ describe('WorkloadView', () => {
   });
 
   it('shows the status as unavailable when the engine fails', async () => {
-    evaluatePhases.mockRejectedValue(new Error('wasm down'));
+    buildTree.mockRejectedValue(new Error('wasm down'));
 
     render(<WorkloadView workload={routeRef()} />);
 
     await waitFor(() => expect(headerProps.slice(-1)[0].statusError).toBe('wasm down'));
   });
 
-  it('evaluates again only for a new version of the workload', async () => {
+  it('shows the structure of the workload under the header', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() =>
+      expect(mapProps.slice(-1)[0].tree).toEqual({ Status: { Phases: ['Running'] }, Children: [] })
+    );
+    expect(mapProps.slice(-1)[0].root).toMatchObject({
+      name: 'bert',
+      kind: 'PyTorchJob',
+      phases: ['Running'],
+    });
+    expect(screen.getByTestId('map')).toBeTruthy();
+  });
+
+  it('passes no phases to the header while the tree builds', async () => {
+    buildTree.mockReturnValue(new Promise(() => {}));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() => expect(headerProps.length).toBeGreaterThan(0));
+    expect(headerProps.slice(-1)[0].phases).toBeUndefined();
+  });
+
+  it('shows no phases for a tree that came back without a status', async () => {
+    buildTree.mockResolvedValue({ Status: null, Children: [] });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() => expect(mapProps.slice(-1)[0].tree).not.toBeNull());
+    expect(headerProps.slice(-1)[0].phases).toEqual([]);
+  });
+
+  it('reports a tree that could not be built without hiding the header', async () => {
+    buildTree.mockRejectedValue(new Error('tree down'));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    await waitFor(() => expect(mapProps.slice(-1)[0].treeError).toBe('tree down'));
+    expect(screen.getByTestId('header')).toBeTruthy();
+  });
+
+  it('does not show the structure of a workload that is not there', () => {
+    useList.mockReturnValue(list([]));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.queryByTestId('map')).toBeNull();
+  });
+
+  // The status in the header is read off the tree of the map, so one build serves both.
+  it('builds the tree once for a version of the workload, and again for a new one', async () => {
     const { rerender } = render(<WorkloadView workload={routeRef()} />);
-    await waitFor(() => expect(evaluatePhases).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(buildTree).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(headerProps.slice(-1)[0].phases).toEqual(['Running']));
 
     rerender(<WorkloadView workload={routeRef()} />);
-    expect(evaluatePhases).toHaveBeenCalledTimes(1);
+    expect(buildTree).toHaveBeenCalledTimes(1);
 
     useList.mockReturnValue(list([item('2')]));
     rerender(<WorkloadView workload={routeRef()} />);
-    await waitFor(() => expect(evaluatePhases).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(buildTree).toHaveBeenCalledTimes(2));
   });
 
   // The route params are decoded before they reach the API path, so a value
@@ -514,7 +632,7 @@ describe('WorkloadView', () => {
     const { rerender } = render(<WorkloadView workload={ref('PyTorchJob')} />);
     await waitFor(() => expect(screen.getByTestId('header').textContent).toBe('Running'));
 
-    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    buildTree.mockReturnValue(new Promise(() => {}));
     rerender(<WorkloadView workload={ref('TFJob')} />);
 
     expect(screen.getByTestId('header').textContent).toBe('');
@@ -534,7 +652,7 @@ describe('WorkloadView', () => {
     const { rerender } = render(<WorkloadView workload={ref('a')} />);
     await waitFor(() => expect(screen.getByTestId('header').textContent).toBe('Running'));
 
-    evaluatePhases.mockReturnValue(new Promise(() => {}));
+    buildTree.mockReturnValue(new Promise(() => {}));
     rerender(<WorkloadView workload={ref('b')} />);
 
     expect(screen.getByTestId('header').textContent).toBe('');

@@ -26,10 +26,6 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
     <div data-back-link={String(backLink)}>{children}</div>
   ),
   DateLabel: ({ date }: any) => <time>{date}</time>,
-  ViewButton: ({ item }: any) => {
-    viewItems.push(item);
-    return <button data-cluster={item.cluster}>YAML</button>;
-  },
   Link: ({ routeName, params, search, activeCluster, children }: any) => (
     <a
       href="/link"
@@ -44,6 +40,12 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 vi.mock('../../lib/karta/definitions', () => ({
   KARTA_CRD_NAME: 'kartas.run.ai',
   KartaCR: { useGet: kartaGet },
+}));
+vi.mock('./YamlLink', () => ({
+  YamlLink: ({ item }: any) => {
+    viewItems.push(item);
+    return <button data-cluster={item.cluster}>YAML</button>;
+  },
 }));
 vi.mock('../dataTable/cells/StatusCell', () => ({
   StatusCell: ({ items }: any) => <span>{items.map((item: any) => item.label).join(',')}</span>,
@@ -138,6 +140,40 @@ describe('WorkloadHeader', () => {
         expect(getComputedStyle(item).marginLeft).not.toMatch(/^[1-9]/);
       });
     });
+  });
+
+  it('shows its children between the title line and the meta line', () => {
+    render(
+      <WorkloadHeader
+        workload={workload}
+        cluster="prod"
+        definition={definition('cluster')}
+        plural="pytorchjobs"
+        phases={['Running']}
+      >
+        <div data-testid="tiles" />
+      </WorkloadHeader>
+    );
+
+    const tiles = screen.getByTestId('tiles');
+    const meta = screen.getByRole('group', { name: 'Workload details' });
+    const title = screen.getByRole('heading', { level: 1 });
+    expect(title.compareDocumentPosition(tiles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tiles.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows a placeholder while the status is being evaluated', () => {
+    render(
+      <WorkloadHeader
+        workload={workload}
+        cluster="prod"
+        definition={definition('cluster')}
+        plural="pytorchjobs"
+      />
+    );
+
+    expect(screen.getByTestId('status-loading')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Loading status');
   });
 
   it('shows the name, namespace, status and age in the title line', () => {

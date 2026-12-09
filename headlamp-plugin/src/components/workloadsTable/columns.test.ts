@@ -3,7 +3,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { KARTA_PHASES, STATUS_UNAVAILABLE_LABEL } from '../../lib/karta/phases';
+import { KARTA_PHASES, STATUS_UNAVAILABLE_LABEL } from '../../status/phases';
 import { buildWorkloadColumns, OPTIONAL_COLUMN_IDS } from './columns';
 
 // Node 24 exposes its own localStorage, which shadows jsdom's and throws
@@ -139,6 +139,12 @@ describe('buildWorkloadColumns', () => {
     expect(failed).toContain('engine unavailable');
     expect(pending).toBe('[]');
     expect(value({ phases: ['Running'] })).toBe('["Running"]');
+    // Only Undefined shows the definition, so a search for its name does not
+    // match every workload of that definition.
+    expect(value({ phases: ['Running'], definitionName: 'pytorchjob' })).toBe('["Running"]');
+    expect(value({ phases: ['Undefined'], definitionName: 'pytorchjob' })).not.toBe(
+      value({ phases: ['Undefined'] })
+    );
   });
 
   it('shows the evaluation error in place of the phases, with the error as its tooltip', () => {

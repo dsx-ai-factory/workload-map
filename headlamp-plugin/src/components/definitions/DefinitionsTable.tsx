@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo } from 'react';
 import { useClusters } from '../../hooks/useClusters/useClusters';
 import type { ClusterDiscovery } from '../../hooks/useDefinitionRows/DefinitionsFetcher';
 import { useKartaAccess } from '../../hooks/useKartaAccess/useKartaAccess';
+import { useReadableCRDs } from '../../hooks/useReadableCRDs/useReadableCRDs';
 import { DataTable } from '../dataTable/DataTable';
 import { KartaAccessContext } from '../definitionName/KartaAccessContext';
 import { KartaCRDContext } from '../definitionName/KartaCRDContext';
@@ -68,21 +69,7 @@ export function DefinitionsTable({
     );
   }, [clusters, failedClusters, onAccessError]);
 
-  const [readableCRDs, setReadableCRDs] = useState<ReadonlySet<string>>(new Set());
-  const onCRDReadable = useCallback((cluster: string, readable: boolean) => {
-    setReadableCRDs(previous => {
-      if (previous.has(cluster) === readable) {
-        return previous;
-      }
-      const next = new Set(previous);
-      if (readable) {
-        next.add(cluster);
-      } else {
-        next.delete(cluster);
-      }
-      return next;
-    });
-  }, []);
+  const [readableCRDs, onCRDReadable] = useReadableCRDs();
 
   return (
     <DiscoveryContext.Provider value={discoveryByCluster}>

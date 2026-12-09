@@ -6,9 +6,9 @@ import { deepPurple } from '@mui/material/colors';
 import { alpha, type Theme, useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
 import { Handle, type Node, type NodeProps, Position } from '@xyflow/react';
-import { statusItems } from '../../lib/karta/phases';
 import type { WorkloadMapNodeData, WorkloadMapNodeKind } from '../../lib/karta/workloadMap';
 import { nodeSize } from '../../lib/karta/workloadMapLayout';
+import { statusItems } from '../../status/phases';
 import { StatusCell } from '../dataTable/cells/StatusCell';
 
 export type MapFlowNode = Node<WorkloadMapNodeData & Record<string, unknown>, 'workloadMap'>;

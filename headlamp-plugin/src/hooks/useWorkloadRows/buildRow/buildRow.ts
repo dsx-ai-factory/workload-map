@@ -29,5 +29,6 @@ export function buildWorkloadRow(definition: Definition, workload: Workload, clu
     creationTimestamp: workload.metadata.creationTimestamp ?? '',
     phases: [],
     componentsCount: componentsCount(karta),
+    definitionName: definition.origin === 'cluster' ? karta.metadata.name : undefined,
   };
 }

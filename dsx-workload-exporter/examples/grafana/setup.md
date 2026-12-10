@@ -141,8 +141,9 @@ existing entries those nodes need.
 list if other dashboards need its counters. Profiling support and permissions
 are required for the MIG activity counter. Standard GPU panels expect utilization
 in percent and framebuffer memory in MiB. They do not consume
-`DCGM_FI_DEV_GPU_UTIL_RATIO`. For the optional KAI panels, configure the
-[ratio conversion in the recording rules](kai/README.md#scope-limits-and-validation).
+`DCGM_FI_DEV_GPU_UTIL_RATIO`. When the KAI rules use that ratio metric, apply
+the [ratio conversion](kai/README.md#scope-limits-and-validation). Keep
+percentage input unchanged.
 Verify the metric names and units when changing DCGM versions.
 
 For a new standalone installation:

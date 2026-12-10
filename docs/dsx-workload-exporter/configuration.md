@@ -145,18 +145,22 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
+| `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
 
 Only Prometheus pull is wired into the current runtime. `/metrics`, `/healthz`
 and `/readyz` share the listener. Native OTLP push is unsupported. A separately
 configured OTel Collector can scrape `/metrics` and forward to an OTLP backend.
-The endpoint has no built-in authentication. The chart does not provide a
-NetworkPolicy; configure network access for your monitoring system.
+The endpoint has no client authentication. HTTPS lets Prometheus verify the
+exporter, not the reverse. The chart does not provide a NetworkPolicy; configure
+network access for your monitoring system.
 
 The Service publishes unready addresses so diagnostics remain reachable during
-watch failures. Readiness still requires healthy inventory and synchronized
-required watches. Scrape each exporter endpoint separately rather than a single
+watch failures. Readiness still requires healthy inventory, synchronized
+required watches and, with HTTPS, a certificate that passes the
+[certificate check](#https). Scrape each exporter endpoint separately rather than a single
 load-balanced address when comparing replicas. Scrape success does not establish
 [observation validity](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/keps/0001-metrics-exporter/README.md#reading-observation-validity).
 
@@ -191,6 +195,157 @@ exporter:
 Use the label required by your Prometheus installation. Creating a ServiceMonitor
 does not configure a standalone Prometheus server. See
 [Prometheus Operator discovery](https://prometheus-operator.dev/docs/platform/troubleshooting/#troubleshooting-servicemonitor-changes).
+
+#### HTTPS
+
+The listener serves plain HTTP by default. To serve HTTPS, create a
+`kubernetes.io/tls` Secret with `tls.crt` and `tls.key` in the exporter's
+namespace and set `exporter.metrics.delivery.prometheus.tls.existingSecret`.
+The certificate must be valid for the name Prometheus verifies. The chart
+mounts the Secret, switches the probes to HTTPS and sets `scheme: https` on the
+ServiceMonitor. Prometheus only needs the CA. For an exporter in `karta-system`,
+with the CA in the `dsx-exporter-ca` ConfigMap:
+
+```yaml
+exporter:
+  enabled: true
+  metrics:
+    delivery:
+      prometheus:
+        tls:
+          existingSecret: dsx-exporter-tls
+  serviceMonitor:
+    enabled: true
+    tlsConfig:
+      ca:
+        configMap: {name: dsx-exporter-ca, key: ca.crt}
+      serverName: dsx-workload-exporter.karta-system.svc
+```
+
+Switching a running release from HTTP to HTTPS changes the ServiceMonitor and
+the Pods in one upgrade. Prometheus scrapes every Pod behind the Service over
+HTTPS as soon as the ServiceMonitor changes, but the old Pod serves plain HTTP
+until the rollout replaces it. Its target is down meanwhile, and if the new Pod
+cannot start, for example because it stays `Pending`, Prometheus collects
+nothing even though the old Pod is healthy. To keep collecting, apply a second
+ServiceMonitor that scrapes over HTTP before the upgrade, and delete it after the
+switch. For the `dsx-workload` release in `karta-system`, with the label your
+Prometheus selects:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dsx-workload-exporter-http
+  namespace: karta-system
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dsx-workload-exporter
+      app.kubernetes.io/instance: dsx-workload
+  endpoints:
+    - port: metrics
+      path: /metrics
+      honorLabels: true
+      relabelings:
+        - targetLabel: karta_http_bridge
+          replacement: temporary
+```
+
+The `karta_http_bridge` label keeps the two monitors' series apart. With
+`honorLabels: true`, a label the exporter sets wins over the target's, so a
+label rule that sets `job` would give both monitors the same series, and a
+failed scrape on one would mark the other's samples stale. The exporter sets
+`karta_http_bridge` only if a rule in `metrics.labelRules` does, so pick a
+label name that none of your rules uses. While both monitors exist, each Pod is up on one target
+and down on the other: the old Pod on the HTTP target, the new Pod on the HTTPS
+one. Expect `up == 0` for the scheme a Pod does not serve, and silence alerts on
+it for the switch.
+
+Check each step in Prometheus, on the Targets page, under Status > Targets, or with the
+queries below:
+
+1. After applying the temporary monitor, wait until its target for the old Pod,
+   in the `serviceMonitor/karta-system/dsx-workload-exporter-http/0` pool, shows
+   a successful scrape: `up{namespace="karta-system", karta_http_bridge="temporary"} == 1`.
+   Then upgrade.
+2. After the upgrade, wait until the chart's monitor has scraped the new Pod
+   over HTTPS: its target in the `serviceMonitor/karta-system/dsx-workload-exporter/0`
+   pool shows a successful scrape, or
+   `up{namespace="karta-system", job="dsx-workload-exporter", endpoint="metrics", pod="<new Pod>", karta_http_bridge=""} == 1`.
+   The `job` and `endpoint` labels keep the query to the exporter's own
+   target, so a sidecar that Prometheus also scrapes in the same Pod cannot
+   satisfy it. A Ready Pod is not enough, because Prometheus discovers it
+   later. Then delete the temporary monitor.
+
+The exporter reads the certificate again on each full TLS handshake. A renewed
+Secret, for example from cert-manager, is served after the kubelet updates the
+mounted files, without restarting the Pod. A client that resumes an earlier TLS
+session skips the certificate exchange, so it keeps the certificate it verified
+until it starts a new session. Until both files hold a matching pair,
+handshakes keep the last pair that loaded, so a tool that writes `tls.crt`
+before `tls.key` does not interrupt scrapes.
+
+A renewed certificate is served only after it passes the check Prometheus makes.
+The exporter verifies it with Go's certificate verifier, which Prometheus also
+uses: its dates and those of the certificates that issued it, server
+authentication in their extended key usage, name constraints, the name
+Prometheus verifies, and the other restrictions they carry. A renewal that is
+not valid yet is served after it becomes valid. One that can never pass is never served,
+for example one that has expired, is for client authentication only, names a
+host its issuer is not allowed to sign for, or names no host at all. The working
+certificate is kept meanwhile, and the exporter logs why.
+
+How exactly the exporter can judge depends on what it knows about Prometheus:
+
+- When `serviceMonitor.tlsConfig.ca` names a ConfigMap or Secret, the chart
+  mounts that key into the exporter Pod, and the exporter verifies the
+  certificate against that CA exactly as Prometheus does, with the other
+  certificates in `tls.crt` as intermediates. A cross-signed copy of the root
+  in `tls.crt` that has expired or is not valid yet then does not matter, since
+  Prometheus stops at the root it trusts. A new CA in the ConfigMap or Secret
+  is read again with the certificate.
+- Without the CA, which CA Prometheus trusts cannot be seen. The exporter
+  verifies the server certificate against each certificate in `tls.crt` that
+  issued it, as if Prometheus trusted that issuer or a CA above it, and does
+  not judge the certificates above it. As a result, an issuer in `tls.crt` that has
+  expired, or is not valid yet, keeps a renewal waiting, even when Prometheus
+  trusts another copy of it. With no issuer in `tls.crt`, only the server
+  certificate is checked.
+- When `serviceMonitor.tlsConfig.serverName` is set, the certificate must be
+  valid for that name. Without it, it must name at least one DNS name or IP
+  address, since Prometheus then verifies the address it scrapes.
+
+A Pod reports ready only while the certificate it serves passes the same check.
+The kubelet's HTTPS probe does not check the certificate. Without this, a new
+Pod whose certificate is not valid yet, has expired, or is for client
+authentication only would count as available, and a rollout could remove the
+Pod Prometheus can still scrape. `/readyz` names the reason, and the exporter
+logs it.
+
+A standalone exporter sets the file paths instead, and, if known, how
+Prometheus verifies the certificate:
+
+```yaml
+metrics:
+  delivery:
+    prometheus:
+      tls:
+        certFile: /etc/dsx-workload-exporter/tls.crt
+        keyFile: /etc/dsx-workload-exporter/tls.key
+        scrape:
+          caFile: /etc/dsx-workload-exporter/ca.crt
+          serverName: dsx-workload-exporter.karta-system.svc
+```
+
+A writer that keeps the private key and replaces only `tls.crt` should write
+the complete chain, the server certificate followed by its intermediates, to a
+temporary file in the same directory, then rename it over `tls.crt` in one
+step. Otherwise a handshake can meet the new server certificate before its
+intermediates follow, and a client that trusts only the root CA rejects it. A
+Secret mounted by the kubelet is replaced in one step already.
 
 ### Status Phases
 

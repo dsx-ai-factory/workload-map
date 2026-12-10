@@ -63,6 +63,11 @@ kli get jobset --phase Degraded --phase Failed -l team=nlp -o json
 kli get --all-types --phase Running
 ```
 
+If the CLI cannot resolve a listed workload, it reports the workload and its
+error on standard error. When only some workloads fail, the CLI returns the
+resolved rows with a warning that the results are incomplete. If all listed
+workloads fail to resolve, the command exits with an error.
+
 ## kli describe
 
 Shows one workload as it is read through the definition that covers its type. The output has the component tree with the live pods placed under the role that they play, the normalized phase, and the resources that each component requests.

@@ -78,7 +78,12 @@ For more information about the DCO, please visit: https://developercertificate.o
 1. Check existing issues and pull requests to see if your contribution is already being addressed
 2. Ensure your code follows the project's coding standards and conventions
 3. Every pull request must reference at least one open GitHub issue in its description. This ensures that all changes are tracked and linked to project requirements or bug reports.
-4. For major changes, please open an issue first to discuss the proposed changes
+4. If you do not have write access to this repository, the issue must be assigned to you before you open the pull request:
+   1. Comment on the issue and ask a maintainer to assign it to you.
+   2. After the assignment, put a closing keyword with the issue number in the pull request description, for example `Fixes #123`.
+
+   The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Maintainers and bots are exempt. During the initial rollout, the workflow only reports the result.
+5. For major changes, please open an issue first to discuss the proposed changes
 
 An issue labeled `triage/accepted` is ready for implementation. Maintainers
 welcome a pull request that follows the agreed scope.

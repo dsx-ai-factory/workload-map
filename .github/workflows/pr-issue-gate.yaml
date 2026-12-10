@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+# Closes a pull request from an author without write access unless its
+# description names an open issue of this repository that is assigned to the
+# author, with a closing keyword such as "Fixes #123".
+# Set the repository variable PR_GATE_ENFORCE to "true" to comment and close. Otherwise the job only logs.
+
+name: PR issue gate
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Require an assigned issue
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+
+    steps:
+      # Check out the default branch only. Never check out the pull request
+      # head here: the gate runs this code with a write token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: hack/pr-issue-gate
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: hack/pr-issue-gate/go.mod
+          cache: false
+
+      - name: Run the gate
+        working-directory: hack/pr-issue-gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_GATE_ENFORCE: ${{ vars.PR_GATE_ENFORCE }}
+        run: go run .

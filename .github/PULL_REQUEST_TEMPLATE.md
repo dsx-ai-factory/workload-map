@@ -4,7 +4,9 @@
 
 ## Related issue(s)
 
-<!-- Every PR must reference at least one open GitHub issue -->
+<!-- Every PR must reference at least one open GitHub issue. If you do not have
+write access to this repository, the issue must be assigned to you, or a
+workflow closes this PR. See "Before You Start" in CONTRIBUTING.md. -->
 Fixes #
 
 ## Checklist

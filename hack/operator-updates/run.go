@@ -38,8 +38,8 @@ func optionsFromEnvironment(ctx context.Context) (updateOptions, error) {
 	}
 	required := map[string]*string{
 		"E2E_UPDATE_GROUP": &opts.Group, "E2E_UPDATE_BASE_BRANCH": &opts.BaseBranch,
-		"E2E_UPDATE_BASE_SHA": &opts.BaseSHA, "E2E_UPDATE_ARTIFACTS": &opts.Artifacts,
-		"E2E_UPDATE_RUN_URL": &opts.RunURL, "GITHUB_RUN_ID": &opts.RunID,
+		"E2E_UPDATE_ARTIFACTS": &opts.Artifacts,
+		"E2E_UPDATE_RUN_URL":   &opts.RunURL, "GITHUB_RUN_ID": &opts.RunID,
 		"GITHUB_RUN_ATTEMPT": &opts.RunAttempt, "RUNNER_TEMP": &opts.RunnerTemp,
 		"GITHUB_REPOSITORY":           &opts.Repository,
 		"RENOVATE_GIT_AUTHOR":         &opts.Author,
@@ -51,9 +51,6 @@ func optionsFromEnvironment(ctx context.Context) (updateOptions, error) {
 		if *value == "" {
 			return opts, fmt.Errorf("%s is required", name)
 		}
-	}
-	if !shaPattern.MatchString(opts.BaseSHA) {
-		return opts, errors.New("E2E_UPDATE_BASE_SHA must be a full commit SHA")
 	}
 	if !ciRunPattern.MatchString(opts.RunID) || !ciRunPattern.MatchString(opts.RunAttempt) {
 		return opts, errors.New("GitHub run ID and attempt must be numeric")
@@ -88,13 +85,13 @@ func checkArtifactDirectory(root, artifacts string) error {
 	if err != nil {
 		return err
 	}
-	if relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+	if filepath.IsLocal(relative) {
 		return errors.New("artifact directory must be outside the repository")
 	}
 	return nil
 }
 
-func runUpdates(ctx context.Context, opts updateOptions, binary string, commands executor) error {
+func runUpdates(ctx context.Context, opts updateOptions, commands executor) error {
 	env := environment(commands.env)
 	env["GH_TOKEN"] = opts.Token
 	commands.env = environmentList(env)
@@ -107,7 +104,7 @@ func runUpdates(ctx context.Context, opts updateOptions, binary string, commands
 	if err := checkArtifactDirectory(opts.Root, opts.Artifacts); err != nil {
 		return err
 	}
-	plan, err := makePlan(ctx, planOptions{Root: opts.Root, Binary: binary, Group: opts.Group, BaseBranch: opts.BaseBranch})
+	plan, err := makePlan(ctx, opts.Root, opts.Group, opts.BaseBranch)
 	if err != nil {
 		return err
 	}
@@ -120,6 +117,9 @@ func runUpdates(ctx context.Context, opts updateOptions, binary string, commands
 	}
 	configPath := filepath.Join(opts.Artifacts, "renovate.json")
 	if err := writeJSONFile(configPath, config); err != nil {
+		return err
+	}
+	if err := commands.run(ctx, "renovate-config-validator", configPath); err != nil {
 		return err
 	}
 	env["RENOVATE_CONFIG_FILE"] = configPath
@@ -153,11 +153,10 @@ func runUpdates(ctx context.Context, opts updateOptions, binary string, commands
 	if !needed {
 		return writeSummary("This PR head already has successful CI recordings.\n", commands)
 	}
-	base, err := checkoutCandidate(ctx, opts.BaseBranch, head, commands)
+	opts.BaseSHA, err = checkoutCandidate(ctx, opts.BaseBranch, head, commands)
 	if err != nil {
 		return err
 	}
-	opts.BaseSHA = base
 	return recordPullRequest(ctx, opts, plan, head, commands)
 }
 
@@ -195,21 +194,22 @@ func recordingSucceeded(ctx context.Context, repository, head string, commands e
 }
 
 func checkoutCandidate(ctx context.Context, baseBranch, head string, commands executor) (string, error) {
-	if err := commands.run(ctx, "git", "fetch", "origin", head); err != nil {
-		return "", err
-	}
-	// Renovate may have used a newer base than the workflow's planning job.
-	if err := commands.run(ctx, "git", "fetch", "origin", "refs/heads/"+baseBranch); err != nil {
+	// Fetch the current base first so FETCH_HEAD names the base Renovate may have advanced to.
+	if err := commands.run(ctx, "git", "fetch", "origin", "refs/heads/"+baseBranch, head); err != nil {
 		return "", err
 	}
 	base, err := commands.output(ctx, "git", "merge-base", "FETCH_HEAD", head)
 	if err != nil {
 		return "", err
 	}
+	sha := strings.TrimSpace(string(base))
+	if !shaPattern.MatchString(sha) {
+		return "", errors.New("git merge-base must return a full commit SHA")
+	}
 	if err := commands.run(ctx, "git", "checkout", "--detach", head); err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(base)), nil
+	return sha, nil
 }
 
 func recordPullRequest(ctx context.Context, opts updateOptions, plan updatePlan, head string, commands executor) (result error) {
@@ -281,15 +281,12 @@ func publishRecordings(ctx context.Context, opts updateOptions, branch, head str
 	if len(dirty) != 0 {
 		return errors.New("validation changed the tested commit; refusing to push")
 	}
-	commit, err := commands.output(ctx, "git", "rev-parse", "HEAD")
+	line, err := commands.output(ctx, "git", "rev-list", "--parents", "-n", "1", "HEAD")
 	if err != nil {
 		return err
 	}
-	parent, err := commands.output(ctx, "git", "show", "-s", "--format=%P", "HEAD")
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(parent)) != head {
+	commit, parent, _ := strings.Cut(strings.TrimSpace(string(line)), " ")
+	if parent != head {
 		return errors.New("recording commit must be directly on the fetched PR head")
 	}
 
@@ -297,10 +294,10 @@ func publishRecordings(ctx context.Context, opts updateOptions, branch, head str
 		return err
 	}
 	// The lease rejects a concurrent update, including a rebase, without overwriting it.
-	if err := commands.run(ctx, "git", "push", "--force-with-lease=refs/heads/"+branch+":"+head, "origin", strings.TrimSpace(string(commit))+":refs/heads/"+branch); err != nil {
+	if err := commands.run(ctx, "git", "push", "--force-with-lease=refs/heads/"+branch+":"+head, "origin", commit+":refs/heads/"+branch); err != nil {
 		return err
 	}
-	return setRecordingStatus(ctx, opts, strings.TrimSpace(string(commit)), "success", commands)
+	return setRecordingStatus(ctx, opts, commit, "success", commands)
 }
 
 func setRecordingStatus(ctx context.Context, opts updateOptions, sha, state string, commands executor) error {

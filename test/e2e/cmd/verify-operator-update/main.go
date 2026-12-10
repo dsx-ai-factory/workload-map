@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -121,29 +122,17 @@ func readReport(path, labels string, selected map[string]bool, dryRun bool) (map
 		report.Tests != len(suite.TestCases) || suite.Tests != len(suite.TestCases) || report.Disabled != suite.Skipped {
 		return nil, fmt.Errorf("unexpected suite identity, results, or counters")
 	}
+	properties := make(map[string][]string)
+	for _, property := range suite.Properties.Properties {
+		properties[property.Name] = append(properties[property.Name], property.Value)
+	}
 	for name, want := range map[string]string{
-		"SuiteSucceeded":            "true",
-		"SuiteHasProgrammaticFocus": "false",
-		"SpecialSuiteFailureReason": "",
-		"DryRun":                    strconv.FormatBool(dryRun),
-		"LabelFilter":               labels,
-		"FocusStrings":              "",
-		"SkipStrings":               "",
-		"FocusFiles":                "",
-		"SkipFiles":                 "",
-		"SemVerFilter":              "",
+		"SuiteSucceeded": "true", "SuiteHasProgrammaticFocus": "false", "SpecialSuiteFailureReason": "",
+		"DryRun": strconv.FormatBool(dryRun), "LabelFilter": labels,
+		"FocusStrings": "", "SkipStrings": "", "FocusFiles": "", "SkipFiles": "", "SemVerFilter": "",
 	} {
-		count := 0
-		for _, property := range suite.Properties.Properties {
-			if property.Name == name {
-				count++
-				if property.Value != want {
-					return nil, fmt.Errorf("JUnit property %s = %q, want %q", name, property.Value, want)
-				}
-			}
-		}
-		if count != 1 {
-			return nil, fmt.Errorf("expected one JUnit property %s, got %d", name, count)
+		if !slices.Equal(properties[name], []string{want}) {
+			return nil, fmt.Errorf("expected one JUnit property %s=%q, got %q", name, want, properties[name])
 		}
 	}
 
@@ -180,24 +169,18 @@ func readReport(path, labels string, selected map[string]bool, dryRun bool) (map
 		if test.Status != "passed" || test.Skipped != nil {
 			return nil, fmt.Errorf("selected flow did not pass: %q", test.Name)
 		}
-		found := false
-		for description, workload := range workloads {
-			flow, matches := strings.CutPrefix(name, description+" ")
-			if !matches || !selected[workload.operator] {
-				continue
-			}
-			if !flowPattern.MatchString(flow) {
-				return nil, fmt.Errorf("invalid recording flow name %q", flow)
-			}
-			workload.flow = flow
-			flows[test.Name] = workload
-			kinds[description] = true
-			found = true
-			break
-		}
-		if !found {
+		// A description may contain spaces. A recording flow is a single slug.
+		description, flow, found := strings.CutLast(name, " ")
+		workload := workloads[description]
+		if !found || !selected[workload.operator] {
 			return nil, fmt.Errorf("unknown selected workload in %q", test.Name)
 		}
+		if !flowPattern.MatchString(flow) {
+			return nil, fmt.Errorf("invalid recording flow name %q", flow)
+		}
+		workload.flow = flow
+		flows[test.Name] = workload
+		kinds[description] = true
 	}
 	if skipped != suite.Skipped || len(flows) == 0 {
 		return nil, fmt.Errorf("inconsistent skipped count or no selected flows")

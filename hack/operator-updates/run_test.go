@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -55,11 +56,8 @@ func TestPublishRecordings(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			fixture, plan := candidateFixture(t)
 			head := fixture.git("rev-parse", "HEAD")
-			candidate, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			requireNoError(t, err)
-			remote := filepath.Join(t.TempDir(), "remote.git")
-			fixture.git("clone", "--bare", fixture.root, remote)
-			fixture.git("remote", "add", "origin", remote)
+			candidate := fixture.prepare(plan)
+			remote := fixture.addOrigin()
 			branch := "renovate-operators/example/update"
 			fixture.git("push", "origin", head+":refs/heads/"+branch)
 			fixture.write(verificationRecording, verificationBytes)
@@ -85,7 +83,7 @@ func TestPublishRecordings(t *testing.T) {
 			t.Setenv("TEST_COMMAND_LOG", log)
 			installTestCommands(t, map[string]string{"gh": "#!/bin/sh\nprintf '%s\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n"})
 			commands.env = os.Environ()
-			err = publishRecordings(t.Context(), opts, branch, head, commands)
+			err := publishRecordings(t.Context(), opts, branch, head, commands)
 			if (err == nil) != (scenario == "success") {
 				t.Fatalf("publishRecordings = %v", err)
 			}
@@ -116,9 +114,7 @@ func TestCheckoutCandidateUsesCurrentBase(t *testing.T) {
 	fixture.git("branch", "validation-base", currentBase)
 	fixture.write(pinsPath, verificationAfter)
 	head := fixture.commit()
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	fixture.git("clone", "--bare", fixture.root, remote)
-	fixture.git("remote", "add", "origin", remote)
+	fixture.addOrigin()
 	fixture.git("checkout", "--detach", oldBase)
 	commands := executor{dir: fixture.root, env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
 	base, err := checkoutCandidate(t.Context(), "validation-base", head, commands)
@@ -146,10 +142,7 @@ func TestNeedsRecording(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "calls")
 			t.Setenv("TEST_COMMAND_LOG", log)
 			t.Setenv("TEST_STATUSES", test.statuses)
-			t.Setenv("TEST_DRAFT_FAIL", "false")
-			if test.failDraft {
-				t.Setenv("TEST_DRAFT_FAIL", "true")
-			}
+			t.Setenv("TEST_DRAFT_FAIL", strconv.FormatBool(test.failDraft))
 			installTestCommands(t, map[string]string{"gh": `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$TEST_COMMAND_LOG"
@@ -238,9 +231,7 @@ HELM_VERSION="${HELM_VERSION:-v3.16.4}"
 			fixture.write(retiredInPR, verificationBytes)
 			head := fixture.commit()
 			plan := updatePlan{Group: "example", Branch: "renovate-operators/example/update", Pins: []operatorPin{{Variable: "EXAMPLE_VERSION"}}, Workloads: []string{"example"}, WebhookMode: "auto", Recordings: []recordingPlan{{Operator: "example", VersionVariables: []string{"EXAMPLE_VERSION"}}}}
-			remote := filepath.Join(t.TempDir(), "remote.git")
-			fixture.git("clone", "--bare", fixture.root, remote)
-			fixture.git("remote", "add", "origin", remote)
+			remote := fixture.addOrigin()
 			fixture.git("push", "origin", head+":refs/heads/"+plan.Branch)
 			realGit, err := exec.LookPath("git")
 			requireNoError(t, err)
@@ -295,8 +286,7 @@ esac
 				t.Setenv(variable, "caller-override")
 			}
 			opts := updateOptions{Root: fixture.root, Group: "example", BaseSHA: fixture.base, Artifacts: artifacts, RunnerTemp: temp, RunID: "1", RunAttempt: "2", RunURL: "https://example.com/run", Author: verificationAuthor, Repository: "example/repo"}
-			expected, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			requireNoError(t, err)
+			expected := fixture.prepare(plan)
 			var output, diagnostics bytes.Buffer
 			err = recordPullRequest(t.Context(), opts, plan, head, executor{dir: fixture.root, env: os.Environ(), stdout: &output, stderr: &diagnostics})
 			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
@@ -324,30 +314,23 @@ esac
 				t.Fatalf("temporary kubeconfig remains: %v", err)
 			}
 			got := fixture.git("-C", remote, "rev-parse", "refs/heads/"+plan.Branch)
-			if test.want != "" && got != head {
-				t.Fatalf("failed CI published a recording commit: %s", got)
+			passed := test.want == ""
+			if (got != head) != passed || strings.Contains(string(calls), "state=success") != passed {
+				t.Fatalf("recording commit/status mismatch: remote head %s, calls %s", got, calls)
 			}
-			if test.want == "" && got == head {
-				t.Fatal("successful CI did not publish recordings")
-			}
-			if strings.Contains(string(calls), "state=success") != (test.want == "") {
-				t.Fatalf("unexpected success status: %s", calls)
-			}
-			if test.want != "" && !strings.Contains(string(calls), "state=failure") {
-				t.Fatalf("failed CI did not mark the draft head failed: %s", calls)
-			}
-			if test.want == "" {
-				previous := -1
-				for _, step := range []string{"make record-e2e", "go run ./cmd/verify-operator-update", "make verify-recordings test-replay", "kind delete cluster", "commit --allow-empty", "make check", "git push", "state=success"} {
-					index := strings.Index(string(calls), step)
-					if index <= previous {
-						t.Fatalf("step %q missing or out of order: %s", step, calls)
-					}
-					previous = index
+			if !passed {
+				if !strings.Contains(string(calls), "state=failure") {
+					t.Fatalf("failed CI did not mark the draft head failed: %s", calls)
 				}
-			}
-			if test.want != "" {
 				return
+			}
+			previous := -1
+			for _, step := range []string{"make record-e2e", "go run ./cmd/verify-operator-update", "make verify-recordings test-replay", "kind delete cluster", "commit --allow-empty", "make check", "git push", "state=success"} {
+				index := strings.Index(string(calls), step)
+				if index <= previous {
+					t.Fatalf("step %q missing or out of order: %s", step, calls)
+				}
+				previous = index
 			}
 			if got := fixture.git("ls-tree", "-r", "--name-only", got, "--", retired, retiredInPR); got != "" {
 				t.Fatalf("published commit retained retired recordings: %s", got)
@@ -358,5 +341,110 @@ esac
 				t.Fatalf("recording is missing its license header: %s", data)
 			}
 		})
+	}
+}
+
+func TestOutputJSON(t *testing.T) {
+	for _, test := range []struct {
+		name, script, wantError string
+		wantValue               int
+	}{
+		{"success", `printf '{"value":7}'`, "", 7},
+		{"invalidJSON", `printf 'invalid'`, "decode sh output: invalid character 'i' looking for beginning of value", 0},
+		{"commandFailure", `printf '{"value":7}'; printf 'failed\n' >&2; exit 2`, "sh: failed: exit status 2", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var value struct{ Value int }
+			err := (executor{}).outputJSON(t.Context(), &value, "sh", "-c", test.script)
+			if test.wantError == "" {
+				requireNoError(t, err)
+			} else if err == nil || err.Error() != test.wantError {
+				t.Fatalf("outputJSON() error = %v, want %q", err, test.wantError)
+			}
+			if value.Value != test.wantValue {
+				t.Fatalf("decoded value = %d, want %d", value.Value, test.wantValue)
+			}
+			switch test.name {
+			case "invalidJSON":
+				var syntax *json.SyntaxError
+				if !errors.As(err, &syntax) {
+					t.Fatalf("expected a JSON syntax error, got %v", err)
+				}
+			case "commandFailure":
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+					t.Fatalf("command error must retain exit status: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAutomationCommands(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "")
+	for _, test := range []struct {
+		args []string
+		want string
+		code int
+	}{
+		{[]string{"matrix", "jobset"}, `["jobset"]`, 0},
+		{[]string{"matrix"}, "usage:", 1},
+		{[]string{"matrix", "../jobset"}, "unknown operator group", 1},
+		{[]string{"run", "jobset"}, "CI environment", 1},
+		{[]string{"run"}, "GitHub Actions", 1},
+	} {
+		var output bytes.Buffer
+		if got := run(t.Context(), test.args, &output, &output, nil); got != test.code || !strings.Contains(output.String(), test.want) {
+			t.Errorf("run(%v) = %d, %q; want %d and %q", test.args, got, &output, test.code, test.want)
+		}
+	}
+}
+
+func TestOptionsFromEnvironment(t *testing.T) {
+	fixture := newVerificationFixture(t)
+	t.Chdir(fixture.root)
+	temp := t.TempDir()
+	artifacts := filepath.Join(temp, "evidence")
+	requireNoError(t, os.Mkdir(artifacts, 0o755))
+	values := map[string]string{
+		"GITHUB_ACTIONS":              "true",
+		"E2E_UPDATE_GROUP":            "jobset",
+		"E2E_UPDATE_BASE_BRANCH":      "main",
+		"E2E_UPDATE_ARTIFACTS":        artifacts,
+		"E2E_UPDATE_RUN_URL":          "https://github.com/example/workload-map/actions/runs/1",
+		"GITHUB_RUN_ID":               "1",
+		"GITHUB_RUN_ATTEMPT":          "2",
+		"RUNNER_TEMP":                 temp,
+		"GITHUB_REPOSITORY":           "example/workload-map",
+		"RENOVATE_GIT_AUTHOR":         verificationAuthor,
+		"E2E_OPERATOR_TRACKING_ISSUE": "https://github.com/example/workload-map/issues/1",
+		"RENOVATE_TOKEN":              "test-token",
+	}
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+	opts, err := optionsFromEnvironment(t.Context())
+	requireNoError(t, err)
+	if opts.Group != "jobset" || opts.Artifacts != artifacts || opts.Repository != "example/workload-map" {
+		t.Fatalf("unexpected CI options: %+v", opts)
+	}
+	for key := range values {
+		if key == "GITHUB_ACTIONS" {
+			continue
+		}
+		t.Run("missing_"+key, func(t *testing.T) {
+			t.Setenv(key, "")
+			_, err := optionsFromEnvironment(t.Context())
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("optionsFromEnvironment() = %v, want missing %s", err, key)
+			}
+		})
+	}
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

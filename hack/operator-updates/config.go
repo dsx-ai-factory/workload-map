@@ -6,8 +6,8 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,75 +43,49 @@ type recordingPlan struct {
 	VersionSeparator string   `json:"versionSeparator"`
 }
 
-type planOptions struct {
-	Root       string
-	Binary     string
-	Group      string
-	BaseBranch string
+var groups = []string{
+	"cert-manager", "fake-gpu-operator", "kai-scheduler", "lws", "jobset", "kuberay", "kubeflow",
+	"knative", "kserve", "milvus", "grove", "dynamo", "nim", "agent-sandbox",
 }
 
-type operatorGroup struct {
-	name        string
-	pins        []pinVariable
-	workloads   []string
-	webhookMode string
+var infrastructureWorkloads = map[string][]string{
+	"cert-manager": {"kserve"}, "fake-gpu-operator": {"grove"}, "kai-scheduler": {"grove", "dynamo"},
 }
 
-type pinVariable struct {
-	name     string
-	variable string
-}
-
-var groups = []operatorGroup{
-	{name: "cert-manager", pins: []pinVariable{{"cert-manager", "CERT_MANAGER_VERSION"}}, workloads: []string{"kserve"}, webhookMode: "cert-manager"},
-	{name: "fake-gpu-operator", pins: []pinVariable{{"fake-gpu-operator", "FAKE_GPU_VERSION"}}, workloads: []string{"grove"}},
-	{name: "kai-scheduler", pins: []pinVariable{{"kai-scheduler", "KAI_SCHEDULER_VERSION"}}, workloads: []string{"grove", "dynamo"}},
-	{name: "lws", pins: []pinVariable{{"lws", "LWS_VERSION"}}},
-	{name: "jobset", pins: []pinVariable{{"jobset", "JOBSET_VERSION"}}},
-	{name: "kuberay", pins: []pinVariable{{"kuberay", "KUBERAY_VERSION"}}},
-	{name: "kubeflow", pins: []pinVariable{{"kubeflow", "KUBEFLOW_VERSION"}, {"mpi-operator", "MPI_OPERATOR_VERSION"}}},
-	{name: "knative", pins: []pinVariable{{"knative", "KNATIVE_VERSION"}, {"kourier", "KOURIER_VERSION"}}},
-	{name: "kserve", pins: []pinVariable{{"kserve", "KSERVE_VERSION"}}},
-	{name: "milvus", pins: []pinVariable{{"milvus", "MILVUS_OPERATOR_VERSION"}}},
-	{name: "grove", pins: []pinVariable{{"grove", "GROVE_VERSION"}}},
-	{name: "dynamo", pins: []pinVariable{{"dynamo", "DYNAMO_VERSION"}}},
-	{name: "nim", pins: []pinVariable{{"nim", "NIM_OPERATOR_VERSION"}}},
-	{name: "agent-sandbox", pins: []pinVariable{{"agent-sandbox", "AGENT_SANDBOX_VERSION"}}},
-}
+var companionPins = map[string]string{"kubeflow": "mpi-operator", "knative": "kourier"}
 
 var defaultPattern = regexp.MustCompile(`(?m)^([A-Z_]+)="\$\{([A-Z_]+):-([^$"}\r\n]+)\}"$`)
 
 var (
-	repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	branchPattern     = regexp.MustCompile(`[\s~^:?*\[\\]`)
-	pinPrefixPattern  = regexp.MustCompile(`^[^0-9]*`)
+	branchPattern    = regexp.MustCompile(`[\s~^:?*\[\\]`)
+	pinPrefixPattern = regexp.MustCompile(`^[^0-9]*`)
 )
 
-func operatorGroups(group string) ([]string, error) {
-	var names []string
-	for _, candidate := range groups {
-		if group == "all" || candidate.name == group {
-			names = append(names, candidate.name)
-		}
+func versionVariable(name string) string {
+	switch name {
+	case "milvus", "nim":
+		name += "-operator"
+	case "fake-gpu-operator":
+		name = "fake-gpu"
 	}
-	if len(names) == 0 {
-		return nil, fmt.Errorf("unknown operator group %q", group)
-	}
-	return names, nil
+	return strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_VERSION"
 }
 
-func makePlan(ctx context.Context, opts planOptions) (updatePlan, error) {
-	index := slices.IndexFunc(groups, func(group operatorGroup) bool { return group.name == opts.Group })
-	if index < 0 {
-		return updatePlan{}, fmt.Errorf("unknown operator group %q", opts.Group)
+func operatorGroups(group string) ([]string, error) {
+	if group == "all" {
+		return slices.Clone(groups), nil
 	}
-	selected := groups[index]
-	root, err := filepath.Abs(opts.Root)
-	if err != nil {
-		return updatePlan{}, fmt.Errorf("resolve repository root: %w", err)
+	if slices.Contains(groups, group) {
+		return []string{group}, nil
 	}
-	opts.Root = root
-	data, err := os.ReadFile(filepath.Join(opts.Root, "hack/e2e/global.env"))
+	return nil, fmt.Errorf("unknown operator group %q", group)
+}
+
+func makePlan(ctx context.Context, root, group, baseBranch string) (updatePlan, error) {
+	if !slices.Contains(groups, group) {
+		return updatePlan{}, fmt.Errorf("unknown operator group %q", group)
+	}
+	data, err := os.ReadFile(filepath.Join(root, pinsPath))
 	if err != nil {
 		return updatePlan{}, fmt.Errorf("read operator defaults: %w", err)
 	}
@@ -119,39 +93,35 @@ func makePlan(ctx context.Context, opts planOptions) (updatePlan, error) {
 	if err != nil {
 		return updatePlan{}, err
 	}
-	pins, err := capturePolicies(ctx, opts, selected, defaults)
+	pins, err := capturePolicies(ctx, root, group, defaults)
 	if err != nil {
 		return updatePlan{}, err
 	}
-	workloads := slices.Clone(selected.workloads)
+	workloads := slices.Clone(infrastructureWorkloads[group])
 	if len(workloads) == 0 {
-		workloads = []string{selected.name}
+		workloads = []string{group}
 	}
-	recordings := make([]recordingPlan, 0, len(workloads))
-	for _, workload := range workloads {
-		index := slices.IndexFunc(groups, func(group operatorGroup) bool { return group.name == workload })
-		if index < 0 {
-			return updatePlan{}, fmt.Errorf("unknown recording workload %q", workload)
-		}
-		recording := recordingPlan{Operator: workload, VersionVariables: []string{groups[index].pins[0].variable}}
-		if workload == "kubeflow" {
-			recording.VersionVariables = []string{"KUBEFLOW_VERSION", "MPI_OPERATOR_VERSION"}
+	var recordings []recordingPlan
+	for _, name := range workloads {
+		recording := recordingPlan{Operator: name, VersionVariables: []string{versionVariable(name)}}
+		if name == "kubeflow" {
+			recording.VersionVariables = append(recording.VersionVariables, versionVariable(companionPins[name]))
 			recording.VersionSeparator = "+mpi"
 		}
 		recordings = append(recordings, recording)
 	}
-	webhookMode := selected.webhookMode
-	if webhookMode == "" {
-		webhookMode = "auto"
+	webhookMode := "auto"
+	if group == "cert-manager" {
+		webhookMode = "cert-manager"
 	}
 	suffix := ""
-	if opts.BaseBranch != "" && opts.BaseBranch != "main" {
-		digest := sha256.Sum256([]byte(opts.BaseBranch))
+	if baseBranch != "" && baseBranch != "main" {
+		digest := sha256.Sum256([]byte(baseBranch))
 		suffix = fmt.Sprintf("%x/", digest[:4])
 	}
 	return updatePlan{
-		Group: selected.name, Pins: pins, Workloads: workloads, Recordings: recordings,
-		WebhookMode: webhookMode, Branch: "renovate-operators/" + selected.name + "/" + suffix + "update", Defaults: defaults,
+		Group: group, Pins: pins, Workloads: workloads, Recordings: recordings,
+		WebhookMode: webhookMode, Branch: "renovate-operators/" + group + "/" + suffix + "update", Defaults: defaults,
 	}, nil
 }
 
@@ -170,71 +140,57 @@ func parseDefaults(data []byte) (map[string]string, error) {
 	return defaults, nil
 }
 
-func capturePolicies(ctx context.Context, opts planOptions, group operatorGroup, defaults map[string]string) ([]operatorPin, error) {
+func capturePolicies(ctx context.Context, root, group string, defaults map[string]string) ([]operatorPin, error) {
 	directory := "operators"
-	if slices.Contains([]string{"cert-manager", "fake-gpu-operator", "kai-scheduler"}, group.name) {
+	if len(infrastructureWorkloads[group]) != 0 {
 		directory = "infra"
 	}
-	command := exec.CommandContext(ctx, "bash", filepath.Join(opts.Root, "hack/e2e", directory, group.name, "check-updates.sh"))
-	command.Dir = opts.Root
-	// The checked-in pins must win over version overrides inherited from a caller.
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if _, overridden := defaults[name]; !overridden && name != "E2E_OPERATOR_UPDATES_BIN" && name != "E2E_UPDATE_CAPTURE" {
-			command.Env = append(command.Env, entry)
-		}
-	}
-	command.Env = append(command.Env, "E2E_OPERATOR_UPDATES_BIN="+opts.Binary, "E2E_UPDATE_CAPTURE=true")
-	output, err := command.Output()
+	cmd := exec.CommandContext(ctx, "bash", filepath.Join("hack/e2e", directory, group, "check-updates.sh"), "--print-args")
+	cmd.Dir = root
+	// Expand the wrapper's arguments against this checkout's pins, even if the caller set overrides.
+	env := environment(os.Environ())
+	maps.Copy(env, defaults)
+	cmd.Env = environmentList(env)
+	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("capture %s release policy: %w", group.name, err)
+		return nil, fmt.Errorf("capture %s release policy: %w", group, err)
 	}
-	var args []string
-	if err := json.Unmarshal(output, &args); err != nil {
-		return nil, fmt.Errorf("decode %s release policy: %w", group.name, err)
+	args, ok := strings.CutSuffix(string(output), "\x00")
+	if !ok {
+		return nil, fmt.Errorf("invalid %s release policy output", group)
 	}
-	return parsePolicies(group, defaults, args)
+	return parsePolicies(group, defaults, strings.Split(args, "\x00"))
 }
 
-func parsePolicies(group operatorGroup, defaults map[string]string, args []string) ([]operatorPin, error) {
-	pins := make([]operatorPin, 0, len(group.pins))
-	excluded := []string{}
-	seen := make(map[string]bool)
-	for len(args) > 0 {
-		flag := args[0]
-		args = args[1:]
-		switch flag {
-		case "--exclude-tag":
-			if len(args) == 0 || strings.HasPrefix(args[0], "--") {
-				return nil, fmt.Errorf("missing tag after %s", flag)
-			}
-			excluded = append(excluded, args[0])
-			args = args[1:]
-		case "--operator":
-			if len(args) < 6 {
-				return nil, fmt.Errorf("incomplete operator policy for %s", group.name)
-			}
-			name, value, repository, prefix, channel, note := args[0], args[1], args[2], args[3], args[4], args[5]
-			args = args[6:]
-			index := slices.IndexFunc(group.pins, func(pin pinVariable) bool { return pin.name == name })
-			if index < 0 || seen[name] || !slices.Contains([]string{"stable", "alpha"}, channel) {
-				return nil, fmt.Errorf("unmapped or duplicate release policy for %s", name)
-			}
-			variable := group.pins[index].variable
-			if current, ok := defaults[variable]; !ok || current == "" || current != value {
-				return nil, fmt.Errorf("release policy for %s differs from its %s default", name, variable)
-			}
-			seen[name] = true
-			pins = append(pins, operatorPin{Name: name, Variable: variable, CurrentValue: value, Repository: repository, Prefix: prefix, Channel: channel, Note: note})
-		default:
-			return nil, fmt.Errorf("unsupported checker flag %q", flag)
+func parsePolicies(group string, defaults map[string]string, args []string) ([]operatorPin, error) {
+	policy, err := parseArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	if policy.help || policy.noHeader || policy.includePrereleases || policy.failOnUpdate {
+		return nil, fmt.Errorf("unexpected checker flags in %s release policy", group)
+	}
+	expected := map[string]bool{group: true}
+	if extra := companionPins[group]; extra != "" {
+		expected[extra] = true
+	}
+	var pins []operatorPin
+	for _, op := range policy.operators {
+		if !expected[op.name] || (op.channel != "stable" && op.channel != "alpha") {
+			return nil, fmt.Errorf("unmapped or duplicate release policy for %s", op.name)
 		}
+		variable := versionVariable(op.name)
+		if op.pinned == "" || defaults[variable] != op.pinned {
+			return nil, fmt.Errorf("release policy for %s differs from its %s default", op.name, variable)
+		}
+		delete(expected, op.name)
+		pins = append(pins, operatorPin{
+			Name: op.name, Variable: variable, CurrentValue: op.pinned, Repository: op.repository,
+			Prefix: op.prefix, Channel: op.channel, Note: op.note, ExcludedTags: append([]string{}, policy.excludedTags...),
+		})
 	}
-	if len(pins) != len(group.pins) {
-		return nil, fmt.Errorf("incomplete release policy for %s", group.name)
-	}
-	for i := range pins {
-		pins[i].ExcludedTags = slices.Clone(excluded)
+	if len(expected) != 0 {
+		return nil, fmt.Errorf("incomplete release policy for %s", group)
 	}
 	return pins, nil
 }

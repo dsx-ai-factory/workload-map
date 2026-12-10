@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/xml"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,13 +25,18 @@ type verificationFiles struct {
 	installed string
 	root      string
 	labels    string
+	report    types.Report
+}
+
+func (f verificationFiles) verify() error {
+	return verify(f.expected, f.actual, f.installed, f.labels, f.root)
 }
 
 func TestVerifySuccessfulRecordings(t *testing.T) {
 	for _, labels := range []string{"jobset", "kubeflow", "kserve", "kuberay", "lws,grove,dynamo,nim,agent-sandbox,knative,milvus"} {
 		t.Run(labels, func(t *testing.T) {
 			files := writeVerificationFiles(t, labels)
-			requireNoError(t, verify(files.expected, files.actual, files.installed, labels, files.root))
+			requireNoError(t, files.verify())
 		})
 	}
 }
@@ -76,14 +82,15 @@ func TestVerifyRejectsIncompleteExecution(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			files := writeVerificationFiles(t, "jobset")
-			report := flowReport("jobset", test.expected)
+			report := files.report
+			report.SuiteConfig.DryRun = test.expected
 			test.change(&report)
 			path := files.actual
 			if test.expected {
 				path = files.expected
 			}
 			requireNoError(t, reporters.GenerateJUnitReport(report, path))
-			if err := verify(files.expected, files.actual, files.installed, files.labels, files.root); err == nil {
+			if err := files.verify(); err == nil {
 				t.Fatal("accepted incomplete or unexpected execution")
 			}
 		})
@@ -91,26 +98,26 @@ func TestVerifyRejectsIncompleteExecution(t *testing.T) {
 }
 
 func TestReadReportRejectsMissingKind(t *testing.T) {
-	report := flowReport("kserve", true)
+	files := writeVerificationFiles(t, "kserve")
+	report := files.report
+	report.SuiteConfig.DryRun = true
 	for i, spec := range report.SpecReports {
 		if slices.Contains(spec.ContainerHierarchyTexts, "LLMInferenceService") {
 			report.SpecReports = append(report.SpecReports[:i], report.SpecReports[i+1:]...)
 			break
 		}
 	}
-	path := filepath.Join(t.TempDir(), "expected.xml")
-	requireNoError(t, reporters.GenerateJUnitReport(report, path))
-	if _, err := readReport(path, "kserve", map[string]bool{"kserve": true}, true); err == nil {
+	requireNoError(t, reporters.GenerateJUnitReport(report, files.expected))
+	if _, err := readReport(files.expected, "kserve", map[string]bool{"kserve": true}, true); err == nil {
 		t.Fatal("accepted KServe without its LLMInferenceService cases")
 	}
 }
 
 func TestReadReportRejectsInvalidStructure(t *testing.T) {
+	data, err := os.ReadFile("testdata/sandbox.xml")
+	requireNoError(t, err)
 	for _, change := range []string{"missing property", "duplicate property", "incorrect count", "no suite", "multiple suites", "empty suite"} {
 		t.Run(change, func(t *testing.T) {
-			files := writeVerificationFiles(t, "jobset")
-			data, err := os.ReadFile(files.actual)
-			requireNoError(t, err)
 			var report reporters.JUnitTestSuites
 			requireNoError(t, xml.Unmarshal(data, &report))
 			switch change {
@@ -129,10 +136,11 @@ func TestReadReportRejectsInvalidStructure(t *testing.T) {
 				report.TestSuites[0].Tests, report.TestSuites[0].Skipped = 0, 0
 				report.TestSuites[0].TestCases = nil
 			}
-			data, err = xml.Marshal(report)
+			data, err := xml.Marshal(report)
 			requireNoError(t, err)
-			requireNoError(t, os.WriteFile(files.actual, data, 0o644))
-			if _, err := readReport(files.actual, "jobset", map[string]bool{"jobset": true}, false); err == nil {
+			path := filepath.Join(t.TempDir(), "report.xml")
+			requireNoError(t, os.WriteFile(path, data, 0o644))
+			if _, err := readReport(path, "agent-sandbox", map[string]bool{"agent-sandbox": true}, true); err == nil {
 				t.Fatal("accepted malformed JUnit report")
 			}
 		})
@@ -170,8 +178,10 @@ func TestVerifyRejectsWrongRecordings(t *testing.T) {
 			requireNoError(t, err)
 			recording := reader.Recording()
 			test.change(&recording)
-			writeRecording(t, path, recording)
-			if err := verify(files.expected, files.actual, files.installed, files.labels, files.root); err == nil {
+			data, err := yaml.Marshal(recording)
+			requireNoError(t, err)
+			requireNoError(t, os.WriteFile(path, data, 0o644))
+			if err := files.verify(); err == nil {
 				t.Fatal("accepted invalid recording")
 			}
 		})
@@ -217,7 +227,7 @@ func TestVerifyRequiresExactRecordingFiles(t *testing.T) {
 			case "another karta":
 				requireNoError(t, os.Mkdir(filepath.Join(filepath.Dir(dir), "another-karta"), 0o755))
 			}
-			if err := verify(files.expected, files.actual, files.installed, files.labels, files.root); err == nil {
+			if err := files.verify(); err == nil {
 				t.Fatal("accepted unexpected recording files")
 			}
 		})
@@ -244,48 +254,6 @@ func TestVerifyRejectsUnknownGroups(t *testing.T) {
 	}
 }
 
-func flowReport(labels string, dryRun bool) types.Report {
-	report := types.Report{
-		SuiteDescription: "Karta E2E Flows",
-		SuiteSucceeded:   true,
-		SuiteConfig:      types.SuiteConfig{LabelFilter: labels, DryRun: dryRun},
-		SpecReports: types.SpecReports{
-			{LeafNodeType: types.NodeTypeBeforeSuite, State: types.SpecStatePassed},
-			{LeafNodeType: types.NodeTypeIt, LeafNodeText: "running", ContainerHierarchyTexts: []string{"Pod (built-in)"}, ContainerHierarchyLabels: [][]string{{"pod", "builtin"}}, State: types.SpecStateSkipped},
-		},
-	}
-	var descriptions []string
-	for description := range workloads {
-		descriptions = append(descriptions, description)
-	}
-	slices.Sort(descriptions)
-	for _, description := range descriptions {
-		workload := workloads[description]
-		state := types.SpecStateSkipped
-		if slices.Contains(strings.Split(labels, ","), workload.operator) {
-			state = types.SpecStatePassed
-		}
-		report.SpecReports = append(report.SpecReports, types.SpecReport{
-			LeafNodeType:             types.NodeTypeIt,
-			LeafNodeText:             "running",
-			ContainerHierarchyTexts:  []string{description},
-			ContainerHierarchyLabels: [][]string{{workload.operator}},
-			State:                    state,
-		})
-	}
-	// A newly added spec must require a recording without a hardcoded count.
-	if slices.Contains(strings.Split(labels, ","), "jobset") {
-		report.SpecReports = append(report.SpecReports, types.SpecReport{
-			LeafNodeType:             types.NodeTypeIt,
-			LeafNodeText:             "new-flow",
-			ContainerHierarchyTexts:  []string{"JobSet"},
-			ContainerHierarchyLabels: [][]string{{"JOBSET"}},
-			State:                    types.SpecStatePassed,
-		})
-	}
-	return report
-}
-
 func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 	t.Helper()
 	dir := t.TempDir()
@@ -293,13 +261,9 @@ func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 		expected: filepath.Join(dir, "expected.xml"), actual: filepath.Join(dir, "actual.xml"),
 		installed: filepath.Join(dir, "installed"), root: filepath.Join(dir, "recordings"), labels: labels,
 	}
-	requireNoError(t, reporters.GenerateJUnitReport(flowReport(labels, true), files.expected))
-	requireNoError(t, reporters.GenerateJUnitReport(flowReport(labels, false), files.actual))
-	selected := make(map[string]bool)
 	versions := make(map[string]string)
 	var installed strings.Builder
 	for _, group := range strings.Split(labels, ",") {
-		selected[group] = true
 		version := "v0.99.0"
 		if group == "kubeflow" {
 			version = "v1.9.0+mpiv0.8.2"
@@ -308,27 +272,44 @@ func writeVerificationFiles(t *testing.T, labels string) verificationFiles {
 		installed.WriteString(group + "=" + version + "\n")
 	}
 	requireNoError(t, os.WriteFile(files.installed, []byte(installed.String()), 0o644))
-	flows, err := readReport(files.expected, labels, selected, true)
-	requireNoError(t, err)
-	for _, workload := range flows {
-		recording := recorder.Recording{
-			SchemaVersion: 1, Operator: workload.operator, Version: versions[workload.operator],
-			KartaName: workload.karta, KartaFile: "docs/catalog/" + workload.karta + ".yaml", Flow: workload.flow,
-			Result: recorder.Result{Succeeded: true},
-			Events: []recorder.Event{{Kind: recorder.EventState, State: "Running", Object: map[string]any{"apiVersion": workload.apiVersion, "kind": workload.kind}}},
-		}
-		path := filepath.Join(files.root, workload.operator, recording.Version, workload.karta, workload.flow+".yaml")
-		writeRecording(t, path, recording)
-	}
-	return files
-}
 
-func writeRecording(t *testing.T, path string, recording recorder.Recording) {
-	t.Helper()
-	requireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	data, err := yaml.Marshal(recording)
-	requireNoError(t, err)
-	requireNoError(t, os.WriteFile(path, data, 0o644))
+	files.report = types.Report{
+		SuiteDescription: "Karta E2E Flows", SuiteSucceeded: true,
+		SuiteConfig: types.SuiteConfig{LabelFilter: labels},
+		SpecReports: types.SpecReports{
+			{LeafNodeType: types.NodeTypeBeforeSuite, State: types.SpecStatePassed},
+			{LeafNodeType: types.NodeTypeIt, LeafNodeText: "running", ContainerHierarchyTexts: []string{"Pod (built-in)"}, ContainerHierarchyLabels: [][]string{{"pod", "builtin"}}, State: types.SpecStateSkipped},
+		},
+	}
+	writer := recorder.New(recorder.Config{OutputDir: files.root})
+	addFlow := func(description, flow, label string) {
+		w := workloads[description]
+		state := types.SpecStateSkipped
+		if version := versions[w.operator]; version != "" {
+			state = types.SpecStatePassed
+			_, err := writer.Save(recorder.Fixture{Operator: w.operator, Version: version, KartaName: w.karta, KartaFile: "docs/catalog/" + w.karta + ".yaml"}, &recorder.Recording{
+				SchemaVersion: 1, Flow: flow, Result: recorder.Result{Succeeded: true},
+				Events: []recorder.Event{{Kind: recorder.EventState, State: "Running", Object: map[string]any{"apiVersion": w.apiVersion, "kind": w.kind}}},
+			})
+			requireNoError(t, err)
+		}
+		files.report.SpecReports = append(files.report.SpecReports, types.SpecReport{
+			LeafNodeType: types.NodeTypeIt, LeafNodeText: flow, State: state,
+			ContainerHierarchyTexts: []string{description}, ContainerHierarchyLabels: [][]string{{label}},
+		})
+	}
+	for _, description := range slices.Sorted(maps.Keys(workloads)) {
+		addFlow(description, "running", workloads[description].operator)
+	}
+	if versions["jobset"] != "" {
+		// New specs require recordings, and Ginkgo labels are case-insensitive.
+		addFlow("JobSet", "new-flow", "JOBSET")
+	}
+	requireNoError(t, reporters.GenerateJUnitReport(files.report, files.actual))
+	discovery := files.report
+	discovery.SuiteConfig.DryRun = true
+	requireNoError(t, reporters.GenerateJUnitReport(discovery, files.expected))
+	return files
 }
 
 func requireNoError(t *testing.T, err error) {

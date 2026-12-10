@@ -30,9 +30,7 @@ type verificationFixture struct {
 
 func newVerificationFixture(t *testing.T) *verificationFixture {
 	t.Helper()
-	dir := t.TempDir()
-	fixture := &verificationFixture{t: t, root: filepath.Join(dir, "repo")}
-	requireNoError(t, os.Mkdir(fixture.root, 0o755))
+	fixture := &verificationFixture{t: t, root: t.TempDir()}
 	fixture.git("init", "--quiet")
 	fixture.git("config", "core.fileMode", "true")
 	fixture.git("config", "user.name", "renovate-example[bot]")
@@ -58,12 +56,8 @@ func (fixture *verificationFixture) git(args ...string) string {
 func (fixture *verificationFixture) write(name, content string) {
 	fixture.t.Helper()
 	path := filepath.Join(fixture.root, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		fixture.t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		fixture.t.Fatal(err)
-	}
+	requireNoError(fixture.t, os.MkdirAll(filepath.Dir(path), 0o755))
+	requireNoError(fixture.t, os.WriteFile(path, []byte(content), 0o644))
 }
 
 func (fixture *verificationFixture) commit() string {
@@ -71,6 +65,21 @@ func (fixture *verificationFixture) commit() string {
 	fixture.git("add", "--all")
 	fixture.git("commit", "--quiet", "--signoff", "-m", "build(e2e): update example")
 	return fixture.git("rev-parse", "HEAD")
+}
+
+func (fixture *verificationFixture) prepare(plan updatePlan) candidate {
+	fixture.t.Helper()
+	c, err := prepareCandidate(fixture.t.Context(), fixture.root, plan, fixture.base)
+	requireNoError(fixture.t, err)
+	return c
+}
+
+func (fixture *verificationFixture) addOrigin() string {
+	fixture.t.Helper()
+	remote := filepath.Join(fixture.t.TempDir(), "remote.git")
+	fixture.git("clone", "--bare", fixture.root, remote)
+	fixture.git("remote", "add", "origin", remote)
+	return remote
 }
 
 func candidateFixture(t *testing.T) (*verificationFixture, updatePlan) {
@@ -83,8 +92,7 @@ func candidateFixture(t *testing.T) (*verificationFixture, updatePlan) {
 
 func TestPrepareCandidate(t *testing.T) {
 	fixture, plan := candidateFixture(t)
-	actual, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	requireNoError(t, err)
+	actual := fixture.prepare(plan)
 	want := candidate{Base: fixture.base, Group: "example", Versions: map[string]string{"example": "v0.2.0"}, Directories: []string{recordingsPath + "/example/v0.2.0"}, Pins: map[string]pinChange{"EXAMPLE_VERSION": {Before: "v0.1.0", After: "v0.2.0"}}, Defaults: map[string]string{"EXAMPLE_VERSION": "v0.2.0"}}
 	if !reflect.DeepEqual(actual, want) {
 		t.Fatalf("prepareCandidate() = %#v, want %#v", actual, want)
@@ -96,9 +104,7 @@ func TestPrepareCandidatePreservesCommentedAssignment(t *testing.T) {
 	fixture.write(pinsPath, "# "+verificationBefore+verificationBefore)
 	fixture.base = fixture.commit()
 	fixture.write(pinsPath, "# "+verificationBefore+verificationAfter)
-	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err != nil {
-		t.Fatal(err)
-	}
+	fixture.prepare(plan)
 	fixture.write(pinsPath, "# "+verificationAfter+verificationAfter)
 	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err == nil || !strings.Contains(err.Error(), "other than") {
 		t.Fatalf("prepareCandidate(changed comment) = %v", err)
@@ -126,9 +132,7 @@ func TestPrepareCandidateErrors(t *testing.T) {
 		{"duplicateOperator", func(_ *verificationFixture, p *updatePlan) { p.Recordings = append(p.Recordings, p.Recordings[0]) }, "duplicate recording operator"},
 		{"symlink", func(f *verificationFixture, _ *updatePlan) {
 			path := filepath.Join(f.root, recordingsPath, "example", "v0.2.0")
-			if err := os.Symlink(filepath.Dir(f.root), path); err != nil {
-				f.t.Fatal(err)
-			}
+			requireNoError(f.t, os.Symlink(filepath.Dir(f.root), path))
 		}, "symlink"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -186,8 +190,7 @@ func TestVerifyInstalledErrors(t *testing.T) {
 
 func TestCandidateArtifacts(t *testing.T) {
 	fixture, plan := candidateFixture(t)
-	value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	requireNoError(t, err)
+	value := fixture.prepare(plan)
 	fixture.write(verificationRecording, verificationBytes)
 	files, err := candidateFiles(fixture.root, value)
 	requireNoError(t, err)
@@ -206,9 +209,8 @@ func TestCandidateArtifacts(t *testing.T) {
 	if string(data) != string(again) {
 		t.Fatal("addRecordingHeaders() is not idempotent")
 	}
-	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err != nil {
-		t.Fatal(err)
-	}
+	_, err = validateCandidateChanges(t.Context(), fixture.root, value, false)
+	requireNoError(t, err)
 	fixture.write(pinsPath, verificationBefore)
 	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, true); err == nil || !strings.Contains(err.Error(), pinsPath) {
 		t.Fatalf("recording changed version pins: got %v, want path error", err)
@@ -223,8 +225,7 @@ func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
 	for _, name := range []string{pinsPath, verificationExisting} {
 		t.Run(name, func(t *testing.T) {
 			fixture, plan := candidateFixture(t)
-			c, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			requireNoError(t, err)
+			c := fixture.prepare(plan)
 			requireNoError(t, os.Remove(filepath.Join(fixture.root, name)))
 			if _, err := validateCandidateChanges(t.Context(), fixture.root, c, true); err == nil || !strings.Contains(err.Error(), name) {
 				t.Fatalf("deleting %s after recording: got %v, want path error", name, err)
@@ -235,8 +236,7 @@ func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
 
 func TestCandidateFilesErrors(t *testing.T) {
 	fixture, plan := candidateFixture(t)
-	value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-	requireNoError(t, err)
+	value := fixture.prepare(plan)
 	if _, err := candidateFiles(fixture.root, value); err == nil {
 		t.Fatal("candidateFiles() accepted missing recordings")
 	}
@@ -266,9 +266,7 @@ func TestPrepareCandidateWithRecordings(t *testing.T) {
 	fixture, plan := candidateFixture(t)
 	fixture.write(verificationRecording, verificationBytes)
 	fixture.commit()
-	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err != nil {
-		t.Fatalf("prepareCandidate(existing recorded update) = %v", err)
-	}
+	fixture.prepare(plan)
 }
 
 func TestValidateCandidateChangesErrors(t *testing.T) {
@@ -288,31 +286,22 @@ func TestValidateCandidateChangesErrors(t *testing.T) {
 			f.write(strings.Replace(verificationRecording, "running.yaml", "extra/running.yaml", 1), verificationBytes)
 		}, "unexpected changed"},
 		{"executable", func(f *verificationFixture) {
-			if err := os.Chmod(filepath.Join(f.root, verificationRecording), 0o755); err != nil {
-				f.t.Fatal(err)
-			}
+			requireNoError(f.t, os.Chmod(filepath.Join(f.root, verificationRecording), 0o755))
 		}, "non-executable"},
 		{"deletedFile", func(f *verificationFixture) {
 			f.base = f.commit()
-			if err := os.Remove(filepath.Join(f.root, verificationRecording)); err != nil {
-				f.t.Fatal(err)
-			}
+			requireNoError(f.t, os.Remove(filepath.Join(f.root, verificationRecording)))
 		}, "inspect changed file"},
 		{"symlinkDirectory", func(f *verificationFixture) {
 			directory := filepath.Dir(filepath.Join(f.root, verificationRecording))
 			outside := f.t.TempDir()
-			if err := os.Rename(directory, filepath.Join(outside, "files")); err != nil {
-				f.t.Fatal(err)
-			}
-			if err := os.Symlink(filepath.Join(outside, "files"), directory); err != nil {
-				f.t.Fatal(err)
-			}
+			requireNoError(f.t, os.Rename(directory, filepath.Join(outside, "files")))
+			requireNoError(f.t, os.Symlink(filepath.Join(outside, "files"), directory))
 		}, "unexpected changed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture, plan := candidateFixture(t)
-			value, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			requireNoError(t, err)
+			value := fixture.prepare(plan)
 			fixture.write(verificationRecording, verificationBytes)
 			test.change(fixture)
 			value.Base = fixture.base

@@ -5,7 +5,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,32 +14,17 @@ import (
 	"testing"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("E2E_UPDATE_CAPTURE") == "true" {
-		if err := json.NewEncoder(os.Stdout).Encode(os.Args[1:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 func testPlan(t *testing.T, group, base string) updatePlan {
 	t.Helper()
-	root, err := filepath.Abs("../..")
-	requireNoError(t, err)
-	binary, err := os.Executable()
-	requireNoError(t, err)
-	plan, err := makePlan(t.Context(), planOptions{Root: root, Binary: binary, Group: group, BaseBranch: base})
+	plan, err := makePlan(t.Context(), "../..", group, base)
 	requireNoError(t, err)
 	return plan
 }
 
 func TestOperatorGroups(t *testing.T) {
-	data, err := os.ReadFile("../e2e/check-updates.sh")
+	checker, err := os.ReadFile("../e2e/check-updates.sh")
 	requireNoError(t, err)
-	match := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(data)
+	match := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(checker)
 	if match == nil {
 		t.Fatal("checker has no operator inventory")
 	}
@@ -128,20 +112,10 @@ func TestPlanForkBranches(t *testing.T) {
 
 func TestPlanIgnoresVersionOverrides(t *testing.T) {
 	t.Setenv("JOBSET_VERSION", "v99.99.99")
-	t.Setenv("E2E_OPERATOR_UPDATES_BIN", "/not-the-capture-binary")
+	t.Setenv("E2E_OPERATOR_UPDATES_BIN", "/unused-checker")
 	plan := testPlan(t, "jobset", "main")
 	if pin := plan.Pins[0]; pin.CurrentValue != plan.Defaults[pin.Variable] || pin.CurrentValue == "v99.99.99" {
 		t.Fatalf("captured pin inherited caller override: %+v", pin)
-	}
-}
-
-func TestPlanRelativeRoot(t *testing.T) {
-	binary, err := os.Executable()
-	requireNoError(t, err)
-	plan, err := makePlan(t.Context(), planOptions{Root: "../..", Binary: binary, Group: "jobset", BaseBranch: "main"})
-	requireNoError(t, err)
-	if plan.Group != "jobset" {
-		t.Errorf("plan group = %s, want jobset", plan.Group)
 	}
 }
 
@@ -149,15 +123,16 @@ func TestPlanErrors(t *testing.T) {
 	if _, err := operatorGroups("../jobset"); err == nil {
 		t.Error("operatorGroups accepted an unknown group")
 	}
-	if _, err := makePlan(t.Context(), planOptions{Group: "../jobset"}); err == nil {
+	if _, err := makePlan(t.Context(), "", "../jobset", ""); err == nil {
 		t.Error("makePlan accepted an unknown group")
 	}
-	if _, err := makePlan(t.Context(), planOptions{Group: "jobset", Root: t.TempDir()}); err == nil {
+	if _, err := makePlan(t.Context(), t.TempDir(), "jobset", ""); err == nil {
 		t.Error("makePlan accepted missing defaults")
 	}
-	root, err := filepath.Abs("../..")
-	requireNoError(t, err)
-	if _, err := makePlan(t.Context(), planOptions{Group: "jobset", Root: root, Binary: "/missing-capture-helper"}); err == nil {
+	root := t.TempDir()
+	requireNoError(t, os.MkdirAll(filepath.Join(root, "hack/e2e"), 0o755))
+	requireNoError(t, os.WriteFile(filepath.Join(root, "hack/e2e/global.env"), nil, 0o644))
+	if _, err := makePlan(t.Context(), root, "jobset", ""); err == nil {
 		t.Error("makePlan accepted a failed capture command")
 	}
 }
@@ -185,11 +160,11 @@ func TestParseDefaultsErrors(t *testing.T) {
 }
 
 func TestParsePoliciesErrors(t *testing.T) {
-	group := operatorGroup{name: "example", pins: []pinVariable{{"example", "EXAMPLE_VERSION"}}}
 	defaults := map[string]string{"EXAMPLE_VERSION": "v1.2.3"}
 	valid := []string{"--operator", "example", "v1.2.3", "example/operator", "v", "stable", ""}
 	cases := map[string][]string{
 		"Missing":           {},
+		"ReportFlags":       append(slices.Clone(valid), "--fail-on-update"),
 		"UnknownFlag":       {"--unknown"},
 		"MissingTag":        {"--exclude-tag"},
 		"FlagInsteadOfTag":  {"--exclude-tag", "--operator"},
@@ -201,7 +176,7 @@ func TestParsePoliciesErrors(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parsePolicies(group, defaults, args); err == nil {
+			if _, err := parsePolicies("example", defaults, args); err == nil {
 				t.Errorf("parsePolicies(%v) accepted invalid policy", args)
 			}
 		})
@@ -223,9 +198,9 @@ func TestConfigMatchesPins(t *testing.T) {
 	data, err := os.ReadFile("../e2e/global.env")
 	requireNoError(t, err)
 	for _, group := range groups {
-		t.Run(group.name, func(t *testing.T) {
-			plan := testPlan(t, group.name, "validation")
-			config := testConfig(t, group.name)
+		t.Run(group, func(t *testing.T) {
+			plan := testPlan(t, group, "validation")
+			config := testConfig(t, group)
 			if _, err := json.Marshal(config); err != nil {
 				t.Fatalf("config is not JSON: %v", err)
 			}

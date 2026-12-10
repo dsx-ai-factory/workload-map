@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-// Package main reports upstream operator tags without changing pins or contacting Kubernetes.
+// Command operator-updates checks release tags and records operator updates in CI.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const header = "STATUS   OPERATOR             PINNED                       LATEST TAG"
 
 const usage = `Usage: operator-updates --operator NAME PIN REPO PREFIX CHANNEL NOTE [options]
+
+CI commands: operator-updates matrix GROUP | operator-updates run
 
 Report upstream operator tags without changing pins or contacting Kubernetes.
 
@@ -60,6 +65,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup tagLookup) int {
+	if len(args) > 0 && (args[0] == "matrix" || args[0] == "run") {
+		if err := runAutomation(ctx, args, stdout, stderr); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
 	opts, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s\nerror: %v\n", usage, err)
@@ -90,6 +102,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup ta
 		return 2
 	}
 	return 0
+}
+
+func runAutomation(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if args[0] == "matrix" {
+		if len(args) != 2 {
+			return fmt.Errorf("usage: operator-updates matrix GROUP")
+		}
+		groups, err := operatorGroups(args[1])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(groups)
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("operator-updates run takes configuration from the CI environment")
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	opts, err := optionsFromEnvironment(ctx)
+	if err != nil {
+		return err
+	}
+	return runUpdates(ctx, opts, executor{dir: opts.Root, env: os.Environ(), stdout: stdout, stderr: stderr})
 }
 
 func parseArgs(args []string) (options, error) {

@@ -90,88 +90,37 @@ digest updates within these limits.
 
 ## Operator updates and recordings
 
-`Renovate operators` runs separately every Sunday at 04:00 UTC. It updates the
-operator pins in `hack/e2e/global.env` on `main`. Each operator group gets its
-own job, with at most two jobs running together. The workflow can also run one
-group manually through its `operator` input.
+Every Sunday at 04:00 UTC, the `Renovate operators` workflow checks 14 groups on
+`main`, two at a time. Dispatch it with an `operator` name to retry one group.
+Each group's `check-updates.sh` supplies its release policy. Knative/Kourier and
+Kubeflow/MPI update together. Trainer v2 needs an API migration. Tool, Ray runtime
+and Gateway API pins are outside this workflow. Kueue, Argo Rollouts, OpenKruise
+and Volcano have update checks and still need manual recordings.
 
-The Go tool in [`hack/renovate-operators`](../hack/renovate-operators/README.md)
-generates Renovate's JSON configuration from the existing `check-updates.sh`
-wrappers. Those wrappers own the release repositories, tag prefixes, channels,
-and retractions. Knative/Kourier and Kubeflow/MPI stay grouped. Trainer v2
-requires an API migration and is excluded. Tool pins, Ray runtime, and Gateway
-API are outside this operator update job.
+Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`. In the
+same job, the workflow checks the PR diff, installs the candidate in a fresh kind
+cluster and verifies installed versions. Ginkgo discovers the expected flows.
+The verifier checks the recording run against that list and validates each fixture
+before replay. A cert-manager change exercises KServe and the cert-manager webhook.
+Fake GPU Operator exercises Grove. KAI exercises Grove and Dynamo.
 
-The update checker also tracks Kueue, Argo Rollouts, OpenKruise, and Volcano.
-These four groups still require manual recording when their pins change.
+The bot commits the recordings with DCO sign-off, runs `make check`, and pushes
+only if the PR head still matches. A successful head is skipped on retry. An
+unverified update goes back to draft. On failure, the draft and diagnostics stay
+available for retry. Actions retains logs, reports, installed versions and image
+references for 14 days.
 
-For each candidate, the same CI job runs these steps:
+Set `E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
+repository, such as `https://github.com/OWNER/REPO/issues/123`.
+Upstream uses `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`. The App
+needs write access to contents, pull requests and commit statuses, and read access
+to issues. Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions to create pull requests. Use a manual or reusable workflow call with
+`base-branch` for fork testing. Scheduled runs and the `main` restriction apply
+to upstream.
 
-1. Renovate changes the pins and opens or updates a draft PR. Its body links
-   the CI run and tracking issue.
-2. The Go tool fetches the PR's exact commit and checks that it changes only
-   the selected pins and recording paths.
-3. Create a fresh kind cluster, run the install/verify scripts, check the
-   installed versions, and discover every selected flow through Ginkgo.
-4. Record those flows, reject missing, skipped, failed, or stale fixtures,
-   replay the recordings, and remove the temporary cluster.
-5. Commit the recordings with the bot identity and DCO, then run `make check`
-   on that commit.
-6. Push the tested commit only if the PR branch has not changed, and set the
-   recording status to success. The PR stays a draft; nothing merges automatically.
-
-An unchanged PR head with successful recordings is skipped, even after a
-maintainer marks it ready. A new unverified update returns to draft before
-recording and requires review again.
-
-A recording or validation failure leaves the draft version-bump PR visible
-without a new recording commit. The failed CI run contains the diagnostics.
-Retry it by running the workflow for the same operator group. Logs, JUnit
-reports, installed versions, and image references remain available as Actions
-artifacts for 14 days.
-
-Infrastructure updates also exercise workloads: cert-manager runs KServe and
-Karta's cert-manager webhook tests; Fake GPU Operator runs Grove; KAI runs
-Grove and Dynamo. The infrastructure smoke tests still verify certificate
-issuance, GPU allocation, and scheduling. Recordings keep their workload
-operator version paths; the CI evidence identifies the infrastructure versions.
-Passing these flows proves the tested configuration, not every deployment.
-
-### Repository setup
-
-The upstream workflow reuses `RENOVATE_APP_CLIENT_ID` and
-`RENOVATE_APP_PRIVATE_KEY`. The App needs contents, pull requests and commit
-statuses write access, plus issues read access. Set the repository variable
-`E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
-repository, for example `https://github.com/OWNER/REPO/issues/123`. The Go tool
-checks it before starting Renovate.
-
-Forks use `GITHUB_TOKEN` and the `github-actions[bot]` identity. Enable GitHub
-Actions to create pull requests in the fork's Actions settings. Fork schedules
-are disabled, but manual and reusable workflow calls are supported. Their
-`base-branch` input can target a validation branch. Upstream always uses `main`.
-PR creation and recording run in the same job. This also works with the fork's
-`GITHUB_TOKEN`, whose PR events do not start another workflow. The automation
-requires GitHub Actions. Node runs Renovate itself; configuration generation
-and recording orchestration use the Go tool.
-
-### Extending and testing operator automation
-
-Add the operator's pin variables and workload coverage to
-`hack/renovate-operators/config.go`. Release rules still belong in its checker wrapper.
-Add each recorded kind to `test/e2e/cmd/verify-operator-update`; flow names are
-discovered from the suite, so adding a flow does not require another list.
-Test a real update in a fork before enabling or changing its coverage.
-
-```sh
-make test-renovate-operators
-make check
-make lint-shell
-```
-
-`make check` includes the automation module and the Go recording validator.
-The standalone automation module uses only the Go standard library. Its offline
-tests need Go and Git; policy capture also exercises the existing Bash wrappers.
+To add a group, update `hack/operator-updates/config.go` and register its
+recorded kinds in `test/e2e/cmd/verify-operator-update`. Run
+`make test-e2e-updates` and `make check`, then test the update in a fork.
 
 ## Testing a configuration change
 

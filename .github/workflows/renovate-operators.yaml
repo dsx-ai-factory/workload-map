@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: hack/renovate-operators/go.mod
+          go-version-file: hack/operator-updates/go.mod
           cache: false
 
       - name: Select groups and source commit
@@ -71,8 +71,7 @@ jobs:
           BASE: ${{ inputs.base-branch || 'main' }}
         run: |
           set -euo pipefail
-          make build-renovate-operators LOCALBIN="$RUNNER_TEMP/operator-tools"
-          groups=$("$RUNNER_TEMP/operator-tools/renovate-operators" matrix --operator "$GROUP")
+          groups=$(go -C hack/operator-updates run . matrix "$GROUP")
           {
             echo "groups=$groups"
             echo "base=$BASE"
@@ -102,7 +101,6 @@ jobs:
       RENOVATE_VERSION: 44.202.1
       E2E_UPDATE_GROUP: ${{ matrix.operator }}
       E2E_UPDATE_BASE_BRANCH: ${{ needs.plan.outputs.base }}
-      E2E_UPDATE_BASE_SHA: ${{ needs.plan.outputs.sha }}
       E2E_UPDATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       E2E_OPERATOR_TRACKING_ISSUE: ${{ vars.E2E_OPERATOR_TRACKING_ISSUE }}
     steps:
@@ -129,9 +127,9 @@ jobs:
             test/e2e/go.sum
             dsx-workload-exporter/go.sum
 
-      - name: Build operator automation
+      - name: Build and test operator updates
         run: |
-          make build-renovate-operators LOCALBIN="$RUNNER_TEMP/operator-tools"
+          make build-operator-updates test-e2e-updates LOCALBIN="$RUNNER_TEMP/operator-tools"
           echo "$RUNNER_TEMP/operator-tools" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -146,23 +144,17 @@ jobs:
           tools="$RUNNER_TEMP/operator-tools"
           mkdir -p "$tools" "$E2E_UPDATE_ARTIFACTS"
           cd "$tools"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64" -o kind
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64.sha256sum" -o kind.sha256
-          read -r digest _ < kind.sha256
-          printf '%s  kind\n' "$digest" | sha256sum --check
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o kubectl
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl.sha256" -o kubectl.sha256
-          digest=$(cat kubectl.sha256)
-          printf '%s  kubectl\n' "$digest" | sha256sum --check
+          download_checked() {
+            local name=$1 url=$2 suffix=$3 digest
+            curl -fsSL --retry 3 "$url" -o "$name"
+            curl -fsSL --retry 3 "$url.$suffix" -o "$name.sha256"
+            digest=$(awk 'NR == 1 {print $1}' "$name.sha256")
+            printf '%s  %s\n' "$digest" "$name" | sha256sum --check
+          }
+          download_checked kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64" sha256sum
+          download_checked kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" sha256
           archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 "https://get.helm.sh/$archive" -o "$archive"
-          curl --fail --silent --show-error --location --retry 3 "https://get.helm.sh/$archive.sha256sum" -o helm.sha256
-          read -r digest _ < helm.sha256
-          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+          download_checked "$archive" "https://get.helm.sh/$archive" sha256sum
           tar -xzf "$archive" linux-amd64/helm
           mv linux-amd64/helm helm
           chmod +x kind kubectl helm
@@ -174,13 +166,6 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund "renovate@$RENOVATE_VERSION"
           echo "$RUNNER_TEMP/renovate-cli/node_modules/.bin" >> "$GITHUB_PATH"
-
-      - name: Validate operator configuration
-        run: |
-          make test-renovate-operators
-          renovate-operators config --operator "$E2E_UPDATE_GROUP" \
-            --base-branch "$E2E_UPDATE_BASE_BRANCH" --output "$E2E_UPDATE_ARTIFACTS/renovate.json"
-          renovate-config-validator "$E2E_UPDATE_ARTIFACTS/renovate.json"
 
       # Mint after tool setup so the one-hour token covers the recording and push.
       - name: Mint GitHub App token
@@ -215,7 +200,7 @@ jobs:
         env:
           RENOVATE_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
-        run: renovate-operators run
+        run: operator-updates run
 
       - name: Ensure the temporary cluster is removed
         if: always()

@@ -38,7 +38,6 @@ config/crd/_.yaml
 /hack/imagelock/imagelock
 /hack/release/release
 /hack/operator-updates/operator-updates
-/hack/renovate-operators/renovate-operators
 /docs/tutorials/controller-runtime/controller-runtime
 
 # Generated WASM engine build artifacts (make headlamp-plugin-wasm)

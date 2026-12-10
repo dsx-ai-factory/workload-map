@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -54,23 +56,18 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 	if err != nil {
 		return result, fmt.Errorf("read candidate defaults: %w", err)
 	}
-	allowed := make(map[string]bool, len(plan.Pins))
-	for _, pin := range plan.Pins {
-		allowed[pin.Variable] = true
-	}
 	changes := make(map[string]pinChange)
 	keys := maps.Clone(old)
 	maps.Copy(keys, updated)
 	for key := range keys {
-		oldValue, hadOld := old[key]
-		newValue, hasNew := updated[key]
-		if hadOld == hasNew && oldValue == newValue {
+		oldValue, newValue := old[key], updated[key]
+		if oldValue == newValue {
 			continue
 		}
-		if !allowed[key] {
+		if !slices.ContainsFunc(plan.Pins, func(p operatorPin) bool { return p.Variable == key }) {
 			return result, fmt.Errorf("pin %q is outside operator group %q", key, plan.Group)
 		}
-		if !hadOld || !hasNew || !safeVersion.MatchString(newValue) {
+		if oldValue == "" || !safeVersion.MatchString(newValue) {
 			return result, fmt.Errorf("invalid candidate version for %q: %q", key, newValue)
 		}
 		changes[key] = pinChange{Before: oldValue, After: newValue}
@@ -161,58 +158,69 @@ func candidateFiles(root string, candidate candidate) ([]string, error) {
 		if _, err := candidatePath(root, directory); err != nil {
 			return nil, err
 		}
-		entries, err := filepath.Glob(filepath.Join(root, directory, "*", "*.yaml"))
+		entries, err := fs.Glob(os.DirFS(root), directory+"/*/*.yaml")
 		if err != nil {
 			return nil, fmt.Errorf("find recordings in %q: %w", directory, err)
 		}
 		if len(entries) == 0 {
 			return nil, fmt.Errorf("no generated recordings in %s", directory)
 		}
-		for _, path := range entries {
-			name, err := filepath.Rel(root, path)
-			if err != nil {
-				return nil, fmt.Errorf("make recording path relative: %w", err)
-			}
-			if _, err := candidatePath(root, name); err != nil {
+		for _, name := range entries {
+			if _, err := checkCandidateFile(root, name); err != nil {
 				return nil, err
 			}
-			info, err := os.Lstat(path)
-			if err != nil {
-				return nil, fmt.Errorf("inspect recording: %w", err)
-			}
-			if !info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0 {
-				return nil, fmt.Errorf("recording is not a regular, non-executable file: %s", name)
-			}
-			result = append(result, filepath.ToSlash(name))
 		}
+		result = append(result, entries...)
 	}
 	slices.Sort(result)
 	return result, nil
 }
 
-func candidatePath(root, name string) (string, error) {
+// A missing path is valid while preparing a new recording directory.
+func candidatePath(root, name string) (fs.FileInfo, error) {
 	if !filepath.IsLocal(name) {
-		return "", fmt.Errorf("unsafe candidate path %q", name)
+		return nil, fmt.Errorf("unsafe candidate path %q", name)
 	}
-	root, err := filepath.EvalSymlinks(root)
+	path, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("resolve candidate root: %w", err)
+		return nil, fmt.Errorf("resolve candidate root: %w", err)
 	}
-	path := root
-	for _, part := range strings.Split(filepath.Clean(name), string(filepath.Separator)) {
+	var info fs.FileInfo
+	for part := range strings.SplitSeq(filepath.Clean(name), string(filepath.Separator)) {
 		path = filepath.Join(path, part)
-		info, err := os.Lstat(path)
+		info, err = os.Lstat(path)
 		if os.IsNotExist(err) {
-			continue
+			return nil, nil
 		}
 		if err != nil {
-			return "", fmt.Errorf("inspect candidate path: %w", err)
+			return nil, fmt.Errorf("inspect candidate path: %w", err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("candidate path contains a symlink: %s", name)
+			return nil, fmt.Errorf("candidate path contains a symlink: %s", name)
 		}
 	}
-	return path, nil
+	return info, nil
+}
+
+func checkCandidateFile(root, name string) (missing bool, err error) {
+	info, err := candidatePath(root, name)
+	if err != nil {
+		return false, err
+	}
+	if info == nil {
+		return true, fmt.Errorf("inspect changed file %s: %w", name, fs.ErrNotExist)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0 {
+		return false, fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
+	}
+	return false, nil
+}
+
+func (c candidate) allowsRecording(name string) bool {
+	catalog := path.Dir(name)
+	flow, yaml := strings.CutSuffix(path.Base(name), ".yaml")
+	return yaml && groupPattern.MatchString(flow) && groupPattern.MatchString(path.Base(catalog)) &&
+		slices.Contains(c.Directories, path.Dir(catalog))
 }
 
 func addRecordingHeaders(root string, candidate candidate) error {
@@ -253,31 +261,15 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 			if name == "" {
 				continue
 			}
-			allowed := !afterRecording && name == pinsPath
-			for _, directory := range candidate.Directories {
-				relative, found := strings.CutPrefix(name, directory+"/")
-				parts := strings.Split(relative, "/")
-				if found && len(parts) == 2 && groupPattern.MatchString(parts[0]) && strings.HasSuffix(parts[1], ".yaml") && groupPattern.MatchString(strings.TrimSuffix(parts[1], ".yaml")) {
-					allowed = true
-				}
-			}
-			if !allowed {
+			allowedPin := !afterRecording && name == pinsPath
+			if !allowedPin && !candidate.allowsRecording(name) {
 				return nil, fmt.Errorf("unexpected changed file: %s", name)
 			}
-			path, err := candidatePath(root, name)
-			if err != nil {
-				return nil, err
-			}
-			info, err := os.Lstat(path)
-			if afterRecording && args[0] == "diff" && os.IsNotExist(err) {
+			missing, err := checkCandidateFile(root, name)
+			if afterRecording && args[0] == "diff" && missing {
 				deleted = append(deleted, name)
-				continue
-			}
-			if err != nil {
-				return nil, fmt.Errorf("inspect changed file %s: %w", name, err)
-			}
-			if !info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0 {
-				return nil, fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
+			} else if err != nil {
+				return nil, err
 			}
 		}
 	}

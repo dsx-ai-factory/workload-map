@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,10 +47,8 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Fields(string(clusters)) {
-		if name == cluster {
-			return fmt.Errorf("cluster %s already exists; recording requires a fresh cluster", cluster)
-		}
+	if slices.Contains(strings.Fields(string(clusters)), cluster) {
+		return fmt.Errorf("cluster %s already exists; recording requires a fresh cluster", cluster)
 	}
 	defer func() {
 		// Cancellation must still allow deletion of the temporary cluster.

@@ -25,12 +25,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates renovate-operators
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/renovate-operators hack/release \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/release \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -133,11 +133,11 @@ clean: ## Remove build outputs, coverage profiles, and release and plugin artifa
 		echo "refusing to clean $$dir: not a directory inside $(PROJECT_DIR)" >&2; \
 		exit 1; \
 	done
-	rm -fv "$(LOCALBIN)/kli" "$(LOCALBIN)/karta-operator" "$(LOCALBIN)/karta-operator-amd64" "$(LOCALBIN)/karta-operator-arm64" "$(LOCALBIN)/dsx-workload-exporter" "$(LOCALBIN)/operator-updates" "$(LOCALBIN)/renovate-operators"
+	rm -fv "$(LOCALBIN)/kli" "$(LOCALBIN)/karta-operator" "$(LOCALBIN)/karta-operator-amd64" "$(LOCALBIN)/karta-operator-arm64" "$(LOCALBIN)/dsx-workload-exporter" "$(LOCALBIN)/operator-updates"
 	rm -fv "$(LOCALBIN)"/*-tidy.mod "$(LOCALBIN)"/*-tidy.sum "$(LOCALBIN)"/*-license.mod "$(LOCALBIN)"/*-license.sum "$(LOCALBIN)"/*deps.json
 	rm -fv operator/cover-unit.out operator/cover-integration.out
 	rm -fv karta-wasm/karta.wasm karta-wasm/wasm_exec.js
-	rm -fv hack/imagelock/imagelock hack/release/release hack/operator-updates/operator-updates hack/renovate-operators/renovate-operators
+	rm -fv hack/imagelock/imagelock hack/release/release hack/operator-updates/operator-updates
 	rm -fv "$(PROJECT_DIR)"/karta-*.tgz
 	rm -rfv "$(DIST_DIR)" "$(IMAGE_LOCK_OUT_DIR)" headlamp-plugin/dist "$(PROJECT_DIR)/.artifacts"
 
@@ -278,9 +278,7 @@ fmt-operator-updates: ## Format the operator update checker
 .PHONY: fmt-check-operator-updates
 fmt-check-operator-updates: ## Check operator update checker formatting
 	@set -e; \
-	cd hack/operator-updates; \
-	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
-	unformatted="$$(gofmt -l $$dirs)"; \
+	unformatted="$$(gofmt -l hack/operator-updates)"; \
 	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
 
 .PHONY: vet-operator-updates
@@ -302,38 +300,6 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 
 .PHONY: check-operator-updates
 check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
-
-##@ Operator update automation (nested module)
-
-.PHONY: fmt-renovate-operators
-fmt-renovate-operators: ## Format the operator update automation
-	cd hack/renovate-operators && go fmt ./...
-
-.PHONY: fmt-check-renovate-operators
-fmt-check-renovate-operators: ## Check operator update automation formatting
-	@set -e; \
-	unformatted="$$(gofmt -l hack/renovate-operators)"; \
-	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
-
-.PHONY: vet-renovate-operators
-vet-renovate-operators: ## Vet the operator update automation
-	cd hack/renovate-operators && go vet ./...
-
-.PHONY: lint-renovate-operators
-lint-renovate-operators: golangci-lint ## Lint the operator update automation
-	cd hack/renovate-operators && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
-
-.PHONY: test-renovate-operators
-test-renovate-operators: ## Test operator recording and publication guards offline
-	cd hack/renovate-operators && go test ./...
-
-.PHONY: modules-check-renovate-operators
-modules-check-renovate-operators: ## Verify operator update automation module metadata
-	cd hack/renovate-operators && go mod tidy -diff
-	cd hack/renovate-operators && go mod verify
-
-.PHONY: check-renovate-operators
-check-renovate-operators: fmt-check-renovate-operators vet-renovate-operators lint-renovate-operators modules-check-renovate-operators test-renovate-operators ## Full operator update automation presubmit
 
 ##@ CLI
 
@@ -874,10 +840,6 @@ build-operator-updates: $(LOCALBIN) ## Build the operator update checker into bi
 
 .PHONY: test-e2e-updates
 test-e2e-updates: test-operator-updates ## Test operator update detection offline (also covered by make check)
-
-.PHONY: build-renovate-operators
-build-renovate-operators: $(LOCALBIN) ## Build the operator update automation into bin/
-	cd hack/renovate-operators && go build -o "$(abspath $(LOCALBIN))/renovate-operators" .
 
 .PHONY: e2e-down
 e2e-down: ## Tear down the e2e cluster (set CLUSTER_NAME for a named one)

@@ -255,10 +255,19 @@ fractional GPU sharing, and `Unavailable` rendering for unmeasured devices on
 Kubernetes 1.36.5 with NVIDIA Run:ai 2.26.50 (`runai-reservation` reservation
 Pods), NVIDIA RTX PRO 6000 Blackwell Server Edition GPUs (driver 580.178.04),
 DCGM Exporter 4.8.2 (`4.5.3-4.8.2-distroless`), Prometheus 3.10.0, Grafana
-12.2.1, and `dsx-workload-exporter` built from this checkout. Multi-workload
-sharing on the same physical GPU, consumer replacement, missing or ambiguous
-mappings, and multi-cluster name reuse are verified by the `promtool` query
-suite (`promtool` 3.5.0).
+12.2.1, and `dsx-workload-exporter` built from this checkout.
+
+A live check on Kubernetes 1.35.9 with NVIDIA L4 GPUs (driver 580.178.04)
+used two separate idle Jobs sharing one physical GPU, with the same Run:ai,
+DCGM Exporter, Prometheus and Grafana versions listed above. Overview counted
+the GPU once and showed both workloads. Following each rendered workload link
+opened Structure with only that Job's Pod on the same GPU. Both tables showed
+`0.0%` and `Measured` for the idle Jobs. The temporary Jobs, Pods and GPU
+reservation were removed after the check.
+
+The `promtool` query suite also covers multi-workload sharing, consumer
+replacement, missing or ambiguous mappings, and multi-cluster name reuse
+(`promtool` 3.5.0).
 
 Validate all example rule, dashboard import and PromQL query checks from the
 repository root:

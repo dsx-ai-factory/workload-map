@@ -133,8 +133,7 @@ func writeRecording(path string, r Recording) error {
 	if err != nil {
 		return fmt.Errorf("marshal recording %s: %w", path, err)
 	}
-	const header = "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 NVIDIA Corporation\n\n"
-	if err := os.WriteFile(path, append([]byte(header), b...), 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

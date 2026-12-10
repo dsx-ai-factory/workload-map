@@ -101,8 +101,9 @@ Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`. In the
 same job, the workflow checks the PR diff, installs the candidate in a fresh kind
 cluster and verifies installed versions. Ginkgo discovers the expected flows.
 The flow suite validates each fixture, and the workflow compares the discovered
-and recorded flow lists before replay. A cert-manager change exercises KServe and the cert-manager webhook.
-Fake GPU Operator exercises Grove. KAI exercises Grove and Dynamo.
+and recorded flow lists before replay. A cert-manager change exercises KServe
+and the cert-manager webhook. Fake GPU Operator exercises Grove. KAI exercises
+Grove and Dynamo.
 
 The bot commits the recordings with DCO sign-off, runs `make check`, and pushes
 only if the PR head still matches. A successful head is skipped on retry. An

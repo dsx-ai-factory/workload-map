@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -204,23 +203,24 @@ func TestRecordingFileScope(t *testing.T) {
 	}
 }
 
-func TestCandidateFiles(t *testing.T) {
+func TestStageRecordings(t *testing.T) {
 	f, plan := candidateFixture(t)
 	value := f.prepare(plan)
-	if _, err := candidateFiles(f.root, value); err == nil {
+	cmd := executor{dir: f.root, env: os.Environ()}
+	if err := stageRecordings(t.Context(), value, cmd); err == nil {
 		t.Fatal("accepted empty recording directory")
 	}
 	f.write(verificationRecording, verificationBytes)
-	files, err := candidateFiles(f.root, value)
-	requireNoError(t, err)
-	if !slices.Equal(files, []string{verificationRecording}) {
-		t.Fatalf("recording paths = %v", files)
+	requireNoError(t, stageRecordings(t.Context(), value, cmd))
+	requireNoError(t, stageRecordings(t.Context(), value, cmd))
+	if got := f.git("show", ":"+verificationRecording); strings.Count(got, "# SPDX-License-Identifier:") != 1 {
+		t.Fatalf("unexpected staged recording header: %s", got)
 	}
 	catalog := filepath.Dir(filepath.Join(f.root, verificationRecording))
 	outside := filepath.Join(t.TempDir(), "catalog")
 	requireNoError(t, os.Rename(catalog, outside))
 	requireNoError(t, os.Symlink(outside, catalog))
-	if _, err := candidateFiles(f.root, value); err == nil {
+	if err := stageRecordings(t.Context(), value, cmd); err == nil {
 		t.Fatal("accepted symlinked recording directory")
 	}
 	operator := filepath.Join(f.root, recordingsPath, "example")

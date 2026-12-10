@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -130,28 +131,41 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 	return nil
 }
 
-func candidateFiles(root string, candidate candidate) ([]string, error) {
-	var result []string
+func stageRecordings(ctx context.Context, candidate candidate, commands executor) error {
+	files, err := validateCandidateChanges(ctx, commands.dir, candidate, true)
+	if err != nil {
+		return err
+	}
 	for _, directory := range candidate.Directories {
-		if err := checkRecordingPath(root, directory, true); err != nil {
-			return nil, err
+		if err := checkRecordingPath(commands.dir, directory, true); err != nil {
+			return err
 		}
-		entries, err := fs.Glob(os.DirFS(root), directory+"/*/*.yaml")
+		entries, err := fs.Glob(os.DirFS(commands.dir), directory+"/*/*.yaml")
 		if err != nil {
-			return nil, fmt.Errorf("find recordings in %q: %w", directory, err)
+			return fmt.Errorf("find recordings in %s: %w", directory, err)
 		}
 		if len(entries) == 0 {
-			return nil, fmt.Errorf("no generated recordings in %s", directory)
+			return fmt.Errorf("no generated recordings in %s", directory)
 		}
 		for _, name := range entries {
-			if err := checkRecordingPath(root, name, false); err != nil {
-				return nil, err
+			if err := checkRecordingPath(commands.dir, name, false); err != nil {
+				return err
+			}
+			path := filepath.Join(commands.dir, name)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if !bytes.HasPrefix(data, []byte("# SPDX-License-Identifier:")) {
+				const header = "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 NVIDIA Corporation\n\n"
+				if err := os.WriteFile(path, append([]byte(header), data...), 0o644); err != nil {
+					return err
+				}
 			}
 		}
-		result = append(result, entries...)
+		files = append(files, entries...)
 	}
-	slices.Sort(result)
-	return result, nil
+	return commands.run(ctx, append([]string{"git", "add", "--"}, files...)...)
 }
 
 // A selected directory may be new. Existing files and parents must not be symlinks.

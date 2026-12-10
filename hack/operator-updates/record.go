@@ -117,16 +117,7 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 		return err
 	}
 	// Stage the verified files before replay and cleanup, which must not change what gets committed.
-	deleted, err := validateCandidateChanges(ctx, exec.dir, candidate, true)
-	if err != nil {
-		return err
-	}
-	files, err := candidateFiles(exec.dir, candidate)
-	if err != nil {
-		return err
-	}
-	files = append(files, deleted...)
-	if err := exec.run(ctx, append([]string{"git", "add", "--"}, files...)...); err != nil {
+	if err := stageRecordings(ctx, candidate, exec); err != nil {
 		return err
 	}
 	return exec.logged(ctx, filepath.Join(opts.Artifacts, "replay.log"), "make", "verify-recordings", "test-replay")

@@ -270,7 +270,7 @@ max by (UUID) (DCGM_FI_DEV_GPU_UTIL)
 # dsx:shared_gpu_util:by_consumer
 dsx:shared_gpu_util:device
 * on (gpu_group, node) group_right (UUID)
-  dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid=""}
+  dsx:shared_gpu_consumer:info
 
 # dsx:shared_gpu_util:equal_share
 dsx:shared_gpu_util:by_consumer
@@ -278,11 +278,12 @@ dsx:shared_gpu_util:by_consumer
   dsx:shared_gpu_group:consumers
 ```
 
-`namespace!="kai-resource-reservation"` keeps an unannotated reservation Pod
-from being counted as a consumer during a swap. Replace it with the configured
-reservation namespace when it differs from the default. The rules file also adds
-`pod_phase!~"Succeeded|Failed"` to both consumer selectors, which is harmless
-when the `pod_phase` label is not configured.
+`dsx:shared_gpu_consumer:info` records each active consumer Pod even when its
+GPU mapping or utilization reading is missing. Its
+`namespace!="kai-resource-reservation"` matcher excludes reservation Pods
+before they receive a GPU UUID. If KAI uses a different reservation namespace,
+change that matcher in this rule. When the exporter supplies `pod_phase`,
+the rule also excludes `Succeeded` and `Failed` Pods.
 
 `dsx:shared_gpu_device:group` holds one row per shared device, taken from
 reservation rows whose annotation has the `GPU-` UUID form and kept only while
@@ -291,8 +292,8 @@ in `dsx:shared_gpu_device:ambiguous` instead of failing the join for every
 group. `dsx:shared_gpu_util:by_consumer` repeats the whole-device value on every
 consumer to show shared-device activity alongside each consumer's workload
 identity. Do not sum it across consumers. `dsx:shared_gpu_util:equal_share`
-splits the device value evenly across the consumers present, and its selector
-must match `dsx:shared_gpu_group:consumers` so device time does not leak.
+splits the device value evenly because `dsx:shared_gpu_group:consumers`
+counts the same Pods from `dsx:shared_gpu_consumer:info`.
 Neither series measures the compute each consumer actually used, and a requested
 GPU fraction is a scheduler grant rather than a measured share, so prefer
 per-process measurements as weights when the sharing stack provides them.

@@ -110,9 +110,7 @@ If terminated consumer Pods remain on the node, add an optional fourth rule so
 ```
 
 When using the standalone binary (`--config`), place `metrics.labelRules` at the
-YAML root without the `exporter:` wrapper. If KAI uses a non-default reservation
-namespace, replace `namespace!="kai-resource-reservation"` in both consumer
-selectors of the chosen rules file.
+YAML root without the `exporter:` wrapper.
 
 ## Shared device usage is not measured usage per consumer
 
@@ -158,7 +156,8 @@ checks.
 | `dsx:shared_gpu_device:candidate` | Valid reservation rows whose `gpu_uuid` starts with `GPU-`, keyed by `UUID`, `gpu_group` and `node`. Not a join key. |
 | `dsx:shared_gpu_device:group` | Candidates whose `UUID` and `(gpu_group, node)` pair map one to one. Used as the join key. |
 | `dsx:shared_gpu_device:ambiguous` | Candidates excluded by the one-to-one guard during reservation swaps or conflicts. |
-| `dsx:shared_gpu_group:consumers` | Active consumers per `(gpu_group, node)`, excluding the reservation namespace and excluding `Succeeded` and `Failed` Pods when `pod_phase` is configured. |
+| `dsx:shared_gpu_consumer:info` | Active consumer Pods, including those without a device mapping or utilization reading. Excludes the reservation namespace and, when `pod_phase` is configured, `Succeeded` and `Failed` Pods. |
+| `dsx:shared_gpu_group:consumers` | Number of active consumer Pods per `(gpu_group, node)`. |
 | `dsx:shared_gpu_util:device` | Utilization of each mapped shared device, labeled with `gpu_group` and `node`. |
 | `dsx:shared_gpu_util:by_consumer` | Physical device utilization repeated on each active consumer. Do not sum across consumers. |
 | `dsx:shared_gpu_util:equal_share` | Physical device utilization divided equally across active consumers in the group. |
@@ -183,6 +182,16 @@ Install one of the two rule files in Prometheus:
 - Use [`shared-gpu-rules.cluster.yaml`](shared-gpu-rules.cluster.yaml) when
   metrics carry a `cluster` label.
 
+Set the reservation namespace in the `dsx:shared_gpu_consumer:info` rule of
+the chosen file. For example, if KAI uses `runai-reservation`, change
+`namespace!="kai-resource-reservation"` to `namespace!="runai-reservation"`.
+Both dashboards and the utilization rules use the Pods selected by this rule.
+
+If you already use KAI recording rules, reapply your local settings to the
+updated file and reload it before importing the dashboards. The new rule
+records consumer Pods from its first evaluation. Counts and tables for earlier
+times can be incomplete even when utilization history exists.
+
 Do not load both files in the same backend. For Prometheus Operator, copy the
 `groups` list from the chosen file under `spec.groups` of a `PrometheusRule`
 resource carrying the labels matched by the Prometheus `ruleSelector` (for
@@ -202,19 +211,16 @@ is also used, keep `dsx:workload:observed` and omit its duplicate
    `cluster` value when using `shared-gpu-rules.cluster.yaml`. Confirm
    `exporter_job` selects the Karta exporter job.
 4. Keep `GPU device` set to `All` in `Workload Overview` when filtering
-   `namespace` to tenant namespaces. DCGM emits shared-GPU UUIDs under
-   `kai-resource-reservation`, so individual shared UUIDs appear in the
-   `GPU device` dropdown only when `namespace` is `All` or includes
-   `kai-resource-reservation`. Keeping `GPU device` at `All` also keeps unmapped
-   consumer groups visible in the workload count and table.
+   `namespace` to tenant namespaces. To select a specific shared GPU, include
+   the reservation namespace in `namespace` so Grafana can discover its UUID
+   from DCGM. Keeping `GPU device` at `All` also keeps unmapped consumer groups
+   visible in the workload count and table.
 5. Expand `KAI SHARED GPUS` in `Workload Overview` to inspect distinct shared
    physical GPUs (counted once per cluster and GPU UUID), consumer workloads,
    active consumer Pods (excluding reservation Pods), the workload table
    comparing whole-device utilization against estimated equal share, time-series
    histories, and the coverage diagnostics table (`ambiguous`,
-   `unmapped_consumers`, `unmeasured` and `unattributed`). Missing or
-   out-of-range DCGM telemetry and missing or ambiguous mappings stay in the
-   table with an explicit status and show `Unavailable` for utilization.
+   `unmapped_consumers`, `unmeasured` and `unattributed`).
 6. Select a workload name in `KAI shared GPUs by consumer workload` to open
    `Workload Structure` with `datasource`, `cluster`, `namespace` and
    `workload_uid` preserved. Expand `KAI SHARED GPUS` in `Workload Structure`
@@ -222,6 +228,11 @@ is also used, keep `dsx:workload:observed` and omit its duplicate
    the total `Group consumers` count on that sharing group (including peer
    workloads on the same GPU), whole-device utilization, estimated equal share,
    and per-Pod histories.
+
+In both consumer tables, `Status` explains missing or out-of-range readings
+and missing or ambiguous mappings. A missing value in a utilization column
+displays as `Unavailable`. When no row has a usable reading, Grafana omits
+both utilization columns and keeps the rows and their statuses.
 
 ## Scope limits and validation
 

@@ -2494,6 +2494,70 @@ var _ = Describe("Dashboard query results", Label("promql"), func() {
 				modeFixture.Tests[i].Interval = "30s"
 			}
 			fixtures = append(fixtures, modeFixture)
+
+			// Customize the installed rules as an operator would, keeping both dashboards as shipped.
+			rules, err := os.ReadFile(mode.ruleFile)
+			Expect(err).NotTo(HaveOccurred())
+			runaiRules := strings.ReplaceAll(string(rules), `namespace!="kai-resource-reservation"`, `namespace!="runai-reservation"`)
+			runaiPath := filepath.Join(GinkgoT().TempDir(), "runai-"+filepath.Base(mode.ruleFile))
+			Expect(os.WriteFile(runaiPath, []byte(runaiRules), 0o600)).To(Succeed())
+			runaiFixture := queryFixture{RuleFiles: []string{runaiPath}, EvaluationInterval: "30s"}
+
+			pending := baseVariables(mode.cluster)
+			pending["workload_uid"] = []string{"res-pending"}
+			pendingCount := resolveDashboardQuery("structure", 402, "A", "namespace", pending, queryNames)
+			pendingRows := resolveDashboardQuery("structure", 404, "A", "namespace", pending, queryNames)
+			reservation := map[string]string{"namespace": "runai-reservation"}
+			workloadKey := withCluster(mode.cluster, map[string]string{
+				"workload_uid": "wa-1", "physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+			})
+			workload := queryIdentity(workloadKey, map[string]string{"workload_name": "train-a", "workload_kind": "Job"})
+			workloadRow := querySample{queryLabels(workload), 1}
+			workloadUsage := querySample{queryLabels(queryIdentity(workload, map[string]string{"UUID": "GPU-aaaa"})), 40}
+
+			// Once the reservation namespace changes, the old default can contain a real consumer.
+			for _, tenant := range []string{"team-a", "kai-resource-reservation"} {
+				pod := withCluster(mode.cluster, map[string]string{
+					"namespace": tenant, "pod_uid": "pa-0", "row_key": kaiRowKey(mode.cluster, tenant, "pa-0"),
+				})
+				podRow := querySample{queryLabels(queryIdentity(pod, map[string]string{
+					"pod_name": "train-a-0", "component": "worker", "node": "node-1", "gpu_group": "g-1", "physical_gpu": "GPU-aaaa",
+				})), 1}
+				podUsage := querySample{queryLabels(pod), 40}
+				runaiFixture.Tests = append(runaiFixture.Tests, queryTest{
+					Name:     fmt.Sprintf("Pending reservation with a consumer in %s (%s)", tenant, mode.name),
+					Interval: "30s",
+					InputSeries: []queryInputSeries{
+						reservationSeries(mode.cluster, "gpu-reservation", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6", reservation),
+						reservationSeries(mode.cluster, "gpu-reservation-pending", "res-pending", "g-1", "node-1", "", "1+0x6", reservation, map[string]string{"pod_phase": "Pending"}),
+						consumerSeries(mode.cluster, tenant, "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+						querySeries("DCGM_FI_DEV_GPU_UTIL", "40+0x2 stale", withCluster(mode.cluster, map[string]string{
+							"job": "dcgm", "UUID": "GPU-aaaa", "namespace": "runai-reservation", "pod": "gpu-reservation", "pod_uid": "res-1",
+						})),
+					},
+					PromQLExprTest: []queryExpectation{
+						queryExpected(q("overview", 402, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("overview", 403, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("overview", 405, "A"), "1m", workloadRow),
+						queryExpected(q("overview", 405, "B"), "1m", workloadUsage),
+						queryExpected(q("overview", 405, "C"), "1m", workloadUsage),
+						queryExpected(q("structure", 402, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("structure", 404, "A"), "1m", podRow),
+						queryExpected(q("structure", 404, "B"), "1m", podUsage),
+						queryExpected(q("structure", 404, "C"), "1m", podUsage),
+						queryExpected(pendingCount, "1m"),
+						queryExpected(pendingRows, "1m"),
+						// Inventory and status remain visible after device telemetry stops.
+						queryExpected(q("overview", 405, "A"), "2m", workloadRow),
+						queryExpected(q("overview", 405, "C"), "2m"),
+						queryExpected(q("overview", 405, "D"), "2m", querySample{queryLabels(queryIdentity(workloadKey, map[string]string{"status": "missing_telemetry"})), 2}),
+						queryExpected(q("structure", 404, "A"), "2m", podRow),
+						queryExpected(q("structure", 404, "C"), "2m"),
+						queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(queryIdentity(pod, map[string]string{"status": "missing_telemetry"})), 2}),
+					},
+				})
+			}
+			fixtures = append(fixtures, runaiFixture)
 		}
 
 		// Without KAI recording rules installed, every optional KAI panel target returns empty samples.

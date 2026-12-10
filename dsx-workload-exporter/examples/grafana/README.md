@@ -85,7 +85,7 @@ diagnostics. Selecting a consumer workload opens Structure, where
 `KAI SHARED GPUS` shows per-Pod mappings, group consumer counts across peer
 workloads, and histories. Keep `GPU device` set to `All` in Overview when
 filtering `namespace` to tenant namespaces so shared devices reported under
-`kai-resource-reservation` and unmapped consumer groups remain included.
+the configured reservation namespace and unmapped consumer groups remain included.
 
 If provisioning through Kubernetes, use one ConfigMap per dashboard. The pair
 exceeds the 1 MiB ConfigMap limit. Use server-side apply for these large JSON

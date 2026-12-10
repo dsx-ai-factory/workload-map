@@ -201,20 +201,23 @@ also emit Pod UIDs; ResourceClaim labels alone are insufficient.
 ## KAI shared GPUs (optional)
 
 Default dashboard panels need no recording rules. When KAI Scheduler shares a
-physical GPU across fractional consumer Pods through a reservation Pod in
-`kai-resource-reservation`, enable the optional `KAI SHARED GPUS` collapsed
-section in both dashboards with three steps:
+physical GPU through a reservation Pod, enable the optional `KAI SHARED GPUS`
+section in both dashboards with the following steps.
 
 1. Configure `gpu_group`, `gpu_uuid`, `node` and optional `pod_phase` under
-   `exporter.metrics.labelRules` in the Karta Helm values, keeping
-   `kai-resource-reservation` in `exporter.selection.namespaceSelector` and
-   `core-pod-v1` enabled under `exporter.kartaDefinitionSource.catalog`. Copy
+   `exporter.metrics.labelRules` in the Karta Helm values. Include the
+   reservation namespace (`kai-resource-reservation` by default) in
+   `exporter.selection.namespaceSelector` and keep `core-pod-v1` enabled
+   under `exporter.kartaDefinitionSource.catalog`. Copy
    the exact CEL expressions from
    [kai/README.md](kai/README.md#exporter-configuration).
 2. Install [`kai/shared-gpu-rules.yaml`](kai/shared-gpu-rules.yaml) for an
    unlabeled single-cluster backend, or
    [`kai/shared-gpu-rules.cluster.yaml`](kai/shared-gpu-rules.cluster.yaml) when
-   metrics carry a `cluster` label. With Prometheus Operator, place the file's
+   metrics carry a `cluster` label. Set the reservation namespace in
+   `dsx:shared_gpu_consumer:info`. If you already use KAI rules, reload the
+   updated file with your settings before importing the dashboards. With
+   Prometheus Operator, place the file's
    `groups` under `spec.groups` of a `PrometheusRule` carrying your rule
    selector label (such as `release: prometheus`). Load only one of the two
    files.

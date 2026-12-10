@@ -534,21 +534,49 @@ func collect(
 		return nil, namespace, nil, fmt.Errorf("list %s: %w", gvk.Kind, err)
 	}
 
+	var results workloadResolutions
 	for i := range objects {
-		object := &objects[i]
-		view, err := workload.Resolve(ctx, object, def)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("could not resolve %s/%s: %v",
-				gvk.Kind, object.GetName(), err))
-			continue
-		}
-		if !matchesPhase(view, opts.phases) {
-			continue
-		}
-		views = append(views, *view)
+		results.resolve(ctx, &objects[i], def, opts.phases)
 	}
+	views, warnings, err = results.result()
+	return views, namespace, warnings, err
+}
 
-	return views, namespace, warnings, nil
+// Track resolutions before phase filtering so filtered workloads do not count
+// as failures.
+type workloadResolutions struct {
+	views    []workload.View
+	failures []string
+	resolved int
+}
+
+func (r *workloadResolutions) resolve(
+	ctx context.Context, object *unstructured.Unstructured, def definitions.Definition, phases []string,
+) bool {
+	view, err := workload.Resolve(ctx, object, def)
+	if err != nil {
+		r.failures = append(r.failures, fmt.Sprintf("could not resolve %s/%s: %v",
+			object.GetKind(), object.GetName(), err))
+		return false
+	}
+	r.resolved++
+	if !matchesPhase(view, phases) {
+		return false
+	}
+	r.views = append(r.views, *view)
+	return true
+}
+
+func (r *workloadResolutions) result() ([]workload.View, []string, error) {
+	if len(r.failures) == 0 {
+		return r.views, nil, nil
+	}
+	if r.resolved == 0 {
+		return nil, r.failures, fmt.Errorf("could not resolve any of the %d listed workloads", len(r.failures))
+	}
+	warnings := append(r.failures, fmt.Sprintf("workload results are incomplete: %d of %d could not be resolved",
+		len(r.failures), r.resolved+len(r.failures)))
+	return r.views, warnings, nil
 }
 
 // list reads one type, following continuation tokens. A named request is a Get,

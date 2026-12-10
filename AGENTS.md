@@ -127,12 +127,14 @@ Exception: a Markdown file whose only content is an `@` import directive (for ex
 
 ## Third-Party Dependencies
 
-Allowed licenses: MIT, BSD-2/3, Apache 2.0, ISC. Disallowed: GPL, LGPL, AGPL, any copyleft. After adding a module:
+Allowed licenses: MIT, BSD-2/3, Apache 2.0, ISC. Disallowed: GPL, LGPL, AGPL, any copyleft. After adding a Go module:
 
 1. `make generate-licenses` to refresh `NOTICE` and `THIRD_PARTY_LICENSES`.
 2. Name the dependency and version in the commit body.
 
 `go-licenses` runs in `make validate` and CI. License drift fails the build.
+
+`NOTICE` and `THIRD_PARTY_LICENSES` list Go modules only. For an npm dependency of `headlamp-plugin/`, check the license against the allowed list above, and name the package, its version and the change in the production bundle size in the PR description and the commit body.
 
 ## Tests
 

@@ -5,7 +5,12 @@ export interface Karta {
   apiVersion: string;
   kind: string;
   // resourceVersion is absent on catalog definitions, which never change.
-  metadata: { name: string; resourceVersion?: string };
+  metadata: {
+    name: string;
+    resourceVersion?: string;
+    creationTimestamp?: string;
+    generation?: number;
+  };
   // Optional at every level because the CRD requires none of it: a Karta
   // applied while the validating webhook is down can be missing spec
   // entirely. Readers must use optional chaining.
@@ -13,11 +18,23 @@ export interface Karta {
     experimental?: boolean;
     structureDefinition?: {
       rootComponent?: {
+        name?: string;
         kind?: GroupVersionKind;
       };
-      // Counted, never read: not a full mirror of ComponentDefinition.
+      // Not a full mirror of ComponentDefinition.
       childComponents?: { name: string }[];
     };
+  };
+  // Written by the operator, so absent on catalog definitions and on a CR the
+  // operator has not reconciled.
+  status?: {
+    conditions?: {
+      type: string;
+      status: string;
+      reason?: string;
+      message?: string;
+      observedGeneration?: number;
+    }[];
   };
 }
 
@@ -58,11 +75,15 @@ export interface ComponentNode {
   Instances: InstanceNode[];
 }
 
+// What the engine reads off the workload for one instance. Nothing in it is
+// read here yet.
+export type ExtractedInstance = Record<string, unknown>;
+
 export interface InstanceNode {
   InstanceKey: string | null;
   ReplicaKey: string | null;
   Scale: Scale | null;
-  ExtractedInstance: unknown;
+  ExtractedInstance: ExtractedInstance | null;
   Children: ComponentNode[];
 }
 

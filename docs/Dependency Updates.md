@@ -114,7 +114,12 @@ Set `E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
 repository, such as `https://github.com/OWNER/REPO/issues/123`.
 Upstream uses `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`. The App
 needs write access to contents, pull requests and commit statuses, and read access
-to issues. Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions to create pull requests. Use a manual or reusable workflow call with
+to issues. Before enabling the schedule, allow the App to create branches under
+`renovate-operators/` and confirm its commits meet the base branch's signing rule.
+The recording commit currently has a DCO sign-off only.
+
+Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions
+to create pull requests. Use a manual or reusable workflow call with
 `base-branch` for fork testing. Scheduled runs and the `main` restriction apply
 to upstream.
 

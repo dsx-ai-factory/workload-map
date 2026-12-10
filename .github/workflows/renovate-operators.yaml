@@ -202,14 +202,6 @@ jobs:
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
         run: operator-updates run
 
-      - name: Ensure the temporary cluster is removed
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/renovate-${E2E_UPDATE_GROUP}-kubeconfig"
-          if command -v kind >/dev/null 2>&1; then
-            kind delete cluster --name "renovate-${E2E_UPDATE_GROUP}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          fi
-
       - name: Upload recording evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

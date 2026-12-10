@@ -158,7 +158,8 @@ checks.
 | `dsx:shared_gpu_device:ambiguous` | Candidates excluded by the one-to-one guard during reservation swaps or conflicts. |
 | `dsx:shared_gpu_consumer:info` | Active consumer Pods, including those without a device mapping or utilization reading. Excludes the reservation namespace and, when `pod_phase` is configured, `Succeeded` and `Failed` Pods. |
 | `dsx:shared_gpu_group:consumers` | Number of active consumer Pods per `(gpu_group, node)`. |
-| `dsx:shared_gpu_util:device` | Utilization of each mapped shared device, labeled with `gpu_group` and `node`. |
+| `dsx:shared_gpu_util:device_by_job` | Utilization of each mapped shared device per DCGM scrape `job`, labeled with `gpu_group` and `node`. The dashboards select this series with `DCGM job (optional)`. |
+| `dsx:shared_gpu_util:device` | Maximum utilization across DCGM jobs for each mapped shared device, labeled with `gpu_group` and `node`. |
 | `dsx:shared_gpu_util:by_consumer` | Physical device utilization repeated on each active consumer. Do not sum across consumers. |
 | `dsx:shared_gpu_util:equal_share` | Physical device utilization divided equally across active consumers in the group. |
 | `dsx:shared_gpu_device:unattributed` | Mapped shared devices with no active consumer on that node. |
@@ -188,9 +189,10 @@ the chosen file. For example, if KAI uses `runai-reservation`, change
 Both dashboards and the utilization rules use the Pods selected by this rule.
 
 If you already use KAI recording rules, reapply your local settings to the
-updated file and reload it before importing the dashboards. The new rule
-records consumer Pods from its first evaluation. Counts and tables for earlier
-times can be incomplete even when utilization history exists.
+updated file and reload it before importing the dashboards. The consumer and
+per-job device rules record data from their first evaluation. Earlier times
+can lack consumer rows or job-specific utilization even when aggregate
+utilization history exists.
 
 Do not load both files in the same backend. For Prometheus Operator, copy the
 `groups` list from the chosen file under `spec.groups` of a `PrometheusRule`
@@ -209,7 +211,9 @@ is also used, keep `dsx:workload:observed` and omit its duplicate
    their dashboard UIDs (`dsx-example-workloads` and `dsx-example-structure`).
 3. Leave `Cluster` blank when using `shared-gpu-rules.yaml`. Enter one exact
    `cluster` value when using `shared-gpu-rules.cluster.yaml`. Confirm
-   `exporter_job` selects the Karta exporter job.
+   `exporter_job` selects the Karta exporter job. Select the DCGM scrape job
+   with `DCGM job (optional)`. Both dashboards use that job for utilization
+   and telemetry status, and preserve it when opening Structure.
 4. Keep `GPU device` set to `All` in `Workload Overview` when filtering
    `namespace` to tenant namespaces. To select a specific shared GPU, include
    the reservation namespace in `namespace` so Grafana can discover its UUID
@@ -219,8 +223,8 @@ is also used, keep `dsx:workload:observed` and omit its duplicate
    physical GPUs (counted once per cluster and GPU UUID), consumer workloads,
    active consumer Pods (excluding reservation Pods), the workload table
    comparing whole-device utilization against estimated equal share, time-series
-   histories, and the coverage diagnostics table (`ambiguous`,
-   `unmapped_consumers`, `unmeasured` and `unattributed`).
+   histories, and the coverage diagnostics table (`ambiguous_mapping`,
+   `unmapped_consumers`, `missing_telemetry` and `unattributed_device`).
 6. Select a workload name in `KAI shared GPUs by consumer workload` to open
    `Workload Structure` with `datasource`, `cluster`, `namespace` and
    `workload_uid` preserved. Expand `KAI SHARED GPUS` in `Workload Structure`
@@ -239,7 +243,7 @@ both utilization columns and keeps the rows and their statuses.
 The rules expect `DCGM_FI_DEV_GPU_UTIL` in percent (`0` to `100`).
 [DCGM Exporter 4.9.0](https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.9.0)
 defaults to `DCGM_FI_DEV_GPU_UTIL_RATIO` (`0` to `1`). For that metric, replace
-`DCGM_FI_DEV_GPU_UTIL` in the chosen rules file with
+`DCGM_FI_DEV_GPU_UTIL` in the chosen file's `device_by_job` rule with
 `100 * DCGM_FI_DEV_GPU_UTIL_RATIO`. Use physical-device samples rather than
 derived virtual-GPU process metrics.
 

@@ -367,6 +367,7 @@ func verifyKAITablePipeline(dashboardName string, panelID int, panel map[string]
 
 	var keptAfterJoin []string
 	var indexByName, renameByName map[string]any
+	var joinCount, joinsBeforeFinalFilter int
 	for _, rawTransform := range panel["transformations"].([]any) {
 		transform := rawTransform.(map[string]any)
 		if filter, ok := transform["filter"].(map[string]any); ok && filter["id"] == "byRefId" {
@@ -375,6 +376,7 @@ func verifyKAITablePipeline(dashboardName string, panelID int, panel map[string]
 		switch transform["id"] {
 		case "filterFieldsByName":
 			if transform["filter"] == nil {
+				joinsBeforeFinalFilter = joinCount
 				names := transform["options"].(map[string]any)["include"].(map[string]any)["names"].([]any)
 				keptAfterJoin = make([]string, len(names))
 				for i, name := range names {
@@ -382,6 +384,9 @@ func verifyKAITablePipeline(dashboardName string, panelID int, panel map[string]
 				}
 			}
 		case "joinByField":
+			joinCount++
+			Expect(transform["disabled"]).NotTo(Equal(true), "table %s join must be enabled", key)
+			Expect(transform["filter"]).To(BeNil(), "table %s join must include all query results", key)
 			options := transform["options"].(map[string]any)
 			Expect(options["mode"]).To(Equal("outerTabular"), "table %s join mode", key)
 			Expect(options["byField"]).To(Equal("row_key"), "table %s join field", key)
@@ -390,6 +395,11 @@ func verifyKAITablePipeline(dashboardName string, panelID int, panel map[string]
 			indexByName, _ = options["indexByName"].(map[string]any)
 			renameByName, _ = options["renameByName"].(map[string]any)
 		}
+	}
+	// The diagnostics table displays one query directly.
+	if key != "workload-overview.json/408" {
+		Expect(joinCount).To(Equal(1), "table %s must join its query results exactly once", key)
+		Expect(joinsBeforeFinalFilter).To(Equal(1), "table %s must join its query results before the final field filter", key)
 	}
 	Expect(keptAfterJoin).To(HaveLen(len(expectedColumns)), "table %s kept fields", key)
 	ordered := make([]string, len(expectedColumns))

@@ -139,10 +139,11 @@ existing entries those nodes need.
 
 `customMetrics` replaces the counter list. Add these entries to the existing
 list if other dashboards need its counters. Profiling support and permissions
-are required for the MIG activity counter. The dashboards expect GPU utilization
+are required for the MIG activity counter. Standard GPU panels expect utilization
 in percent and framebuffer memory in MiB. They do not consume
-`DCGM_FI_DEV_GPU_UTIL_RATIO`; verify the metric names and units when changing
-DCGM versions.
+`DCGM_FI_DEV_GPU_UTIL_RATIO`. For the optional KAI panels, configure the
+[ratio conversion in the recording rules](kai/README.md#scope-limits-and-validation).
+Verify the metric names and units when changing DCGM versions.
 
 For a new standalone installation:
 
@@ -211,7 +212,10 @@ section in both dashboards with the following steps.
    under `exporter.kartaDefinitionSource.catalog`. Copy
    the exact CEL expressions from
    [kai/README.md](kai/README.md#exporter-configuration).
-2. Install [`kai/shared-gpu-rules.yaml`](kai/shared-gpu-rules.yaml) for an
+2. If you already load [`recording-rules.yaml`](recording-rules.yaml), remove
+   its `dsx:pod_attribution:unique` rule and keep `dsx:workload:observed`.
+   Load exactly one KAI file to supply Pod attribution. Use
+   [`kai/shared-gpu-rules.yaml`](kai/shared-gpu-rules.yaml) for an
    unlabeled single-cluster backend, or
    [`kai/shared-gpu-rules.cluster.yaml`](kai/shared-gpu-rules.cluster.yaml) when
    metrics carry a `cluster` label. Set the reservation namespace in
@@ -219,8 +223,7 @@ section in both dashboards with the following steps.
    updated file with your settings before importing the dashboards. With
    Prometheus Operator, place the file's
    `groups` under `spec.groups` of a `PrometheusRule` carrying your rule
-   selector label (such as `release: prometheus`). Load only one of the two
-   files.
+   selector label (such as `release: prometheus`).
 3. Keep the Grafana Prometheus datasource HTTP method set to `POST`, keep the
    dashboard UIDs unchanged so consumer workload links open Structure, and keep
    `GPU device` set to `All` in Overview when filtering `namespace` to tenant

@@ -265,10 +265,13 @@ A sharing group is keyed by `(gpu_group, node)`. The core is one join on `UUID`
 followed by a join that matches each consumer in the group.
 
 ```promql
-# dsx:shared_gpu_util:device
-max by (UUID) (DCGM_FI_DEV_GPU_UTIL)
+# dsx:shared_gpu_util:device_by_job
+max by (job, UUID) (DCGM_FI_DEV_GPU_UTIL)
 * on (UUID) group_left (gpu_group, node)
   dsx:shared_gpu_device:group
+
+# dsx:shared_gpu_util:device
+max without (job) (dsx:shared_gpu_util:device_by_job)
 
 # dsx:shared_gpu_util:by_consumer
 dsx:shared_gpu_util:device
@@ -280,6 +283,11 @@ dsx:shared_gpu_util:by_consumer
 / on (gpu_group, node) group_left
   dsx:shared_gpu_group:consumers
 ```
+
+`dsx:shared_gpu_util:device_by_job` preserves the DCGM scrape job so the
+dashboards can select its utilization and telemetry status. The other
+utilization series aggregate across DCGM jobs. Their consumer `job` label
+identifies the workload exporter, not the DCGM scrape.
 
 `dsx:shared_gpu_consumer:info` records each active consumer Pod even when its
 GPU mapping or utilization reading is missing. Its
@@ -301,12 +309,14 @@ Neither series measures the compute each consumer actually used, and a requested
 GPU fraction is a scheduler grant rather than a measured share, so prefer
 per-process measurements as weights when the sharing stack provides them.
 
-Three series report coverage and belong on any dashboard that uses these rules:
+Three series report overall mapping and telemetry coverage:
 `dsx:shared_gpu_device:unattributed` (a mapped device whose group has no
 consumer), `dsx:shared_gpu_group:unmapped_consumers` (consumers whose
 reservation row is missing, not yet annotated, invalid or ambiguous, usually a
 selection or definition problem) and `dsx:shared_gpu_device:unmeasured` (a
-mapped device with no DCGM series).
+mapped device with no DCGM series from any job). The Grafana shared-GPU panels
+derive missing telemetry for the selected job from
+`dsx:shared_gpu_util:device_by_job`.
 
 The following query uses the equal share to calculate utilized GPU-hours per workload over one hour.
 

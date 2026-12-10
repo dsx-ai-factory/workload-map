@@ -58,11 +58,15 @@ groups:
         expr: |
           count by (cluster, gpu_group, node) (dsx:shared_gpu_consumer:info)
 
-      - record: dsx:shared_gpu_util:device
+      - record: dsx:shared_gpu_util:device_by_job
         expr: |
-          max by (cluster, UUID) (DCGM_FI_DEV_GPU_UTIL)
+          max by (cluster, job, UUID) (DCGM_FI_DEV_GPU_UTIL)
           * on (cluster, UUID) group_left (gpu_group, node)
             dsx:shared_gpu_device:group
+
+      - record: dsx:shared_gpu_util:device
+        expr: |
+          max without (job) (dsx:shared_gpu_util:device_by_job)
 
       - record: dsx:shared_gpu_util:by_consumer
         expr: |

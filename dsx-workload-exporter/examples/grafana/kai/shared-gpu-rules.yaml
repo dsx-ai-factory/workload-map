@@ -76,13 +76,17 @@ groups:
         expr: |
           count by (gpu_group, node) (dsx:shared_gpu_consumer:info)
 
-      # Utilization of each mapped shared device. One series per device, with its
-      # sharing group.
-      - record: dsx:shared_gpu_util:device
+      # Keep the DCGM scrape job so dashboards can select its device reading.
+      - record: dsx:shared_gpu_util:device_by_job
         expr: |
-          max by (UUID) (DCGM_FI_DEV_GPU_UTIL)
+          max by (job, UUID) (DCGM_FI_DEV_GPU_UTIL)
           * on (UUID) group_left (gpu_group, node)
             dsx:shared_gpu_device:group
+
+      # Utilization of each mapped shared device across all DCGM jobs.
+      - record: dsx:shared_gpu_util:device
+        expr: |
+          max without (job) (dsx:shared_gpu_util:device_by_job)
 
       # Device utilization copied onto every consumer of that device. Rows with
       # component="<unknown>" stay: the Pod belongs to a verified workload root and only

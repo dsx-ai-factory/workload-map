@@ -192,10 +192,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
+          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
           "refId": "StandardVariableQuery"
         },
-        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
+        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
         "refresh": 1,
         "sort": 1,
         "multi": false,
@@ -2283,7 +2283,7 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "count(group by (cluster,namespace,pod_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} or (dsx:shared_gpu_device:unmeasured{cluster=`${cluster:raw}`} or (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`} unless on (cluster,UUID) ((dsx:shared_gpu_util:device{cluster=`${cluster:raw}`} >= 0) <= 100)))))) or (0 * count(dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) dsx:shared_gpu_device:group{cluster=`${cluster:raw}`}))",
+              "expr": "count(group by (cluster,namespace,pod_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} or (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`} unless on (cluster,UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100))))) or (0 * count(dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) dsx:shared_gpu_device:group{cluster=`${cluster:raw}`}))",
               "instant": true,
               "range": false,
               "refId": "A"
@@ -2472,7 +2472,7 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_join(max by (cluster,namespace,pod_uid) (((dsx:shared_gpu_util:by_consumer{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) <= 100)), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
+              "expr": "label_join(max by (cluster,namespace,pod_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100)), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
               "format": "table",
               "instant": true,
               "legendFormat": "__auto",
@@ -2485,7 +2485,7 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_join(max by (cluster,namespace,pod_uid) (((dsx:shared_gpu_util:equal_share{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) and on (cluster,job,namespace,pod_uid,UUID) ((dsx:shared_gpu_util:by_consumer{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) <= 100))), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
+              "expr": "label_join(max by (cluster,namespace,pod_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100) / on (cluster,gpu_group,node) group_left dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`}), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
               "format": "table",
               "instant": true,
               "legendFormat": "__auto",
@@ -2498,7 +2498,7 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_join(max by (cluster,namespace,pod_uid,status) (label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`} and on (cluster,UUID) ((dsx:shared_gpu_util:device{cluster=`${cluster:raw}`} >= 0) <= 100))) * 0 + 1, \"status\", \"measured\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_device:unmeasured{cluster=`${cluster:raw}`} or (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`} unless on (cluster,UUID) ((dsx:shared_gpu_util:device{cluster=`${cluster:raw}`} >= 0) <= 100)))) * 0 + 2, \"status\", \"missing_telemetry\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`})) * 0 + 3, \"status\", \"ambiguous_mapping\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} unless on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`})) * 0 + 4, \"status\", \"unmapped_group\", \"\", \"\")), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
+              "expr": "label_join(max by (cluster,namespace,pod_uid,status) (label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100)) * 0 + 1, \"status\", \"measured\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`} unless on (cluster,UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100))) * 0 + 2, \"status\", \"missing_telemetry\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`})) * 0 + 3, \"status\", \"ambiguous_mapping\", \"\", \"\") or label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} unless on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`})) * 0 + 4, \"status\", \"unmapped_group\", \"\", \"\")), \"row_key\", \"|\", \"cluster\", \"namespace\", \"pod_uid\")",
               "format": "table",
               "instant": true,
               "legendFormat": "__auto",
@@ -2723,10 +2723,10 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "max by (cluster,UUID,gpu_group,node) (((dsx:shared_gpu_util:by_consumer{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) <= 100))",
+              "expr": "max by (cluster,UUID) (((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100) and on (cluster,gpu_group,node) dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"})",
               "format": "time_series",
               "instant": false,
-              "legendFormat": "{{UUID}} ({{node}} / {{gpu_group}}) whole device",
+              "legendFormat": "{{UUID}} whole device",
               "range": true,
               "refId": "A"
             }
@@ -2795,7 +2795,7 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "max by (cluster,namespace,pod_name,pod_uid,UUID) (((dsx:shared_gpu_util:equal_share{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) and on (cluster,job,namespace,pod_uid,UUID) ((dsx:shared_gpu_util:by_consumer{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} >= 0) <= 100)))",
+              "expr": "max by (cluster,namespace,pod_name,pod_uid,UUID) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_uid=`${workload_uid:raw}`,workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`} >= 0) <= 100) / on (cluster,gpu_group,node) group_left dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`})",
               "format": "time_series",
               "instant": false,
               "legendFormat": "{{namespace}}/{{pod_name}} on {{UUID}} (estimated share)",

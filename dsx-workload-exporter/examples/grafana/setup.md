@@ -139,10 +139,12 @@ existing entries those nodes need.
 
 `customMetrics` replaces the counter list. Add these entries to the existing
 list if other dashboards need its counters. Profiling support and permissions
-are required for the MIG activity counter. The dashboards expect GPU utilization
+are required for the MIG activity counter. Standard GPU panels expect utilization
 in percent and framebuffer memory in MiB. They do not consume
-`DCGM_FI_DEV_GPU_UTIL_RATIO`; verify the metric names and units when changing
-DCGM versions.
+`DCGM_FI_DEV_GPU_UTIL_RATIO`. When the KAI rules use that ratio metric, apply
+the [ratio conversion](kai/README.md#scope-limits-and-validation). Keep
+percentage input unchanged.
+Verify the metric names and units when changing DCGM versions.
 
 For a new standalone installation:
 
@@ -197,6 +199,38 @@ namespace should be in `namespace` with this example. If your collector moves
 it to `exported_namespace`, select that label in the dashboard. A successful
 scrape without Pod UIDs cannot populate GPU attribution. DRA installations must
 also emit Pod UIDs; ResourceClaim labels alone are insufficient.
+
+## KAI shared GPUs (optional)
+
+Default dashboard panels need no recording rules. When KAI Scheduler shares a
+physical GPU through a reservation Pod, enable the optional `KAI SHARED GPUS`
+section in both dashboards with the following steps.
+
+1. Configure `gpu_group`, `gpu_uuid`, `node` and optional `pod_phase` under
+   `exporter.metrics.labelRules` in the Karta Helm values. Include the
+   reservation namespace (`kai-resource-reservation` by default) in
+   `exporter.selection.namespaceSelector` and keep `core-pod-v1` enabled
+   under `exporter.kartaDefinitionSource.catalog`. Copy
+   the exact CEL expressions from
+   [kai/README.md](kai/README.md#exporter-configuration).
+2. If you already load [`recording-rules.yaml`](recording-rules.yaml), remove
+   its `dsx:pod_attribution:unique` rule and keep `dsx:workload:observed`.
+   Load exactly one KAI file to supply Pod attribution. Use
+   [`kai/shared-gpu-rules.yaml`](kai/shared-gpu-rules.yaml) for an
+   unlabeled single-cluster backend, or
+   [`kai/shared-gpu-rules.cluster.yaml`](kai/shared-gpu-rules.cluster.yaml) when
+   metrics carry a `cluster` label. Set the reservation namespace in
+   `dsx:shared_gpu_consumer:info`. If you already use KAI rules, reload the
+   updated file with your settings before importing the dashboards. With
+   Prometheus Operator, place the file's
+   `groups` under `spec.groups` of a `PrometheusRule` carrying your rule
+   selector label (such as `release: prometheus`).
+3. Keep the Grafana Prometheus datasource HTTP method set to `POST`, keep the
+   dashboard UIDs unchanged so consumer workload links open Structure, and keep
+   `GPU device` set to `All` in Overview when filtering `namespace` to tenant
+   namespaces. Expand `KAI SHARED GPUS` at the bottom of Overview and Structure
+   to inspect shared physical GPUs, whole-device readings, estimated equal
+   shares and mapping diagnostics.
 
 ## Grafana and verification
 

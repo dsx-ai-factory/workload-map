@@ -24,6 +24,7 @@ import (
 )
 
 type queryFixture struct {
+	RuleFiles          []string    `json:"rule_files,omitempty"`
 	EvaluationInterval string      `json:"evaluation_interval"`
 	Tests              []queryTest `json:"tests"`
 }
@@ -74,6 +75,9 @@ type queryPanel struct {
 	} `json:"targets"`
 }
 
+// Named Grafana variables must not consume PromQL's literal $1 replacements.
+var dashboardVariablePattern = regexp.MustCompile(`\$(?:\{([A-Za-z_]\w*)(?::(\w+))?\}|([A-Za-z_]\w*))`)
+
 var _ = Describe("Dashboard query results", Label("promql"), func() {
 	It("matches Grafana's interpolation for supported selections", func() {
 		multi := queryVariable{Multi: true, IncludeAll: true, AllValue: ".*"}
@@ -118,65 +122,8 @@ var _ = Describe("Dashboard query results", Label("promql"), func() {
 			"warming": "collecting_quiet_window", "unknown": "missing_or_conflicting_telemetry",
 		}
 		queryNames := map[string]string{}
-		// Named Grafana variables must not consume PromQL's literal $1 replacements.
-		variablePattern := regexp.MustCompile(`\$(?:\{([A-Za-z_]\w*)(?::(\w+))?\}|([A-Za-z_]\w*))`)
 		query := func(dashboard string, panelID int, ref, namespaceLabel string) string {
-			name := fmt.Sprintf("workload-%s/%d/%s (%s)", dashboard, panelID, ref, namespaceLabel)
-			data, err := os.ReadFile(filepath.Join(dashboardDirectory, "workload-"+dashboard+".json"))
-			Expect(err).NotTo(HaveOccurred())
-			var document queryDashboard
-			Expect(json.Unmarshal(data, &document)).To(Succeed())
-			var expression string
-			panels := slices.Clone(document.Panels)
-			for len(panels) > 0 {
-				panel := panels[0]
-				panels = append(panels[1:], panel.Panels...)
-				if panel.ID == panelID {
-					for _, target := range panel.Targets {
-						if target.RefID == ref {
-							expression = target.Expr
-						}
-					}
-				}
-			}
-			if panelID == 0 {
-				for _, value := range readDashboard("workload-" + dashboard + ".json")["templating"].(map[string]any)["list"].([]any) {
-					variable := value.(map[string]any)
-					if variable["name"] == ref {
-						expression = variable["query"].(map[string]any)["query"].(string)
-						if strings.HasPrefix(expression, "label_values(") {
-							// This checks selector interpolation, not Grafana's range-based metadata API.
-							parts := strings.TrimSuffix(strings.TrimPrefix(expression, "label_values("), ")")
-							separator := strings.LastIndex(parts, ",")
-							Expect(separator).To(BeNumerically(">", 0))
-							expression = "group by (" + strings.TrimSpace(parts[separator+1:]) + ") (" + parts[:separator] + ")"
-						} else {
-							expression = strings.TrimSuffix(strings.TrimPrefix(expression, "query_result("), ")")
-						}
-					}
-				}
-			}
-			Expect(expression).NotTo(BeEmpty(), "missing query %s", name)
-			variables["dcgm_namespace_label"] = []string{namespaceLabel}
-			expression = variablePattern.ReplaceAllStringFunc(expression, func(match string) string {
-				groups := variablePattern.FindStringSubmatch(match)
-				variable := groups[1]
-				if variable == "" {
-					variable = groups[3]
-				}
-				value, exists := variables[variable]
-				Expect(exists).To(BeTrue(), "unknown variable %s in %s", variable, name)
-				definition := queryVariable{}
-				for _, candidate := range document.Templating.List {
-					if candidate.Name == variable {
-						definition = candidate
-						break
-					}
-				}
-				return interpolateQueryVariable(value, definition, groups[2])
-			})
-			queryNames[expression] = name
-			return expression
+			return resolveDashboardQuery(dashboard, panelID, ref, namespaceLabel, variables, queryNames)
 		}
 		maximumQuery := func(dashboard string, panelID int, ref, namespaceLabel string) string {
 			expression := query(dashboard, panelID, ref, namespaceLabel)
@@ -1952,38 +1899,907 @@ var _ = Describe("Dashboard query results", Label("promql"), func() {
 			}
 		}
 
-		directory, err := os.MkdirTemp("", "dashboard-queries-")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(os.RemoveAll, directory)
-		// The Prometheus image runs as nobody and only reads synthetic fixtures.
-		Expect(os.Chmod(directory, 0o755)).To(Succeed())
-		data, err := json.Marshal(fixture)
-		Expect(err).NotTo(HaveOccurred())
-		path := filepath.Join(directory, "queries.json")
-		Expect(os.WriteFile(path, data, 0o644)).To(Succeed())
-		Expect(os.Chmod(path, 0o644)).To(Succeed())
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		var command *exec.Cmd
-		if promtool := os.Getenv("PROMTOOL"); promtool != "" {
-			command = exec.CommandContext(ctx, promtool, "test", "rules", path)
-		} else {
-			command = exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint=/bin/promtool",
-				"-v", directory+":/tests:ro", "quay.io/prometheus/prometheus:v3.14.0", "test", "rules", "/tests/queries.json")
+		runPromtoolFixtures([]queryFixture{fixture}, queryNames)
+	})
+
+	It("evaluates KAI shared-GPU queries against single-cluster and cluster-aware recording rules", func() {
+		queryNames := map[string]string{}
+		baseVariables := func(cluster string) map[string][]string {
+			return map[string][]string{
+				"cluster": {cluster}, "exporter_job": {"dsx"}, "cadvisor_job": {"cadvisor"}, "dcgm_job": {"dcgm"},
+				"namespace": {"$__all"}, "workload": {"$__all"}, "workload_uid": {"wa-1"},
+				"component": {"$__all"}, "component_instance": {"$__all"}, "gpu_device": {"$__all"}, "activity_view": {"4"},
+				"__range": {"10m"}, "__rate_interval": {"5m"},
+			}
 		}
-		output, err := command.CombinedOutput()
-		message := string(output)
-		for expression, name := range queryNames {
-			message = strings.ReplaceAll(message, strconv.Quote(expression), strconv.Quote(name))
-			message = strings.ReplaceAll(message, expression, name)
+		withCluster := func(cluster string, labels map[string]string) map[string]string {
+			out := maps.Clone(labels)
+			if cluster != "" {
+				out["cluster"] = cluster
+			}
+			return out
 		}
-		Expect(ctx.Err()).NotTo(HaveOccurred(), "%s", message)
-		if err != nil {
-			Fail(fmt.Sprintf("promtool failed: %v\n%s", err, message))
+		kaiRowKey := func(cluster string, parts ...string) string {
+			return cluster + "|" + strings.Join(parts, "|")
 		}
-		fmt.Fprintf(GinkgoWriter, "%sPassed %d dashboard query cases.\n", message, len(fixture.Tests))
+		reservationSeries := func(cluster, podName, podUID, group, node, gpuUUID, values string, extra ...map[string]string) queryInputSeries {
+			labels := withCluster(cluster, map[string]string{
+				"job": "dsx", "namespace": "kai-resource-reservation",
+				"pod_name": podName, "pod_uid": podUID,
+				"workload_name": podName, "workload_version": "v1", "workload_kind": "Pod", "workload_uid": podUID,
+				"owner_resolution": "resolved", "component": "pod", "observation_valid": "true",
+				"gpu_group": group, "node": node, "gpu_uuid": gpuUUID,
+			})
+			for _, overrides := range extra {
+				maps.Copy(labels, overrides)
+			}
+			if labels["gpu_uuid"] == "" {
+				delete(labels, "gpu_uuid")
+			}
+			return querySeries("dsx_workload_pod_info", values, labels)
+		}
+		consumerSeries := func(cluster, ns, podName, podUID, workloadName, workloadKind, workloadUID, component, group, node, values string, extra ...map[string]string) queryInputSeries {
+			labels := withCluster(cluster, map[string]string{
+				"job": "dsx", "namespace": ns,
+				"pod_name": podName, "pod_uid": podUID,
+				"workload_name": workloadName, "workload_group": "apps", "workload_version": "v1",
+				"workload_kind": workloadKind, "workload_uid": workloadUID,
+				"owner_resolution": "resolved", "component": component, "observation_valid": "true",
+				"gpu_group": group, "node": node,
+			})
+			for _, overrides := range extra {
+				maps.Copy(labels, overrides)
+			}
+			return querySeries("dsx_workload_pod_info", values, labels)
+		}
+		dcgmSeries := func(cluster, gpuUUID, resPod, resUID, node, values string, extra ...map[string]string) queryInputSeries {
+			labels := withCluster(cluster, map[string]string{
+				"job": "dcgm", "UUID": gpuUUID, "gpu": "0", "Hostname": node,
+				"namespace": "kai-resource-reservation", "pod": resPod, "pod_uid": resUID,
+			})
+			for _, overrides := range extra {
+				maps.Copy(labels, overrides)
+			}
+			return querySeries("DCGM_FI_DEV_GPU_UTIL", values, labels)
+		}
+
+		var fixtures []queryFixture
+		for _, mode := range []struct {
+			name     string
+			ruleFile string
+			cluster  string
+		}{
+			{"single-cluster", "../kai/shared-gpu-rules.yaml", ""},
+			{"cluster-aware", "../kai/shared-gpu-rules.cluster.yaml", "cluster-a"},
+		} {
+			variables := baseVariables(mode.cluster)
+			q := func(dashboard string, panelID int, ref string) string {
+				return resolveDashboardQuery(dashboard, panelID, ref, "namespace", variables, queryNames)
+			}
+			modeFixture := queryFixture{
+				RuleFiles:          []string{mode.ruleFile},
+				EvaluationInterval: "30s",
+			}
+
+			// A second cluster reuses the same device, group, node and workload identities.
+			var peerNoise []queryInputSeries
+			if mode.cluster != "" {
+				peerNoise = []queryInputSeries{
+					dcgmSeries("cluster-b", "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "95+0x8"),
+					reservationSeries("cluster-b", "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x8"),
+					consumerSeries("cluster-b", "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x8"),
+				}
+			}
+
+			device := withCluster(mode.cluster, map[string]string{"UUID": "GPU-aaaa"})
+			mappedDevice := queryIdentity(device, map[string]string{"gpu_group": "g-1", "node": "node-1"})
+			deviceSelector := fmt.Sprintf(`{cluster=%q,UUID="GPU-aaaa"}`, mode.cluster)
+			backupReading := dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "80+0x6", map[string]string{"job": "dcgm-backup"})
+			variables["dcgm_job"] = []string{"dcgm-backup"}
+			backupOverview := q("overview", 406, "A")
+			backupStructure := q("structure", 405, "A")
+			variables["namespace"] = []string{"team-a"}
+			backupTenantShare := q("overview", 405, "C")
+			variables["namespace"] = []string{"$__all"}
+			variables["dcgm_job"] = []string{"dcgm"}
+
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Two workloads share one GPU using the selected DCGM job: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "20+0x6"),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "18+0x6", map[string]string{"instance": "replica"}),
+					backupReading,
+					reservationSeries(mode.cluster, "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+					// Unannotated transitional reservation Pod in kai-resource-reservation must never count as a consumer.
+					reservationSeries(mode.cluster, "gpu-reservation-pending", "res-pending", "g-1", "node-1", "", "1+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Deployment", "wb-1", "runner", "g-1", "node-1", "1+0x6"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected("dsx:shared_gpu_util:device_by_job"+deviceSelector+" * 1", "2m",
+						querySample{queryLabels(queryIdentity(mappedDevice, map[string]string{"job": "dcgm"})), 20},
+						querySample{queryLabels(queryIdentity(mappedDevice, map[string]string{"job": "dcgm-backup"})), 80},
+					),
+					queryExpected("dsx:shared_gpu_util:device"+deviceSelector+" * 1", "2m", querySample{queryLabels(mappedDevice), 80}),
+					queryExpected("max by (job) (dsx:shared_gpu_util:by_consumer"+deviceSelector+")", "2m", querySample{`{job="dsx"}`, 80}),
+					queryExpected("max by (job) (dsx:shared_gpu_util:equal_share"+deviceSelector+")", "2m", querySample{`{job="dsx"}`, 40}),
+					queryExpected(backupOverview, "2m", querySample{queryLabels(device), 80}),
+					queryExpected(backupStructure, "2m", querySample{queryLabels(device), 80}),
+					queryExpected("sum("+backupTenantShare+")", "2m", querySample{"{}", 40}),
+					queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 2}),
+					queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 2}),
+					queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 405, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 1},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 1},
+					),
+					queryExpected(q("overview", 405, "B"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 20},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 20},
+					),
+					queryExpected(q("overview", 405, "C"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 10},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 10},
+					),
+					queryExpected(q("overview", 405, "D"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_uid": "wa-1", "physical_gpu": "GPU-aaaa", "status": "measured",
+							"row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 1},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_uid": "wb-1", "physical_gpu": "GPU-aaaa", "status": "measured",
+							"row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 1},
+					),
+					queryExpected(q("overview", 406, "A"), "2m", querySample{queryLabels(device), 20}),
+					queryExpected(q("overview", 407, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1",
+						})), 10},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1",
+						})), 10},
+					),
+					queryExpected(q("overview", 408, "A"), "2m"),
+					// Structure view scoped to train-a (wa-1) retains group denominator N=2 including peer train-b.
+					queryExpected(q("structure", 401, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 402, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 403, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("structure", 404, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+						"component": "worker", "node": "node-1", "gpu_group": "g-1",
+						"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 2}),
+					queryExpected(q("structure", 404, "B"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-0", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 20}),
+					queryExpected(q("structure", 404, "C"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-0", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 10}),
+					queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-0", "status": "measured", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 1}),
+					queryExpected(q("structure", 405, "A"), "2m", querySample{queryLabels(device), 20}),
+					queryExpected(q("structure", 406, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "GPU-aaaa", "namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+					})), 10}),
+				},
+			})
+
+			// 2. Multi-Pod workload: 2 Pods of train-a + 1 Pod of train-b on GPU-aaaa at 60% -> 60% device util (never summed), 40% vs 20% equal share, 1 physical GPU.
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Multi-Pod workload sums equal share without summing whole-device utilization: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "60+0x6"),
+					reservationSeries(mode.cluster, "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-1", "pa-1", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Deployment", "wb-1", "runner", "g-1", "node-1", "1+0x6"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 2}),
+					queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 3}),
+					queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 405, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 2},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 1},
+					),
+					queryExpected(q("overview", 405, "B"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 60},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 60},
+					),
+					queryExpected(q("overview", 405, "C"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+						})), 40},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+						})), 20},
+					),
+					queryExpected(q("overview", 406, "A"), "2m", querySample{queryLabels(device), 60}),
+					queryExpected(q("overview", 407, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1",
+						})), 40},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1",
+						})), 20},
+					),
+					queryExpected(q("structure", 401, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 402, "A"), "2m", querySample{"{}", 2}),
+					queryExpected(q("structure", 403, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("structure", 404, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+							"component": "worker", "node": "node-1", "gpu_group": "g-1",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+						})), 3},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"namespace": "team-a", "pod_name": "train-a-1", "pod_uid": "pa-1",
+							"component": "worker", "node": "node-1", "gpu_group": "g-1",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-1"),
+						})), 3},
+					),
+					queryExpected(q("structure", 406, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+						})), 20},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "namespace": "team-a", "pod_name": "train-a-1", "pod_uid": "pa-1",
+						})), 20},
+					),
+				},
+			})
+
+			// 3a. Consumer replacement: train-b leaves via stale marker and train-a's Pod is replaced by a new UID.
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Consumer departure via staleness and Pod UID replacement shift equal share: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "40+0x8"),
+					reservationSeries(mode.cluster, "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x8"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x3 stale"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-new", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "_x4 1+0x4"),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Deployment", "wb-1", "runner", "g-1", "node-1", "1+0x3 stale"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 402, "A"), "1m", querySample{"{}", 2}),
+					queryExpected(q("overview", 407, "A"), "1m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1",
+						})), 20},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "workload_name": "train-b", "workload_uid": "wb-1",
+						})), 20},
+					),
+					queryExpected(q("overview", 401, "A"), "3m", querySample{"{}", 1}),
+					queryExpected(q("overview", 402, "A"), "3m", querySample{"{}", 1}),
+					queryExpected(q("overview", 403, "A"), "3m", querySample{"{}", 1}),
+					queryExpected(q("overview", 405, "C"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+						"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+					})), 40}),
+					queryExpected(q("structure", 404, "A"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-new",
+						"component": "worker", "node": "node-1", "gpu_group": "g-1",
+						"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-new"),
+					})), 1}),
+					queryExpected(q("structure", 404, "C"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-new", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-new"),
+					})), 40}),
+					queryExpected(q("structure", 406, "A"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "GPU-aaaa", "namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-new",
+					})), 40}),
+				},
+			})
+
+			// 3b. Consumer completion via pod_phase="Succeeded" stops receiving device share while Pod object remains on node.
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Terminated Succeeded consumer Pod stops receiving shared GPU time: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "40+0x8"),
+					reservationSeries(mode.cluster, "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x8", map[string]string{"pod_phase": "Running"}),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x8", map[string]string{"pod_phase": "Running"}),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Job", "wb-1", "worker", "g-1", "node-1", "1+0x3 stale", map[string]string{"pod_phase": "Running"}),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Job", "wb-1", "worker", "g-1", "node-1", "_x4 1+0x4", map[string]string{"pod_phase": "Succeeded"}),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 402, "A"), "1m", querySample{"{}", 2}),
+					queryExpected(q("overview", 402, "A"), "3m", querySample{"{}", 1}),
+					queryExpected(q("overview", 403, "A"), "3m", querySample{"{}", 1}),
+					queryExpected(q("overview", 405, "C"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+						"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+					})), 40}),
+					queryExpected(q("structure", 404, "A"), "3m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+						"component": "worker", "node": "node-1", "gpu_group": "g-1",
+						"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 1}),
+				},
+			})
+
+			remap := queryTest{
+				Name: "One GPU history follows its UUID across sharing groups and nodes: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					backupReading,
+					dcgmSeries(mode.cluster, "GPU-aaaa", "reservation-old", "res-old", "node-1", "0+0x2 stale"),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "reservation-new", "res-new", "node-2", "_x3 20+0x3"),
+					reservationSeries(mode.cluster, "reservation-old", "res-old", "g-1", "node-1", "GPU-aaaa", "1+0x2 stale"),
+					reservationSeries(mode.cluster, "reservation-new", "res-new", "g-2", "node-2", "GPU-aaaa", "_x3 1+0x3"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-old", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x2 stale"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-new", "train-a", "Job", "wa-1", "worker", "g-2", "node-2", "_x3 1+0x3"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected("max("+q("overview", 405, "D")+")", "1m", querySample{"{}", 1}),
+					queryExpected("max("+q("structure", 404, "D")+")", "1m", querySample{"{}", 1}),
+				},
+			}
+			for _, history := range []string{q("overview", 406, "A"), q("structure", 405, "A")} {
+				remap.PromQLExprTest = append(remap.PromQLExprTest,
+					queryExpected(history, "1m", querySample{queryLabels(device), 0}),
+					queryExpected(history, "3m", querySample{queryLabels(device), 20}),
+					queryExpected("count(present_over_time(("+history+")[3m:30s]))", "3m", querySample{"{}", 1}),
+				)
+			}
+			modeFixture.Tests = append(modeFixture.Tests, remap)
+
+			// A valid backup reading must not hide missing or invalid telemetry from the selected job.
+			for _, invalid := range []struct {
+				name       string
+				dcgmValues string
+			}{
+				{"unmeasured missing DCGM", ""},
+				{"NaN DCGM sample", "NaN+0x6"},
+				{"out-of-range DCGM sample above 100", "105+0x6"},
+				{"out-of-range DCGM sample below zero", "-3+0x6"},
+			} {
+				inputs := append(slices.Clone(peerNoise),
+					backupReading,
+					reservationSeries(mode.cluster, "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+					consumerSeries(mode.cluster, "team-b", "train-b-0", "pb-0", "train-b", "Deployment", "wb-1", "runner", "g-1", "node-1", "1+0x6"),
+				)
+				if invalid.dcgmValues != "" {
+					inputs = append(inputs, dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", invalid.dcgmValues))
+				}
+				modeFixture.Tests = append(modeFixture.Tests, queryTest{
+					Name:        "Invalid or missing telemetry stays visible without zero utilization: " + invalid.name + "/" + mode.name,
+					InputSeries: inputs,
+					PromQLExprTest: []queryExpectation{
+						queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 2}),
+						queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 2}),
+						queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("overview", 405, "A"), "2m",
+							querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+								"workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+								"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+							})), 1},
+							querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+								"workload_name": "train-b", "workload_uid": "wb-1", "workload_kind": "Deployment",
+								"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+							})), 1},
+						),
+						queryExpected(q("overview", 405, "B"), "2m"),
+						queryExpected(q("overview", 405, "C"), "2m"),
+						queryExpected(q("overview", 405, "D"), "2m",
+							querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+								"workload_uid": "wa-1", "physical_gpu": "GPU-aaaa", "status": "missing_telemetry",
+								"row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+							})), 2},
+							querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+								"workload_uid": "wb-1", "physical_gpu": "GPU-aaaa", "status": "missing_telemetry",
+								"row_key": kaiRowKey(mode.cluster, "wb-1", "GPU-aaaa"),
+							})), 2},
+						),
+						queryExpected(q("overview", 406, "A"), "2m"),
+						queryExpected(q("overview", 407, "A"), "2m"),
+						queryExpected(q("overview", 408, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "gpu_group": "g-1", "node": "node-1", "issue": "missing_telemetry",
+						})), 1}),
+						queryExpected(q("structure", 401, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("structure", 402, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("structure", 403, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("structure", 404, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+							"component": "worker", "node": "node-1", "gpu_group": "g-1",
+							"physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+						})), 2}),
+						queryExpected(q("structure", 404, "B"), "2m"),
+						queryExpected(q("structure", 404, "C"), "2m"),
+						queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"namespace": "team-a", "pod_uid": "pa-0", "status": "missing_telemetry", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+						})), 2}),
+						queryExpected(q("structure", 405, "A"), "2m"),
+						queryExpected(q("structure", 406, "A"), "2m"),
+					},
+				})
+			}
+
+			// 4c. Missing reservation mapping (unmapped_consumers) surfaces spine and Unmapped group status with empty utilization.
+			variables["gpu_device"] = []string{"GPU-aaaa"}
+			ov402SpecificGPU := q("overview", 402, "A")
+			variables["gpu_device"] = []string{"$__all"}
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Unmapped consumer group remains visible without zero utilization: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "40+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(ov402SpecificGPU, "2m"),
+					queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 405, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+						"physical_gpu": "Unmapped (g-1@node-1)", "row_key": kaiRowKey(mode.cluster, "wa-1", "Unmapped (g-1@node-1)"),
+					})), 1}),
+					queryExpected(q("overview", 405, "B"), "2m"),
+					queryExpected(q("overview", 405, "C"), "2m"),
+					queryExpected(q("overview", 405, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"workload_uid": "wa-1", "physical_gpu": "Unmapped (g-1@node-1)", "status": "unmapped_group",
+						"row_key": kaiRowKey(mode.cluster, "wa-1", "Unmapped (g-1@node-1)"),
+					})), 4}),
+					queryExpected(q("overview", 406, "A"), "2m"),
+					queryExpected(q("overview", 407, "A"), "2m"),
+					queryExpected(q("overview", 408, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "Unmapped", "gpu_group": "g-1", "node": "node-1", "issue": "unmapped_consumers",
+					})), 1}),
+					queryExpected(q("structure", 401, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("structure", 402, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 403, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 404, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+						"component": "worker", "node": "node-1", "gpu_group": "g-1",
+						"physical_gpu": "Unmapped", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 1}),
+					queryExpected(q("structure", 404, "B"), "2m"),
+					queryExpected(q("structure", 404, "C"), "2m"),
+					queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-0", "status": "unmapped_group", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 4}),
+					queryExpected(q("structure", 405, "A"), "2m"),
+					queryExpected(q("structure", 406, "A"), "2m"),
+				},
+			})
+
+			// 4d. Ambiguous reservation swap surfaces Ambiguous mapping status and diagnostics without zero utilization.
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Ambiguous reservation swap remains visible without zero utilization: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-aaaa", "gpu-reservation-old", "res-1", "node-1", "40+0x6"),
+					dcgmSeries(mode.cluster, "GPU-bbbb", "gpu-reservation-new", "res-2", "node-1", "80+0x6"),
+					reservationSeries(mode.cluster, "gpu-reservation-old", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+					reservationSeries(mode.cluster, "gpu-reservation-new", "res-2", "g-1", "node-1", "GPU-bbbb", "1+0x6"),
+					consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 405, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"workload_name": "train-a", "workload_uid": "wa-1", "workload_kind": "Job",
+						"physical_gpu": "Unmapped (g-1@node-1)", "row_key": kaiRowKey(mode.cluster, "wa-1", "Unmapped (g-1@node-1)"),
+					})), 1}),
+					queryExpected(q("overview", 405, "B"), "2m"),
+					queryExpected(q("overview", 405, "C"), "2m"),
+					queryExpected(q("overview", 405, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"workload_uid": "wa-1", "physical_gpu": "Unmapped (g-1@node-1)", "status": "ambiguous_mapping",
+						"row_key": kaiRowKey(mode.cluster, "wa-1", "Unmapped (g-1@node-1)"),
+					})), 3}),
+					queryExpected(q("overview", 406, "A"), "2m"),
+					queryExpected(q("overview", 407, "A"), "2m"),
+					queryExpected(q("overview", 408, "A"), "2m",
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-aaaa", "gpu_group": "g-1", "node": "node-1", "issue": "ambiguous_mapping",
+						})), 1},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "GPU-bbbb", "gpu_group": "g-1", "node": "node-1", "issue": "ambiguous_mapping",
+						})), 1},
+						querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+							"UUID": "Unmapped", "gpu_group": "g-1", "node": "node-1", "issue": "unmapped_consumers",
+						})), 1},
+					),
+					queryExpected(q("structure", 401, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("structure", 402, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 403, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("structure", 404, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pa-0",
+						"component": "worker", "node": "node-1", "gpu_group": "g-1",
+						"physical_gpu": "Unmapped", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 1}),
+					queryExpected(q("structure", 404, "B"), "2m"),
+					queryExpected(q("structure", 404, "C"), "2m"),
+					queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"namespace": "team-a", "pod_uid": "pa-0", "status": "ambiguous_mapping", "row_key": kaiRowKey(mode.cluster, "team-a", "pa-0"),
+					})), 3}),
+					queryExpected(q("structure", 405, "A"), "2m"),
+					queryExpected(q("structure", 406, "A"), "2m"),
+				},
+			})
+
+			// 4e. Zero-consumer reservation (unattributed) surfaces in anomaly count and diagnostics table.
+			modeFixture.Tests = append(modeFixture.Tests, queryTest{
+				Name: "Zero-consumer reserved GPU surfaces as unattributed diagnostic: " + mode.name,
+				InputSeries: append(slices.Clone(peerNoise),
+					dcgmSeries(mode.cluster, "GPU-cccc", "gpu-reservation-idle", "res-idle", "node-2", "0+0x6"),
+					reservationSeries(mode.cluster, "gpu-reservation-idle", "res-idle", "g-idle", "node-2", "GPU-cccc", "1+0x6"),
+				),
+				PromQLExprTest: []queryExpectation{
+					queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 402, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 0}),
+					queryExpected(q("overview", 404, "A"), "2m", querySample{"{}", 1}),
+					queryExpected(q("overview", 405, "A"), "2m"),
+					queryExpected(q("overview", 405, "B"), "2m"),
+					queryExpected(q("overview", 405, "C"), "2m"),
+					queryExpected(q("overview", 405, "D"), "2m"),
+					queryExpected(q("overview", 406, "A"), "2m"),
+					queryExpected(q("overview", 407, "A"), "2m"),
+					queryExpected(q("overview", 408, "A"), "2m", querySample{queryLabels(withCluster(mode.cluster, map[string]string{
+						"UUID": "GPU-cccc", "gpu_group": "g-idle", "node": "node-2", "issue": "unattributed_device",
+					})), 1}),
+				},
+			})
+
+			// 5. Multi-cluster name reuse: cluster-a and cluster-b reuse namespace, workload_name, pod_name, gpu_group, and node.
+			if mode.cluster != "" {
+				varsB := baseVariables("cluster-b")
+				varsB["workload_uid"] = []string{"wb-cluster-b"}
+				qB := func(dashboard string, panelID int, ref string) string {
+					return resolveDashboardQuery(dashboard, panelID, ref, "namespace", varsB, queryNames)
+				}
+				modeFixture.Tests = append(modeFixture.Tests, queryTest{
+					Name: "Clusters reusing namespace workload Pod group and node names remain isolated",
+					InputSeries: []queryInputSeries{
+						dcgmSeries("cluster-a", "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-a", "node-1", "40+0x6"),
+						dcgmSeries("cluster-b", "GPU-bbbb", "gpu-reservation-1a2b3c4d", "res-b", "node-1", "80+0x6"),
+						reservationSeries("cluster-a", "gpu-reservation-1a2b3c4d", "res-a", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+						reservationSeries("cluster-b", "gpu-reservation-1a2b3c4d", "res-b", "g-1", "node-1", "GPU-bbbb", "1+0x6"),
+						consumerSeries("cluster-a", "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+						consumerSeries("cluster-a", "team-a", "train-a-1", "pa-1", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+						consumerSeries("cluster-b", "team-a", "train-a-0", "pb-0", "train-a", "Job", "wb-cluster-b", "worker", "g-1", "node-1", "1+0x6"),
+					},
+					PromQLExprTest: []queryExpectation{
+						queryExpected(q("overview", 401, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(q("overview", 403, "A"), "2m", querySample{"{}", 2}),
+						queryExpected(q("overview", 405, "B"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-a", "UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1",
+							"workload_kind": "Job", "physical_gpu": "GPU-aaaa", "row_key": "cluster-a|wa-1|GPU-aaaa",
+						}), 40}),
+						queryExpected(q("overview", 405, "C"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-a", "UUID": "GPU-aaaa", "workload_name": "train-a", "workload_uid": "wa-1",
+							"workload_kind": "Job", "physical_gpu": "GPU-aaaa", "row_key": "cluster-a|wa-1|GPU-aaaa",
+						}), 40}),
+						queryExpected(q("structure", 404, "C"), "2m",
+							querySample{queryLabels(map[string]string{
+								"cluster": "cluster-a", "namespace": "team-a", "pod_uid": "pa-0", "row_key": "cluster-a|team-a|pa-0",
+							}), 20},
+							querySample{queryLabels(map[string]string{
+								"cluster": "cluster-a", "namespace": "team-a", "pod_uid": "pa-1", "row_key": "cluster-a|team-a|pa-1",
+							}), 20},
+						),
+						queryExpected(qB("overview", 401, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(qB("overview", 403, "A"), "2m", querySample{"{}", 1}),
+						queryExpected(qB("overview", 405, "B"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-b", "UUID": "GPU-bbbb", "workload_name": "train-a", "workload_uid": "wb-cluster-b",
+							"workload_kind": "Job", "physical_gpu": "GPU-bbbb", "row_key": "cluster-b|wb-cluster-b|GPU-bbbb",
+						}), 80}),
+						queryExpected(qB("overview", 405, "C"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-b", "UUID": "GPU-bbbb", "workload_name": "train-a", "workload_uid": "wb-cluster-b",
+							"workload_kind": "Job", "physical_gpu": "GPU-bbbb", "row_key": "cluster-b|wb-cluster-b|GPU-bbbb",
+						}), 80}),
+						queryExpected(qB("structure", 404, "A"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-b", "namespace": "team-a", "pod_name": "train-a-0", "pod_uid": "pb-0",
+							"component": "worker", "node": "node-1", "gpu_group": "g-1",
+							"physical_gpu": "GPU-bbbb", "row_key": "cluster-b|team-a|pb-0",
+						}), 1}),
+						queryExpected(qB("structure", 404, "C"), "2m", querySample{queryLabels(map[string]string{
+							"cluster": "cluster-b", "namespace": "team-a", "pod_uid": "pb-0", "row_key": "cluster-b|team-a|pb-0",
+						}), 80}),
+					},
+				})
+			}
+
+			for i := range modeFixture.Tests {
+				modeFixture.Tests[i].Interval = "30s"
+			}
+			fixtures = append(fixtures, modeFixture)
+
+			// Customize the installed rules as an operator would, keeping both dashboards as shipped.
+			rules, err := os.ReadFile(mode.ruleFile)
+			Expect(err).NotTo(HaveOccurred())
+			writeRuleVariant := func(name, contents string) string {
+				GinkgoHelper()
+				path := filepath.Join(GinkgoT().TempDir(), name+"-"+filepath.Base(mode.ruleFile))
+				Expect(os.WriteFile(path, []byte(contents), 0o600)).To(Succeed())
+				return path
+			}
+			runaiRules := strings.ReplaceAll(string(rules), `namespace!="kai-resource-reservation"`, `namespace!="runai-reservation"`)
+			runaiFixture := queryFixture{RuleFiles: []string{writeRuleVariant("runai", runaiRules)}, EvaluationInterval: "30s"}
+
+			pending := baseVariables(mode.cluster)
+			pending["workload_uid"] = []string{"res-pending"}
+			pendingCount := resolveDashboardQuery("structure", 402, "A", "namespace", pending, queryNames)
+			pendingRows := resolveDashboardQuery("structure", 404, "A", "namespace", pending, queryNames)
+			reservation := map[string]string{"namespace": "runai-reservation"}
+			workloadKey := withCluster(mode.cluster, map[string]string{
+				"workload_uid": "wa-1", "physical_gpu": "GPU-aaaa", "row_key": kaiRowKey(mode.cluster, "wa-1", "GPU-aaaa"),
+			})
+			workload := queryIdentity(workloadKey, map[string]string{"workload_name": "train-a", "workload_kind": "Job"})
+			workloadRow := querySample{queryLabels(workload), 1}
+			workloadUsage := querySample{queryLabels(queryIdentity(workload, map[string]string{"UUID": "GPU-aaaa"})), 40}
+
+			// Once the reservation namespace changes, the old default can contain a real consumer.
+			for _, tenant := range []string{"team-a", "kai-resource-reservation"} {
+				pod := withCluster(mode.cluster, map[string]string{
+					"namespace": tenant, "pod_uid": "pa-0", "row_key": kaiRowKey(mode.cluster, tenant, "pa-0"),
+				})
+				podRow := querySample{queryLabels(queryIdentity(pod, map[string]string{
+					"pod_name": "train-a-0", "component": "worker", "node": "node-1", "gpu_group": "g-1", "physical_gpu": "GPU-aaaa",
+				})), 1}
+				podUsage := querySample{queryLabels(pod), 40}
+				runaiFixture.Tests = append(runaiFixture.Tests, queryTest{
+					Name:     fmt.Sprintf("Pending reservation with a consumer in %s (%s)", tenant, mode.name),
+					Interval: "30s",
+					InputSeries: []queryInputSeries{
+						reservationSeries(mode.cluster, "gpu-reservation", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6", reservation),
+						reservationSeries(mode.cluster, "gpu-reservation-pending", "res-pending", "g-1", "node-1", "", "1+0x6", reservation, map[string]string{"pod_phase": "Pending"}),
+						consumerSeries(mode.cluster, tenant, "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+						querySeries("DCGM_FI_DEV_GPU_UTIL", "40+0x2 stale", withCluster(mode.cluster, map[string]string{
+							"job": "dcgm", "UUID": "GPU-aaaa", "namespace": "runai-reservation", "pod": "gpu-reservation", "pod_uid": "res-1",
+						})),
+					},
+					PromQLExprTest: []queryExpectation{
+						queryExpected(q("overview", 402, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("overview", 403, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("overview", 405, "A"), "1m", workloadRow),
+						queryExpected(q("overview", 405, "B"), "1m", workloadUsage),
+						queryExpected(q("overview", 405, "C"), "1m", workloadUsage),
+						queryExpected(q("structure", 402, "A"), "1m", querySample{"{}", 1}),
+						queryExpected(q("structure", 404, "A"), "1m", podRow),
+						queryExpected(q("structure", 404, "B"), "1m", podUsage),
+						queryExpected(q("structure", 404, "C"), "1m", podUsage),
+						queryExpected(pendingCount, "1m"),
+						queryExpected(pendingRows, "1m"),
+						// Inventory and status remain visible after device telemetry stops.
+						queryExpected(q("overview", 405, "A"), "2m", workloadRow),
+						queryExpected(q("overview", 405, "C"), "2m"),
+						queryExpected(q("overview", 405, "D"), "2m", querySample{queryLabels(queryIdentity(workloadKey, map[string]string{"status": "missing_telemetry"})), 2}),
+						queryExpected(q("structure", 404, "A"), "2m", podRow),
+						queryExpected(q("structure", 404, "C"), "2m"),
+						queryExpected(q("structure", 404, "D"), "2m", querySample{queryLabels(queryIdentity(pod, map[string]string{"status": "missing_telemetry"})), 2}),
+					},
+				})
+			}
+			fixtures = append(fixtures, runaiFixture)
+
+			ratioRules := strings.Replace(string(rules), "(DCGM_FI_DEV_GPU_UTIL)", "(100 * DCGM_FI_DEV_GPU_UTIL_RATIO)", 1)
+			ratioDevice := queryIdentity(device, map[string]string{"namespace": "kai-resource-reservation"})
+			ratioJobs := []querySample{{`{job="dcgm-ratio"}`, 1}, {`{job="dcgm-backup"}`, 1}}
+			variables["dcgm_job"] = []string{"dcgm-ratio"}
+			fixtures = append(fixtures, queryFixture{
+				RuleFiles:          []string{writeRuleVariant("ratio", ratioRules)},
+				EvaluationInterval: "30s",
+				Tests: []queryTest{{
+					Name:     "Ratio-only DCGM jobs can be selected and their readings appear as percentages: " + mode.name,
+					Interval: "30s",
+					InputSeries: []queryInputSeries{
+						reservationSeries(mode.cluster, "reservation", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+						consumerSeries(mode.cluster, "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+						querySeries("DCGM_FI_DEV_GPU_UTIL_RATIO", "0.2+0x6", queryIdentity(ratioDevice, map[string]string{"job": "dcgm-ratio"})),
+						querySeries("DCGM_FI_DEV_GPU_UTIL_RATIO", "0.8+0x6", queryIdentity(ratioDevice, map[string]string{"job": "dcgm-backup"})),
+						querySeries("DCGM_FI_DEV_GPU_UTIL_RATIO", "0.9+0x6", queryIdentity(ratioDevice, map[string]string{"job": "dcgm-backup", "UUID": "GPU-backup-only"})),
+					},
+					PromQLExprTest: []queryExpectation{
+						queryExpected(q("overview", 0, "dcgm_job"), "2m", ratioJobs...),
+						queryExpected(q("structure", 0, "dcgm_job"), "2m", ratioJobs...),
+						queryExpected(q("overview", 0, "gpu_device"), "2m", querySample{`{UUID="GPU-aaaa"}`, 1}),
+						queryExpected(q("overview", 406, "A"), "2m", querySample{queryLabels(device), 20}),
+						queryExpected(q("structure", 405, "A"), "2m", querySample{queryLabels(device), 20}),
+						queryExpected("max("+q("overview", 405, "C")+")", "2m", querySample{"{}", 20}),
+						queryExpected("max("+q("structure", 404, "C")+")", "2m", querySample{"{}", 20}),
+						queryExpected("dsx:shared_gpu_util:device"+deviceSelector+" * 1", "2m", querySample{queryLabels(mappedDevice), 80}),
+					},
+				}},
+			})
+		}
+
+		// Without KAI recording rules installed, every optional KAI panel target returns empty samples.
+		noRulesVariables := baseVariables("")
+		var noRulesExpectations []queryExpectation
+		for _, target := range []struct {
+			dashboard string
+			panel     int
+			refs      []string
+		}{
+			{"overview", 401, []string{"A"}}, {"overview", 402, []string{"A"}},
+			{"overview", 403, []string{"A"}}, {"overview", 404, []string{"A"}},
+			{"overview", 405, []string{"A", "B", "C", "D"}},
+			{"overview", 406, []string{"A"}}, {"overview", 407, []string{"A"}}, {"overview", 408, []string{"A"}},
+			{"structure", 401, []string{"A"}}, {"structure", 402, []string{"A"}}, {"structure", 403, []string{"A"}},
+			{"structure", 404, []string{"A", "B", "C", "D"}},
+			{"structure", 405, []string{"A"}}, {"structure", 406, []string{"A"}},
+		} {
+			for _, ref := range target.refs {
+				expr := resolveDashboardQuery(target.dashboard, target.panel, ref, "namespace", noRulesVariables, queryNames)
+				noRulesExpectations = append(noRulesExpectations, queryExpected(expr, "2m"))
+			}
+		}
+		fixtures = append(fixtures, queryFixture{
+			EvaluationInterval: "30s",
+			Tests: []queryTest{{
+				Name:     "Optional KAI panels return empty samples when recording rules are absent",
+				Interval: "30s",
+				InputSeries: []queryInputSeries{
+					dcgmSeries("", "GPU-aaaa", "gpu-reservation-1a2b3c4d", "res-1", "node-1", "40+0x6"),
+					reservationSeries("", "gpu-reservation-1a2b3c4d", "res-1", "g-1", "node-1", "GPU-aaaa", "1+0x6"),
+					consumerSeries("", "team-a", "train-a-0", "pa-0", "train-a", "Job", "wa-1", "worker", "g-1", "node-1", "1+0x6"),
+				},
+				PromQLExprTest: noRulesExpectations,
+			}},
+		})
+
+		runPromtoolFixtures(fixtures, queryNames)
 	})
 })
+
+func resolveDashboardQuery(dashboard string, panelID int, ref, namespaceLabel string, variables map[string][]string, queryNames map[string]string) string {
+	GinkgoHelper()
+	name := fmt.Sprintf("workload-%s/%d/%s (%s)", dashboard, panelID, ref, namespaceLabel)
+	data, err := os.ReadFile(filepath.Join(dashboardDirectory, "workload-"+dashboard+".json"))
+	Expect(err).NotTo(HaveOccurred())
+	var document queryDashboard
+	Expect(json.Unmarshal(data, &document)).To(Succeed())
+	var expression string
+	panels := slices.Clone(document.Panels)
+	for len(panels) > 0 {
+		panel := panels[0]
+		panels = append(panels[1:], panel.Panels...)
+		if panel.ID == panelID {
+			for _, target := range panel.Targets {
+				if target.RefID == ref {
+					expression = target.Expr
+				}
+			}
+		}
+	}
+	if panelID == 0 {
+		for _, value := range readDashboard("workload-" + dashboard + ".json")["templating"].(map[string]any)["list"].([]any) {
+			variable := value.(map[string]any)
+			if variable["name"] == ref {
+				expression = variable["query"].(map[string]any)["query"].(string)
+				if strings.HasPrefix(expression, "label_values(") {
+					// This checks selector interpolation, not Grafana's range-based metadata API.
+					parts := strings.TrimSuffix(strings.TrimPrefix(expression, "label_values("), ")")
+					separator := strings.LastIndex(parts, ",")
+					Expect(separator).To(BeNumerically(">", 0))
+					expression = "group by (" + strings.TrimSpace(parts[separator+1:]) + ") (" + parts[:separator] + ")"
+				} else {
+					expression = strings.TrimSuffix(strings.TrimPrefix(expression, "query_result("), ")")
+				}
+			}
+		}
+	}
+	Expect(expression).NotTo(BeEmpty(), "missing query %s", name)
+	variables["dcgm_namespace_label"] = []string{namespaceLabel}
+	expression = dashboardVariablePattern.ReplaceAllStringFunc(expression, func(match string) string {
+		groups := dashboardVariablePattern.FindStringSubmatch(match)
+		variable := groups[1]
+		if variable == "" {
+			variable = groups[3]
+		}
+		value, exists := variables[variable]
+		Expect(exists).To(BeTrue(), "unknown variable %s in %s", variable, name)
+		definition := queryVariable{}
+		for _, candidate := range document.Templating.List {
+			if candidate.Name == variable {
+				definition = candidate
+				break
+			}
+		}
+		return interpolateQueryVariable(value, definition, groups[2])
+	})
+	queryNames[expression] = name
+	return expression
+}
+
+func runPromtoolFixtures(fixtures []queryFixture, queryNames map[string]string) {
+	GinkgoHelper()
+	directory, err := os.MkdirTemp("", "dashboard-queries-")
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(os.RemoveAll, directory)
+	// The Prometheus image runs as nobody and only reads synthetic fixtures.
+	Expect(os.Chmod(directory, 0o755)).To(Succeed())
+
+	var hostPaths, containerPaths []string
+	totalCases := 0
+	for index, fixture := range fixtures {
+		staged := fixture
+		if len(fixture.RuleFiles) > 0 {
+			staged.RuleFiles = make([]string, len(fixture.RuleFiles))
+			for r, rulePath := range fixture.RuleFiles {
+				ruleBytes, readErr := os.ReadFile(rulePath)
+				Expect(readErr).NotTo(HaveOccurred(), rulePath)
+				base := filepath.Base(rulePath)
+				dst := filepath.Join(directory, base)
+				Expect(os.WriteFile(dst, ruleBytes, 0o644)).To(Succeed())
+				Expect(os.Chmod(dst, 0o644)).To(Succeed())
+				staged.RuleFiles[r] = base
+			}
+		}
+		data, marshalErr := json.Marshal(staged)
+		Expect(marshalErr).NotTo(HaveOccurred())
+		fileName := fmt.Sprintf("queries-%d.json", index)
+		path := filepath.Join(directory, fileName)
+		Expect(os.WriteFile(path, data, 0o644)).To(Succeed())
+		Expect(os.Chmod(path, 0o644)).To(Succeed())
+		hostPaths = append(hostPaths, path)
+		containerPaths = append(containerPaths, "/tests/"+fileName)
+		totalCases += len(fixture.Tests)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var command *exec.Cmd
+	if promtool := os.Getenv("PROMTOOL"); promtool != "" {
+		command = exec.CommandContext(ctx, promtool, append([]string{"test", "rules"}, hostPaths...)...)
+	} else {
+		dockerArgs := []string{
+			"run", "--rm", "--entrypoint=/bin/promtool",
+			"-v", directory + ":/tests:ro", "quay.io/prometheus/prometheus:v3.14.0", "test", "rules",
+		}
+		command = exec.CommandContext(ctx, "docker", append(dockerArgs, containerPaths...)...)
+	}
+	output, err := command.CombinedOutput()
+	message := string(output)
+	for expression, name := range queryNames {
+		message = strings.ReplaceAll(message, strconv.Quote(expression), strconv.Quote(name))
+		message = strings.ReplaceAll(message, expression, name)
+	}
+	Expect(ctx.Err()).NotTo(HaveOccurred(), "%s", message)
+	if err != nil {
+		Fail(fmt.Sprintf("promtool failed: %v\n%s", err, message))
+	}
+	fmt.Fprintf(GinkgoWriter, "%sPassed %d dashboard query cases.\n", message, totalCases)
+}
 
 func queryIdentity(identities ...map[string]string) map[string]string {
 	identity := map[string]string{}

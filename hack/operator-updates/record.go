@@ -38,7 +38,7 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 			delete(env, key)
 		}
 	}
-	for _, key := range []string{"FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE"} {
+	for _, key := range []string{"FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE", "E2E_VERIFY_FLOWS", "E2E_FLOW_PROOF_DIR"} {
 		delete(env, key)
 	}
 	env["CLUSTER_NAME"], env["KUBECONFIG"] = cluster, kubeconfig
@@ -64,11 +64,7 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 			cleanupErr = errors.Join(cleanupErr, err)
 		}
 		if cleanupErr != nil {
-			if result == nil {
-				result = fmt.Errorf("clean recording environment: %w", cleanupErr)
-			} else {
-				fmt.Fprintf(exec.stderr, "clean recording environment: %v\n", cleanupErr)
-			}
+			result = errors.Join(result, fmt.Errorf("clean recording environment: %w", cleanupErr))
 		}
 	}()
 
@@ -102,26 +98,38 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 			return err
 		}
 	}
+	// A checkout without the audit hook cannot leave proof from an earlier run.
+	proof, err := os.MkdirTemp(opts.Artifacts, "flow-proof-")
+	if err != nil {
+		return err
+	}
+	env["E2E_VERIFY_FLOWS"], env["E2E_FLOW_PROOF_DIR"] = labels, proof
+	exec.env = environmentList(env)
 	flows := exec
 	flows.dir = filepath.Join(opts.Root, "test/e2e")
-	if err := flows.logged(ctx, filepath.Join(opts.Artifacts, "discovery.log"), "go", "test", "-count=1", "./flows", "-args", "-ginkgo.dry-run", "-ginkgo.label-filter="+labels, "-ginkgo.junit-report="+filepath.Join(opts.Artifacts, "expected.xml")); err != nil {
+	if err := flows.logged(ctx, filepath.Join(opts.Artifacts, "discovery.log"), "go", "test", "-count=1", "-run", "^TestFlows$", "./flows", "-args", "-ginkgo.dry-run", "-ginkgo.label-filter="+labels, "-ginkgo.junit-report="+filepath.Join(opts.Artifacts, "expected.xml")); err != nil {
 		return err
 	}
 	if err := exec.logged(ctx, filepath.Join(opts.Artifacts, "recording.log"), "make", "record-e2e", "WORKLOADS="+workloads, "CLUSTER_NAME="+cluster, "E2E_JUNIT_REPORT="+filepath.Join(opts.Artifacts, "actual.xml")); err != nil {
 		return err
 	}
-	if err := flows.logged(ctx, filepath.Join(opts.Artifacts, "verification.log"), "go", "run", "./cmd/verify-operator-update", "-expected-junit", filepath.Join(opts.Artifacts, "expected.xml"), "-junit", filepath.Join(opts.Artifacts, "actual.xml"), "-installed-versions", filepath.Join(opts.Artifacts, "installed-versions"), "-workloads", labels); err != nil {
+	if err := exec.logged(ctx, filepath.Join(opts.Artifacts, "verification.log"), "cmp", filepath.Join(proof, "expected.json"), filepath.Join(proof, "recorded.json")); err != nil {
 		return err
 	}
-	if err := addRecordingHeaders(opts.Root, candidate); err != nil {
+	// Stage the verified files before replay and cleanup, which must not change what gets committed.
+	deleted, err := validateCandidateChanges(ctx, exec.dir, candidate, true)
+	if err != nil {
 		return err
 	}
-	if err := exec.logged(ctx, filepath.Join(opts.Artifacts, "replay.log"), "make", "verify-recordings", "test-replay"); err != nil {
+	files, err := candidateFiles(exec.dir, candidate)
+	if err != nil {
 		return err
 	}
-
-	_, err = validateCandidateChanges(ctx, opts.Root, candidate, true)
-	return err
+	files = append(files, deleted...)
+	if err := exec.run(ctx, append([]string{"git", "add", "--"}, files...)...); err != nil {
+		return err
+	}
+	return exec.logged(ctx, filepath.Join(opts.Artifacts, "replay.log"), "make", "verify-recordings", "test-replay")
 }
 
 func collectClusterEvidence(ctx context.Context, exec executor, artifacts string) error {

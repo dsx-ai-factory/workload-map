@@ -5,9 +5,9 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,78 +24,74 @@ func testPlan(t *testing.T, group, base string) updatePlan {
 func TestOperatorGroups(t *testing.T) {
 	checker, err := os.ReadFile("../e2e/check-updates.sh")
 	requireNoError(t, err)
-	match := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(checker)
-	if match == nil {
-		t.Fatal("checker has no operator inventory")
+	inventory := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(checker)
+	if inventory == nil {
+		t.Fatal("missing checker inventory")
 	}
-	want := strings.Fields(string(match[1]))
-	for _, manual := range []string{"kueue", "argo-rollouts", "openkruise", "volcano"} {
-		i := slices.Index(want, manual)
-		if i < 0 {
-			t.Fatalf("checker inventory missing manually recorded group %q", manual)
-		}
-		want = slices.Delete(want, i, i+1)
+	all, err := operatorGroups("all")
+	requireNoError(t, err)
+	manual := []string{"kueue", "argo-rollouts", "openkruise", "volcano"}
+	registered := slices.Concat(all, manual)
+	checkerGroups := strings.Fields(string(inventory[1]))
+	slices.Sort(registered)
+	slices.Sort(checkerGroups)
+	if !slices.Equal(registered, checkerGroups) {
+		t.Fatalf("automated %v and manual %v differ from the checker inventory %s", all, manual, inventory[1])
 	}
-	got, err := operatorGroups("all")
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("operatorGroups(all) = %v, %v; want %v, nil", got, err, want)
-	}
+	data, err := os.ReadFile("../e2e/global.env")
+	requireNoError(t, err)
+	t.Setenv("JOBSET_VERSION", "v99.99.99")
+	t.Setenv("E2E_OPERATOR_UPDATES_BIN", "/unused-checker")
 	components := 0
-	for _, group := range got {
-		t.Run(group, func(t *testing.T) {
-			plan := testPlan(t, group, "main")
-			components += len(plan.Pins)
-			if plan.Branch != "renovate-operators/"+group+"/update" || len(plan.Workloads) == 0 {
-				t.Fatalf("unexpected plan: %+v", plan)
+	for _, group := range all {
+		plan := testPlan(t, group, "main")
+		components += len(plan.Pins)
+		workloads := map[string]string{"cert-manager": "kserve", "fake-gpu-operator": "grove", "kai-scheduler": "grove,dynamo"}[group]
+		if workloads == "" {
+			workloads = group
+		}
+		webhook := "auto"
+		if group == "cert-manager" {
+			webhook = "cert-manager"
+		}
+		if strings.Join(plan.Workloads, ",") != workloads || plan.WebhookMode != webhook || plan.Branch != "renovate-operators/"+group+"/update" {
+			t.Fatalf("%s: unexpected plan %+v", group, plan)
+		}
+		one, err := operatorGroups(group)
+		if err != nil || !slices.Equal(one, []string{group}) {
+			t.Fatalf("operatorGroups(%s) = %v, %v", group, one, err)
+		}
+		config := configFor(t, plan, "main")
+		for i, manager := range config["customManagers"].([]map[string]any) {
+			op := plan.policy.operators[i]
+			variable := versionVariable(op.name)
+			re := regexp.MustCompile(manager["matchStrings"].([]string)[0])
+			matches := re.FindAllStringSubmatch(string(data), -1)
+			if len(matches) != 1 || !strings.Contains(matches[0][0], variable+"=\"") {
+				t.Fatalf("%s: expected exactly one matching assignment, got %v", variable, matches)
 			}
-			var operators []string
-			for _, recording := range plan.Recordings {
-				operators = append(operators, recording.Operator)
+			if pinPrefixPattern.FindString(op.pinned)+matches[0][re.SubexpIndex("currentValue")] != plan.Pins[variable] {
+				t.Fatalf("%s: captured version and prefix differ from the checked-in pin", variable)
 			}
-			if !slices.Equal(operators, plan.Workloads) {
-				t.Errorf("recorded operators = %v, want %v", operators, plan.Workloads)
-			}
-			for _, pin := range plan.Pins {
-				if pin.CurrentValue != plan.Defaults[pin.Variable] {
-					t.Errorf("pin %s = %s, want source default %s", pin.Variable, pin.CurrentValue, plan.Defaults[pin.Variable])
-				}
-			}
-			one, err := operatorGroups(group)
-			if err != nil || !slices.Equal(one, []string{group}) {
-				t.Errorf("operatorGroups(%s) = %v, %v", group, one, err)
-			}
-		})
+		}
 	}
 	if components != 16 {
-		t.Errorf("component count = %d, want 16", components)
+		t.Fatalf("configured %d pins, want 16", components)
 	}
 }
 
-func TestPlanCoverage(t *testing.T) {
-	cases := []struct {
-		group     string
-		workloads []string
-		webhook   string
-	}{
-		{"cert-manager", []string{"kserve"}, "cert-manager"},
-		{"fake-gpu-operator", []string{"grove"}, "auto"},
-		{"kai-scheduler", []string{"grove", "dynamo"}, "auto"},
-		{"knative", []string{"knative"}, "auto"},
+func TestRecordingVersion(t *testing.T) {
+	pins := map[string]string{"KNATIVE_VERSION": "knative-v1.0.0", "KOURIER_VERSION": "v2.1.0", "KUBEFLOW_VERSION": "v1.8.0", "MPI_OPERATOR_VERSION": "v0.9.0"}
+	for group, want := range map[string]string{"knative": "knative-v1.0.0", "kubeflow": "v1.8.0+mpiv0.9.0"} {
+		if got, err := recordingVersion(group, pins); got != want || err != nil {
+			t.Fatalf("%s: got %q, %v; want %q", group, got, err, want)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.group, func(t *testing.T) {
-			plan := testPlan(t, tc.group, "main")
-			if !slices.Equal(plan.Workloads, tc.workloads) || plan.WebhookMode != tc.webhook {
-				t.Errorf("plan coverage = %v, %s; want %v, %s", plan.Workloads, plan.WebhookMode, tc.workloads, tc.webhook)
-			}
-		})
-	}
-	want := []recordingPlan{{Operator: "kubeflow", VersionVariables: []string{"KUBEFLOW_VERSION", "MPI_OPERATOR_VERSION"}, VersionSeparator: "+mpi"}}
-	if got := testPlan(t, "kubeflow", "main").Recordings; !reflect.DeepEqual(got, want) {
-		t.Errorf("Kubeflow recordings = %+v, want %+v", got, want)
-	}
-	if got := testPlan(t, "knative", "main").Recordings[0].VersionVariables; !slices.Equal(got, []string{"KNATIVE_VERSION"}) {
-		t.Errorf("Knative recording variables = %v, want KNATIVE_VERSION", got)
+	for _, v := range []string{"", "../outside"} {
+		pins["MPI_OPERATOR_VERSION"] = v
+		if _, err := recordingVersion("kubeflow", pins); err == nil {
+			t.Fatalf("accepted MPI version %q", v)
+		}
 	}
 }
 
@@ -107,15 +103,6 @@ func TestPlanForkBranches(t *testing.T) {
 	}
 	if got := testPlan(t, "jobset", "renovate-operator-ci-validation").Branch; got != "renovate-operators/jobset/27d4c1e9/update" {
 		t.Errorf("fork branch = %s, want existing validation branch", got)
-	}
-}
-
-func TestPlanIgnoresVersionOverrides(t *testing.T) {
-	t.Setenv("JOBSET_VERSION", "v99.99.99")
-	t.Setenv("E2E_OPERATOR_UPDATES_BIN", "/unused-checker")
-	plan := testPlan(t, "jobset", "main")
-	if pin := plan.Pins[0]; pin.CurrentValue != plan.Defaults[pin.Variable] || pin.CurrentValue == "v99.99.99" {
-		t.Fatalf("captured pin inherited caller override: %+v", pin)
 	}
 }
 
@@ -141,85 +128,43 @@ func TestParseDefaults(t *testing.T) {
 	data := []byte("# comment\nJOBSET_VERSION=\"${JOBSET_VERSION:-v0.10.1}\"\nGO_VERSION=\"${GO_VERSION:-$(awk 'x')}\"\n")
 	got, err := parseDefaults(data)
 	want := map[string]string{"JOBSET_VERSION": "v0.10.1"}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("parseDefaults() = %v, %v; want %v, nil", got, err, want)
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("parseDefaults() = %v, %v; want %v", got, err, want)
+	}
+	for _, line := range []string{`PIN="${OTHER:-v1.2.3}"`, `JOBSET_VERSION="${JOBSET_VERSION:-v1.2.3}"`} {
+		if _, err := parseDefaults(append(data, line...)); err == nil {
+			t.Errorf("accepted extra assignment %s", line)
+		}
 	}
 }
 
-func TestParseDefaultsErrors(t *testing.T) {
-	for name, source := range map[string]string{
-		"DifferentVariable": "PIN=\"${OTHER:-v1.2.3}\"\n",
-		"DuplicateVariable": "PIN=\"${PIN:-v1.2.3}\"\nPIN=\"${PIN:-v1.2.4}\"\n",
+func TestCheckedPins(t *testing.T) {
+	op := operator{name: "jobset", pinned: "v1.0.0", channel: "stable"}
+	pins := map[string]string{"JOBSET_VERSION": op.pinned, "OTHER_VERSION": op.pinned}
+	for name, policy := range map[string]options{
+		"missing": {}, "report-only flags": {operators: []operator{op}, failOnUpdate: true},
+		"duplicate": {operators: []operator{op, op}}, "unknown": {operators: []operator{{name: "other", channel: op.channel, pinned: op.pinned}}},
+		"wrong version":       {operators: []operator{{name: op.name, channel: op.channel, pinned: "v2.0.0"}}},
+		"unsupported channel": {operators: []operator{{name: op.name, channel: "nightly", pinned: op.pinned}}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := parseDefaults([]byte(source)); err == nil {
-				t.Error("parseDefaults accepted invalid defaults")
-			}
-		})
+		if _, err := checkedPins("jobset", pins, policy); err == nil {
+			t.Errorf("accepted %s", name)
+		}
 	}
 }
 
-func TestParsePoliciesErrors(t *testing.T) {
-	defaults := map[string]string{"EXAMPLE_VERSION": "v1.2.3"}
-	valid := []string{"--operator", "example", "v1.2.3", "example/operator", "v", "stable", ""}
-	cases := map[string][]string{
-		"Missing":           {},
-		"ReportFlags":       append(slices.Clone(valid), "--fail-on-update"),
-		"UnknownFlag":       {"--unknown"},
-		"MissingTag":        {"--exclude-tag"},
-		"FlagInsteadOfTag":  {"--exclude-tag", "--operator"},
-		"IncompletePolicy":  {"--operator", "example"},
-		"UnknownOperator":   {"--operator", "other", "v1.2.3", "example/operator", "v", "stable", ""},
-		"WrongPin":          {"--operator", "example", "v9.9.9", "example/operator", "v", "stable", ""},
-		"UnsupportedPolicy": {"--operator", "example", "v1.2.3", "example/operator", "v", "nightly", ""},
-		"DuplicatePolicy":   append(slices.Clone(valid), valid...),
-	}
-	for name, args := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := parsePolicies("example", defaults, args); err == nil {
-				t.Errorf("parsePolicies(%v) accepted invalid policy", args)
-			}
-		})
-	}
-}
-
-func testConfig(t *testing.T, group string) map[string]any {
+func configFor(t *testing.T, plan updatePlan, base string) map[string]any {
 	t.Helper()
-	plan := testPlan(t, group, "validation")
-	config, err := renovateConfig(plan, map[string]string{
-		"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": "validation",
-		"E2E_UPDATE_GROUP": group, "GIT_CONFIG_GLOBAL": "must-not-forward", "RENOVATE_TOKEN": "must-not-forward",
-	})
+	config, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": base})
+	requireNoError(t, err)
+	_, err = json.Marshal(config)
 	requireNoError(t, err)
 	return config
 }
 
-func TestConfigMatchesPins(t *testing.T) {
-	data, err := os.ReadFile("../e2e/global.env")
-	requireNoError(t, err)
-	for _, group := range groups {
-		t.Run(group, func(t *testing.T) {
-			plan := testPlan(t, group, "validation")
-			config := testConfig(t, group)
-			if _, err := json.Marshal(config); err != nil {
-				t.Fatalf("config is not JSON: %v", err)
-			}
-			managers := config["customManagers"].([]map[string]any)
-			for index, manager := range managers {
-				pattern := regexp.MustCompile(manager["matchStrings"].([]string)[0])
-				matches := pattern.FindAllStringSubmatch(string(data), -1)
-				if len(matches) != 1 {
-					t.Fatalf("%s: matches = %d, want 1", plan.Pins[index].Variable, len(matches))
-				}
-				value := matches[0][pattern.SubexpIndex("currentValue")]
-				newText := strings.Replace(matches[0][0], value, "9.8.7", 1)
-				prefix := pinPrefixPattern.FindString(plan.Pins[index].CurrentValue)
-				if !strings.HasSuffix(newText, ":-"+prefix+"9.8.7}\"") {
-					t.Errorf("replacement changed the install prefix: %s", newText)
-				}
-			}
-		})
-	}
+func testConfig(t *testing.T, group string) map[string]any {
+	t.Helper()
+	return configFor(t, testPlan(t, group, "validation"), "validation")
 }
 
 func TestConfigReleasePolicies(t *testing.T) {
@@ -229,11 +174,7 @@ func TestConfigReleasePolicies(t *testing.T) {
 	if match == nil || match[pattern.SubexpIndex("currentValue")] != "1.2.3+build.7" {
 		t.Fatalf("expected the complete JobSet pin, got %v", match)
 	}
-	cases := []struct {
-		group string
-		tag   string
-		want  string
-	}{
+	cases := []struct{ group, tag, want string }{
 		{"kuberay", "kuberay-operator-1.7.0", "1.7.0"},
 		{"kuberay", "ray-2.40.0", ""},
 		{"milvus", "milvus-operator-1.4.0", "1.4.0"},
@@ -247,18 +188,16 @@ func TestConfigReleasePolicies(t *testing.T) {
 		{"grove", "operator/v0.1.0", ""},
 	}
 	for _, tc := range cases {
-		t.Run(tc.group+"_"+tc.tag, func(t *testing.T) {
-			manager := testConfig(t, tc.group)["customManagers"].([]map[string]any)[0]
-			pattern := regexp.MustCompile(manager["extractVersionTemplate"].(string))
-			match := pattern.FindStringSubmatch(tc.tag)
-			got := ""
-			if match != nil {
-				got = match[pattern.SubexpIndex("version")]
-			}
-			if got != tc.want {
-				t.Errorf("extracted version = %q, want %q", got, tc.want)
-			}
-		})
+		manager := testConfig(t, tc.group)["customManagers"].([]map[string]any)[0]
+		pattern := regexp.MustCompile(manager["extractVersionTemplate"].(string))
+		match := pattern.FindStringSubmatch(tc.tag)
+		got := ""
+		if match != nil {
+			got = match[pattern.SubexpIndex("version")]
+		}
+		if got != tc.want {
+			t.Errorf("%s tag %s: extracted %q, want %q", tc.group, tc.tag, got, tc.want)
+		}
 	}
 	grove := testConfig(t, "grove")
 	if grove["ignoreUnstable"] != false || grove["customManagers"].([]map[string]any)[0]["versioningTemplate"] != "maven" {
@@ -318,7 +257,7 @@ func TestConfigErrors(t *testing.T) {
 			}
 		})
 	}
-	plan.Pins[0].ExcludedTags = []string{"wrong-prefix-1.2.3"}
+	plan.policy.excludedTags = []string{"wrong-prefix-1.2.3"}
 	if _, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "main"}); err == nil {
 		t.Error("renovateConfig accepted an excluded tag with a different prefix")
 	}

@@ -100,8 +100,8 @@ and Volcano have update checks and still need manual recordings.
 Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`. In the
 same job, the workflow checks the PR diff, installs the candidate in a fresh kind
 cluster and verifies installed versions. Ginkgo discovers the expected flows.
-The verifier checks the recording run against that list and validates each fixture
-before replay. A cert-manager change exercises KServe and the cert-manager webhook.
+The flow suite validates each fixture, and the workflow compares the discovered
+and recorded flow lists before replay. A cert-manager change exercises KServe and the cert-manager webhook.
 Fake GPU Operator exercises Grove. KAI exercises Grove and Dynamo.
 
 The bot commits the recordings with DCO sign-off, runs `make check`, and pushes
@@ -124,7 +124,7 @@ to create pull requests. Use a manual or reusable workflow call with
 to upstream.
 
 To add a group, update `hack/operator-updates/config.go` and register its
-recorded kinds in `test/e2e/cmd/verify-operator-update`. Run
+recorded kinds in `test/e2e/flows/recording_audit_test.go`. Run
 `make test-e2e-updates` and `make check`, then test the update in a fork.
 
 ## Testing a configuration change

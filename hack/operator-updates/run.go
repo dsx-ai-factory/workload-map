@@ -5,12 +5,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,8 +22,8 @@ type updateOptions struct {
 }
 
 type updatePR struct {
-	HeadRefOid, URL            string
-	IsDraft, IsCrossRepository bool
+	HeadRefOid, URL, RecordingState string
+	IsDraft, IsCrossRepository      bool
 }
 
 var (
@@ -38,8 +38,8 @@ func optionsFromEnvironment(ctx context.Context) (updateOptions, error) {
 	}
 	required := map[string]*string{
 		"E2E_UPDATE_GROUP": &opts.Group, "E2E_UPDATE_BASE_BRANCH": &opts.BaseBranch,
-		"E2E_UPDATE_ARTIFACTS": &opts.Artifacts,
-		"E2E_UPDATE_RUN_URL":   &opts.RunURL, "GITHUB_RUN_ID": &opts.RunID,
+
+		"E2E_UPDATE_RUN_URL": &opts.RunURL, "GITHUB_RUN_ID": &opts.RunID,
 		"GITHUB_RUN_ATTEMPT": &opts.RunAttempt, "RUNNER_TEMP": &opts.RunnerTemp,
 		"GITHUB_REPOSITORY":           &opts.Repository,
 		"RENOVATE_GIT_AUTHOR":         &opts.Author,
@@ -52,14 +52,12 @@ func optionsFromEnvironment(ctx context.Context) (updateOptions, error) {
 			return opts, fmt.Errorf("%s is required", name)
 		}
 	}
+	opts.Artifacts = filepath.Join(opts.RunnerTemp, "operator-evidence")
 	if !ciRunPattern.MatchString(opts.RunID) || !ciRunPattern.MatchString(opts.RunAttempt) {
 		return opts, errors.New("GitHub run ID and attempt must be numeric")
 	}
-	if _, err := operatorGroups(opts.Group); err != nil {
-		return opts, err
-	}
-	if opts.Group == "all" {
-		return opts, errors.New("run requires one operator group")
+	if !slices.Contains(groups, opts.Group) {
+		return opts, fmt.Errorf("run requires one known operator group, got %q", opts.Group)
 	}
 	root, err := gitOutput(ctx, ".", "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -131,9 +129,20 @@ func runUpdates(ctx context.Context, opts updateOptions, commands executor) erro
 	}
 
 	// Continue in this run: PRs made with the fork's GITHUB_TOKEN do not trigger CI.
+	// The named context returns the latest recording status even after hundreds of other checks.
+	const query = `query($owner:String!, $name:String!, $base:String!, $branch:String!) {
+		repository(owner:$owner, name:$name) {
+			pullRequests(first:2, states:OPEN, baseRefName:$base, headRefName:$branch) { nodes {
+				url isDraft isCrossRepository
+				headRef { target { ... on Commit { oid status { context(name:"e2e/operator-recording") { state } } } } }
+			} }
+		}
+	}`
+	owner, name, _ := strings.Cut(opts.Repository, "/")
 	var prs []updatePR
-	if err := commands.outputJSON(ctx, &prs, "gh", "pr", "list", "--repo", opts.Repository,
-		"--base", opts.BaseBranch, "--head", plan.Branch, "--state", "open", "--json", "headRefOid,url,isDraft,isCrossRepository"); err != nil {
+	if err := commands.outputJSON(ctx, &prs, "gh", "api", "graphql", "-f", "query="+query, "-f", "owner="+owner,
+		"-f", "name="+name, "-f", "base="+opts.BaseBranch, "-f", "branch="+plan.Branch, "--jq",
+		`.data.repository.pullRequests.nodes | map({url,isDraft,isCrossRepository,headRefOid:.headRef.target.oid,recordingState:.headRef.target.status.context.state})`); err != nil {
 		return err
 	}
 	if len(prs) == 0 {
@@ -161,9 +170,8 @@ func runUpdates(ctx context.Context, opts updateOptions, commands executor) erro
 }
 
 func needsRecording(ctx context.Context, opts updateOptions, pr updatePR, commands executor) (bool, error) {
-	succeeded, err := recordingSucceeded(ctx, opts.Repository, pr.HeadRefOid, commands)
-	if err != nil || succeeded {
-		return false, err
+	if pr.RecordingState == "SUCCESS" {
+		return false, nil
 	}
 	// Renovate's draftPR setting applies only when a PR is first created.
 	if !pr.IsDraft {
@@ -172,25 +180,6 @@ func needsRecording(ctx context.Context, opts updateOptions, pr updatePR, comman
 		}
 	}
 	return true, nil
-}
-
-func recordingSucceeded(ctx context.Context, repository, head string, commands executor) (bool, error) {
-	const pageSize = 100
-	for page := 1; ; page++ {
-		var statuses []struct{ Context, State string }
-		url := fmt.Sprintf("repos/%s/commits/%s/statuses?per_page=%d&page=%d", repository, head, pageSize, page)
-		if err := commands.outputJSON(ctx, &statuses, "gh", "api", url); err != nil {
-			return false, err
-		}
-		for _, status := range statuses {
-			if status.Context == "e2e/operator-recording" {
-				return status.State == "success", nil
-			}
-		}
-		if len(statuses) < pageSize {
-			return false, nil
-		}
-	}
 }
 
 func checkoutCandidate(ctx context.Context, baseBranch, head string, commands executor) (string, error) {
@@ -239,7 +228,7 @@ func recordPullRequest(ctx context.Context, opts updateOptions, plan updatePlan,
 	if err := recordUpdate(ctx, opts, plan, candidate, record); err != nil {
 		return err
 	}
-	if err := commitRecordings(ctx, opts, candidate, record); err != nil {
+	if err := commitRecordings(ctx, opts, record); err != nil {
 		return err
 	}
 	if err := record.logged(ctx, filepath.Join(opts.Artifacts, "make-check.log"), "make", "check", "VERSION=0.0.0-main-"+opts.BaseSHA[:7]); err != nil {
@@ -251,18 +240,9 @@ func recordPullRequest(ctx context.Context, opts updateOptions, plan updatePlan,
 	return writeSummary("Recordings, replay, presubmit and cluster cleanup passed; the bot recording commit is on the draft PR.\n", commands)
 }
 
-func commitRecordings(ctx context.Context, opts updateOptions, candidate candidate, commands executor) error {
-	deleted, err := validateCandidateChanges(ctx, opts.Root, candidate, true)
-	if err != nil {
-		return err
-	}
-	files, err := candidateFiles(opts.Root, candidate)
-	if err != nil {
-		return err
-	}
-	files = append(files, deleted...)
-	if err := commands.run(ctx, append([]string{"git", "add", "--"}, files...)...); err != nil {
-		return err
+func commitRecordings(ctx context.Context, opts updateOptions, commands executor) error {
+	if err := commands.run(ctx, "git", "diff", "--quiet", "--"); err != nil {
+		return fmt.Errorf("recording workspace changed after verification: %w", err)
 	}
 	author := authorPattern.FindStringSubmatch(opts.Author)
 	if author == nil {
@@ -307,24 +287,19 @@ func setRecordingStatus(ctx context.Context, opts updateOptions, sha, state stri
 }
 
 func verifyTrackingIssue(ctx context.Context, url string, commands executor) error {
-	match := issuePattern.FindStringSubmatch(url)
-	if match == nil {
+	if !issuePattern.MatchString(url) {
 		return errors.New("tracking issue must be a public GitHub issue URL")
 	}
-	var repository struct {
-		Private *bool `json:"private"`
-	}
-	if err := commands.outputJSON(ctx, &repository, "gh", "api", "repos/"+match[1]); err != nil {
-		return err
-	}
+	const query = `query($url:URI!) { resource(url:$url) { ... on Issue { state repository { visibility } } } }`
 	var issue struct {
-		State       string          `json:"state"`
-		PullRequest json.RawMessage `json:"pull_request"`
+		State      string
+		Repository struct{ Visibility string }
 	}
-	if err := commands.outputJSON(ctx, &issue, "gh", "api", "repos/"+match[1]+"/issues/"+match[2]); err != nil {
+	if err := commands.outputJSON(ctx, &issue, "gh", "api", "graphql", "-f", "query="+query, "-f", "url="+url,
+		"--jq", `.data.resource // {}`); err != nil {
 		return err
 	}
-	if repository.Private == nil || *repository.Private || issue.State != "open" || len(issue.PullRequest) != 0 {
+	if issue.State != "OPEN" || issue.Repository.Visibility != "PUBLIC" {
 		return errors.New("tracking issue must be public and open")
 	}
 	return nil

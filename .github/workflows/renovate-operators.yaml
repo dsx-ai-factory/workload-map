@@ -110,12 +110,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare evidence directory
-        run: |
-          path="$RUNNER_TEMP/operator-evidence-$E2E_UPDATE_GROUP"
-          mkdir -p "$path"
-          echo "E2E_UPDATE_ARTIFACTS=$path" >> "$GITHUB_ENV"
-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: karta/sdk/go.mod
@@ -142,7 +136,6 @@ jobs:
           set -euo pipefail
           source hack/e2e/global.env
           tools="$RUNNER_TEMP/operator-tools"
-          mkdir -p "$tools" "$E2E_UPDATE_ARTIFACTS"
           cd "$tools"
           download_checked() {
             local name=$1 url=$2 suffix=$3 digest
@@ -180,33 +173,22 @@ jobs:
           permission-issues: read
           permission-statuses: write
 
-      - name: Resolve bot identity
-        id: identity
+      - name: Open draft PR and record the update
+        timeout-minutes: 50
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
-          set -euo pipefail
-          if [ -n "$APP_SLUG" ]; then
-            login="${APP_SLUG}[bot]"
-            id=$(gh api "users/$login" --jq .id)
-            echo "author=$login <$id+$login@users.noreply.github.com>" >> "$GITHUB_OUTPUT"
-          else
-            echo 'author=github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Open draft PR, record and commit after validation
-        timeout-minutes: 50
-        env:
-          RENOVATE_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-          RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
-        run: operator-updates run
+          login="${APP_SLUG:-github-actions}[bot]"
+          id=$(gh api "users/$login" --jq .id)
+          export RENOVATE_GIT_AUTHOR="$login <$id+$login@users.noreply.github.com>"
+          RENOVATE_TOKEN="$GH_TOKEN" operator-updates run
 
       - name: Upload recording evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: operator-${{ matrix.operator }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.E2E_UPDATE_ARTIFACTS }}
+          path: ${{ runner.temp }}/operator-evidence
           if-no-files-found: warn
           retention-days: 14

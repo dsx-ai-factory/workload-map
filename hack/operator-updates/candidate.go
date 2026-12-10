@@ -4,8 +4,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -48,73 +48,54 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 	if err != nil {
 		return result, fmt.Errorf("read candidate pins: %w", err)
 	}
-	old, err := parseDefaults(before)
-	if err != nil {
-		return result, fmt.Errorf("read base defaults: %w", err)
-	}
 	updated, err := parseDefaults(after)
 	if err != nil {
 		return result, fmt.Errorf("read candidate defaults: %w", err)
 	}
 	changes := make(map[string]pinChange)
-	keys := maps.Clone(old)
-	maps.Copy(keys, updated)
-	for key := range keys {
-		oldValue, newValue := old[key], updated[key]
-		if oldValue == newValue {
+	lines := strings.Split(string(before), "\n")
+	for i, line := range lines {
+		match := defaultPattern.FindStringSubmatch(line)
+		if match == nil || match[1] != match[2] {
 			continue
 		}
-		if !slices.ContainsFunc(plan.Pins, func(p operatorPin) bool { return p.Variable == key }) {
-			return result, fmt.Errorf("pin %q is outside operator group %q", key, plan.Group)
+		key, old := match[1], match[3]
+		version := updated[key]
+		if _, allowed := plan.Pins[key]; !allowed || old == version {
+			continue
 		}
-		if oldValue == "" || !safeVersion.MatchString(newValue) {
-			return result, fmt.Errorf("invalid candidate version for %q: %q", key, newValue)
+		if !safeVersion.MatchString(version) {
+			return result, fmt.Errorf("invalid candidate version for %s: %q", key, version)
 		}
-		changes[key] = pinChange{Before: oldValue, After: newValue}
+		changes[key] = pinChange{Before: old, After: version}
+		lines[i] = fmt.Sprintf(`%s="${%s:-%s}"`, key, key, version)
+	}
+	if strings.Join(lines, "\n") != string(after) {
+		return result, fmt.Errorf("global.env contains changes other than the selected pins for %s", plan.Group)
 	}
 	if len(changes) == 0 {
 		return result, fmt.Errorf("no changed pins for operator group %q", plan.Group)
 	}
-	expected := defaultPattern.ReplaceAllFunc(before, func(assignment []byte) []byte {
-		key, _, _ := bytes.Cut(assignment, []byte("="))
-		if change, ok := changes[string(key)]; ok {
-			return fmt.Appendf(nil, `%s="${%s:-%s}"`, key, key, change.After)
-		}
-		return assignment
-	})
-	if !bytes.Equal(expected, after) {
-		return result, fmt.Errorf("global.env contains changes other than the selected version pins")
+
+	versions := make(map[string]string)
+	var directories []string
+	if len(plan.Workloads) == 0 {
+		return result, fmt.Errorf("operator group %q has no recording coverage", plan.Group)
 	}
-	versions := make(map[string]string, len(plan.Recordings))
-	directories := make([]string, 0, len(plan.Recordings))
-	for _, recording := range plan.Recordings {
-		values := make([]string, 0, len(recording.VersionVariables))
-		for _, variable := range recording.VersionVariables {
-			value, ok := updated[variable]
-			if !ok {
-				return result, fmt.Errorf("missing recording version pin %q", variable)
-			}
-			values = append(values, value)
+	for _, workload := range plan.Workloads {
+		if !groupPattern.MatchString(workload) || versions[workload] != "" {
+			return result, fmt.Errorf("invalid or duplicate recording workload %q", workload)
 		}
-		version := strings.Join(values, recording.VersionSeparator)
-		if !safeVersion.MatchString(version) {
-			return result, fmt.Errorf("unsafe recording version %q", version)
-		}
-		if !groupPattern.MatchString(recording.Operator) {
-			return result, fmt.Errorf("invalid recording operator %q", recording.Operator)
-		}
-		if _, exists := versions[recording.Operator]; exists {
-			return result, fmt.Errorf("duplicate recording operator %q", recording.Operator)
-		}
-		versions[recording.Operator] = version
-		name := recordingsPath + "/" + recording.Operator + "/" + version
-		if _, err := candidatePath(root, name); err != nil {
+		version, err := recordingVersion(workload, updated)
+		if err != nil {
 			return result, err
 		}
-		directories = append(directories, name)
-	}
-	if len(directories) == 0 {
-		return result, fmt.Errorf("operator group %q has no recording coverage", plan.Group)
+		directory := path.Join(recordingsPath, workload, version)
+		if err := checkRecordingPath(root, directory, true); err != nil {
+			return result, err
+		}
+		versions[workload] = version
+		directories = append(directories, directory)
 	}
 	result = candidate{Base: base, Group: plan.Group, Versions: versions, Directories: directories, Pins: changes, Defaults: updated}
 	_, err = validateCandidateChanges(ctx, root, result, false)
@@ -125,7 +106,7 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 	values := make(map[string]string)
 	for line := range strings.SplitSeq(strings.TrimSpace(installed), "\n") {
 		name, version, ok := strings.Cut(line, "=")
-		if !ok || name == "" || version == "" {
+		if !ok || !groupPattern.MatchString(name) || !safeVersion.MatchString(version) {
 			return fmt.Errorf("invalid installed version entry %q", line)
 		}
 		if _, exists := values[name]; exists {
@@ -135,14 +116,11 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 	}
 	expected := make(map[string]string, len(candidate.Versions))
 	maps.Copy(expected, candidate.Versions)
-	switch plan.Group {
-	case "knative":
+	if plan.Group == "knative" {
 		expected["kourier"] = candidate.Defaults["KOURIER_VERSION"]
-	case "cert-manager", "fake-gpu-operator", "kai-scheduler":
-		if len(plan.Pins) != 1 {
-			return fmt.Errorf("expected one infrastructure pin for %q", plan.Group)
-		}
-		expected[plan.Group] = candidate.Defaults[plan.Pins[0].Variable]
+	}
+	if _, infrastructure := infrastructureWorkloads[plan.Group]; infrastructure {
+		expected[plan.Group] = candidate.Defaults[versionVariable(plan.Group)]
 	}
 	for operator, version := range expected {
 		if version == "" || values[operator] != version {
@@ -155,7 +133,7 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 func candidateFiles(root string, candidate candidate) ([]string, error) {
 	var result []string
 	for _, directory := range candidate.Directories {
-		if _, err := candidatePath(root, directory); err != nil {
+		if err := checkRecordingPath(root, directory, true); err != nil {
 			return nil, err
 		}
 		entries, err := fs.Glob(os.DirFS(root), directory+"/*/*.yaml")
@@ -166,7 +144,7 @@ func candidateFiles(root string, candidate candidate) ([]string, error) {
 			return nil, fmt.Errorf("no generated recordings in %s", directory)
 		}
 		for _, name := range entries {
-			if _, err := checkCandidateFile(root, name); err != nil {
+			if err := checkRecordingPath(root, name, false); err != nil {
 				return nil, err
 			}
 		}
@@ -176,44 +154,33 @@ func candidateFiles(root string, candidate candidate) ([]string, error) {
 	return result, nil
 }
 
-// A missing path is valid while preparing a new recording directory.
-func candidatePath(root, name string) (fs.FileInfo, error) {
+// A selected directory may be new. Existing files and parents must not be symlinks.
+func checkRecordingPath(root, name string, directory bool) error {
 	if !filepath.IsLocal(name) {
-		return nil, fmt.Errorf("unsafe candidate path %q", name)
-	}
-	path, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, fmt.Errorf("resolve candidate root: %w", err)
+		return fmt.Errorf("unsafe candidate path %q", name)
 	}
 	var info fs.FileInfo
 	for part := range strings.SplitSeq(filepath.Clean(name), string(filepath.Separator)) {
-		path = filepath.Join(path, part)
-		info, err = os.Lstat(path)
-		if os.IsNotExist(err) {
-			return nil, nil
+		root = filepath.Join(root, part)
+		var err error
+		info, err = os.Lstat(root)
+		if directory && os.IsNotExist(err) {
+			return nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("inspect candidate path: %w", err)
+			return fmt.Errorf("inspect changed file %s: %w", name, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("candidate path contains a symlink: %s", name)
+			return fmt.Errorf("candidate path contains a symlink: %s", name)
 		}
 	}
-	return info, nil
-}
-
-func checkCandidateFile(root, name string) (missing bool, err error) {
-	info, err := candidatePath(root, name)
-	if err != nil {
-		return false, err
+	if directory && !info.IsDir() {
+		return fmt.Errorf("expected a recording directory: %s", name)
 	}
-	if info == nil {
-		return true, fmt.Errorf("inspect changed file %s: %w", name, fs.ErrNotExist)
+	if !directory && (!info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0) {
+		return fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&^0o644 != 0 {
-		return false, fmt.Errorf("candidate must contain regular, non-executable files: %s", name)
-	}
-	return false, nil
+	return nil
 }
 
 func (c candidate) allowsRecording(name string) bool {
@@ -221,28 +188,6 @@ func (c candidate) allowsRecording(name string) bool {
 	flow, yaml := strings.CutSuffix(path.Base(name), ".yaml")
 	return yaml && groupPattern.MatchString(flow) && groupPattern.MatchString(path.Base(catalog)) &&
 		slices.Contains(c.Directories, path.Dir(catalog))
-}
-
-func addRecordingHeaders(root string, candidate candidate) error {
-	files, err := candidateFiles(root, candidate)
-	if err != nil {
-		return err
-	}
-	const header = "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 NVIDIA Corporation\n\n"
-	for _, name := range files {
-		path := filepath.Join(root, name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read recording header: %w", err)
-		}
-		if bytes.HasPrefix(data, []byte("# SPDX-License-Identifier:")) {
-			continue
-		}
-		if err := os.WriteFile(path, append([]byte(header), data...), 0o644); err != nil {
-			return fmt.Errorf("write recording header: %w", err)
-		}
-	}
-	return nil
 }
 
 func validateCandidateChanges(ctx context.Context, root string, candidate candidate, afterRecording bool) ([]string, error) {
@@ -257,7 +202,7 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 		if err != nil {
 			return nil, err
 		}
-		for name := range strings.SplitSeq(strings.TrimSuffix(string(changed), "\x00"), "\x00") {
+		for name := range strings.SplitSeq(string(changed), "\x00") {
 			if name == "" {
 				continue
 			}
@@ -265,8 +210,8 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 			if !allowedPin && !candidate.allowsRecording(name) {
 				return nil, fmt.Errorf("unexpected changed file: %s", name)
 			}
-			missing, err := checkCandidateFile(root, name)
-			if afterRecording && args[0] == "diff" && missing {
+			err := checkRecordingPath(root, name, false)
+			if afterRecording && args[0] == "diff" && errors.Is(err, fs.ErrNotExist) {
 				deleted = append(deleted, name)
 			} else if err != nil {
 				return nil, err

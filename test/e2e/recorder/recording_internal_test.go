@@ -4,6 +4,7 @@
 package recorder
 
 import (
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -48,6 +49,9 @@ var _ = Describe("Recording", func() {
 
 		path := filepath.Join(GinkgoT().TempDir(), "op", "v1", "batch-job-v1", "resumed.yaml")
 		Expect(writeRecording(path, rec)).To(Succeed())
+		data, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(HavePrefix("# SPDX-License-Identifier: Apache-2.0\n"))
 		got, err := loadRecording(path)
 		Expect(err).NotTo(HaveOccurred())
 

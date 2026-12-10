@@ -7,8 +7,10 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,232 +84,155 @@ func (fixture *verificationFixture) addOrigin() string {
 	return remote
 }
 
+func examplePlan() updatePlan {
+	return updatePlan{Group: "example", Branch: "renovate-operators/example/update", WebhookMode: "auto",
+		Pins: map[string]string{"EXAMPLE_VERSION": "v0.1.0"}, Workloads: []string{"example"}}
+}
+
 func candidateFixture(t *testing.T) (*verificationFixture, updatePlan) {
 	t.Helper()
-	fixture := newVerificationFixture(t)
-	fixture.write(pinsPath, verificationAfter)
-	fixture.commit()
-	return fixture, updatePlan{Group: "example", Pins: []operatorPin{{Variable: "EXAMPLE_VERSION"}}, Workloads: []string{"example"}, Recordings: []recordingPlan{{Operator: "example", VersionVariables: []string{"EXAMPLE_VERSION"}}}}
+	f := newVerificationFixture(t)
+	f.write(pinsPath, verificationAfter)
+	f.commit()
+	return f, examplePlan()
 }
 
-func TestPrepareCandidate(t *testing.T) {
-	fixture, plan := candidateFixture(t)
-	actual := fixture.prepare(plan)
-	want := candidate{Base: fixture.base, Group: "example", Versions: map[string]string{"example": "v0.2.0"}, Directories: []string{recordingsPath + "/example/v0.2.0"}, Pins: map[string]pinChange{"EXAMPLE_VERSION": {Before: "v0.1.0", After: "v0.2.0"}}, Defaults: map[string]string{"EXAMPLE_VERSION": "v0.2.0"}}
-	if !reflect.DeepEqual(actual, want) {
-		t.Fatalf("prepareCandidate() = %#v, want %#v", actual, want)
+func TestCandidatePins(t *testing.T) {
+	f := newVerificationFixture(t)
+	plan := examplePlan()
+	comment := "# " + verificationBefore
+	f.write(pinsPath, comment+verificationBefore)
+	f.base = f.commit()
+	f.write(pinsPath, comment+verificationAfter)
+	f.write(verificationRecording, verificationBytes)
+	f.commit()
+	dir := path.Dir(path.Dir(verificationRecording))
+	want := candidate{Base: f.base, Group: "example", Versions: map[string]string{"example": "v0.2.0"}, Directories: []string{dir},
+		Pins: map[string]pinChange{"EXAMPLE_VERSION": {"v0.1.0", "v0.2.0"}}, Defaults: map[string]string{"EXAMPLE_VERSION": "v0.2.0"}}
+	if got := f.prepare(plan); !reflect.DeepEqual(got, want) {
+		t.Fatalf("candidate = %#v, want %#v", got, want)
 	}
-}
-
-func TestPrepareCandidatePreservesCommentedAssignment(t *testing.T) {
-	fixture, plan := candidateFixture(t)
-	fixture.write(pinsPath, "# "+verificationBefore+verificationBefore)
-	fixture.base = fixture.commit()
-	fixture.write(pinsPath, "# "+verificationBefore+verificationAfter)
-	fixture.prepare(plan)
-	fixture.write(pinsPath, "# "+verificationAfter+verificationAfter)
-	if _, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base); err == nil || !strings.Contains(err.Error(), "other than") {
-		t.Fatalf("prepareCandidate(changed comment) = %v", err)
-	}
-}
-
-func TestPrepareCandidateErrors(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		change func(*verificationFixture, *updatePlan)
-		want   string
-	}{
-		{"staleBase", func(f *verificationFixture, _ *updatePlan) { f.base = strings.Repeat("0", 40) }, "git show"},
-		{"wrongGroup", func(_ *verificationFixture, p *updatePlan) { p.Pins = []operatorPin{{Variable: "OTHER_VERSION"}} }, "outside operator group"},
-		{"extraEnvEdit", func(f *verificationFixture, _ *updatePlan) { f.write(pinsPath, verificationAfter+"# extra\n") }, "other than"},
-		{"untracked", func(f *verificationFixture, _ *updatePlan) { f.write("unexpected.go", "package main") }, "unexpected changed"},
-		{"noChange", func(f *verificationFixture, _ *updatePlan) { f.write(pinsPath, verificationBefore) }, "no changed pins"},
-		{"unsafeVersion", func(f *verificationFixture, _ *updatePlan) {
-			f.write(pinsPath, strings.Replace(verificationAfter, "v0.2.0", "../../outside", 1))
-		}, "invalid candidate version"},
-		{"noCoverage", func(_ *verificationFixture, p *updatePlan) { p.Recordings = nil }, "no recording coverage"},
-		{"missingVersion", func(_ *verificationFixture, p *updatePlan) {
-			p.Recordings[0].VersionVariables = []string{"MISSING_VERSION"}
-		}, "missing recording version"},
-		{"duplicateOperator", func(_ *verificationFixture, p *updatePlan) { p.Recordings = append(p.Recordings, p.Recordings[0]) }, "duplicate recording operator"},
-		{"symlink", func(f *verificationFixture, _ *updatePlan) {
-			path := filepath.Join(f.root, recordingsPath, "example", "v0.2.0")
-			requireNoError(f.t, os.Symlink(filepath.Dir(f.root), path))
-		}, "symlink"},
+	for _, tc := range []struct{ name, data, want string }{
+		{"comment", "# " + verificationAfter + verificationAfter, "other than"},
+		{"extra", comment + verificationAfter + "# extra\n", "other than"},
+		{"same", comment + verificationBefore, "no changed pins"},
+		{"unsafe", comment + strings.Replace(verificationAfter, "v0.2.0", "../other", 1), "invalid candidate version"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture, plan := candidateFixture(t)
-			test.change(fixture, &plan)
-			_, err := prepareCandidate(t.Context(), fixture.root, plan, fixture.base)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("prepareCandidate() = %v, want error containing %q", err, test.want)
+		t.Run(tc.name, func(t *testing.T) {
+			f.write(pinsPath, tc.data)
+			_, err := prepareCandidate(t.Context(), f.root, plan, f.base)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("prepareCandidate() = %v, want %q", err, tc.want)
 			}
 		})
 	}
+	f.write(pinsPath, comment+verificationAfter)
+	plan.Pins = nil
+	if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil {
+		t.Fatal("accepted another group's pin")
+	}
 }
 
-func TestVerifyInstalled(t *testing.T) {
-	for _, test := range []struct {
-		name      string
+func TestCandidateRecordingScopes(t *testing.T) {
+	f, plan := candidateFixture(t)
+	for _, workloads := range [][]string{nil, {"missing"}, {"example", "example"}, {"../example"}} {
+		plan.Workloads = workloads
+		if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil {
+			t.Errorf("accepted invalid recording scope %v", workloads)
+		}
+	}
+}
+
+func TestInstalledVersions(t *testing.T) {
+	for _, tc := range []struct {
+		group     string
 		candidate candidate
-		plan      updatePlan
-		content   string
+		installed string
 	}{
-		{"nilVersions", candidate{Defaults: map[string]string{"KOURIER_VERSION": "knative-v1.16.0"}}, updatePlan{Group: "knative"}, "kourier=knative-v1.16.0\n"},
-		{"workload", candidate{Versions: map[string]string{"jobset": "v0.13.0"}}, updatePlan{Group: "jobset"}, "jobset=v0.13.0\n"},
-		{"composite", candidate{Versions: map[string]string{"kubeflow": "v1.9.0+mpiv0.8.2"}}, updatePlan{Group: "kubeflow"}, "kubeflow=v1.9.0+mpiv0.8.2\n"},
-		{"kourier", candidate{Versions: map[string]string{"knative": "knative-v1.15.2"}, Defaults: map[string]string{"KOURIER_VERSION": "knative-v1.16.0"}}, updatePlan{Group: "knative"}, "knative=knative-v1.15.2\nkourier=knative-v1.16.0\n"},
-		{"infrastructure", candidate{Versions: map[string]string{"grove": "v0.1.0-alpha.10"}, Defaults: map[string]string{"FAKE_GPU_VERSION": "0.0.72"}}, updatePlan{Group: "fake-gpu-operator", Pins: []operatorPin{{Variable: "FAKE_GPU_VERSION"}}}, "grove=v0.1.0-alpha.10\nfake-gpu-operator=0.0.72\n"},
+		{"jobset", candidate{Versions: map[string]string{"jobset": "v0.13.0"}}, "jobset=v0.13.0"},
+		{"kubeflow", candidate{Versions: map[string]string{"kubeflow": "v1.9.0+mpiv0.8.2"}}, "kubeflow=v1.9.0+mpiv0.8.2"},
+		{"knative", candidate{Versions: map[string]string{"knative": "v1"}, Defaults: map[string]string{"KOURIER_VERSION": "v2"}}, "knative=v1\nkourier=v2"},
+		{"fake-gpu-operator", candidate{Versions: map[string]string{"grove": "v1"}, Defaults: map[string]string{"FAKE_GPU_VERSION": "v2"}}, "grove=v1\nfake-gpu-operator=v2"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			original := maps.Clone(test.candidate.Versions)
-			if err := verifyInstalled(test.candidate, test.plan, test.content); err != nil {
-				t.Fatalf("verifyInstalled() = %v, want nil", err)
+		t.Run(tc.group, func(t *testing.T) {
+			original := maps.Clone(tc.candidate.Versions)
+			plan := updatePlan{Group: tc.group}
+			requireNoError(t, verifyInstalled(tc.candidate, plan, tc.installed))
+			for _, bad := range []string{"", tc.installed + "-wrong", tc.installed + "\n" + tc.installed, tc.installed + "\nmalformed", tc.installed + "\nextra=../outside"} {
+				if err := verifyInstalled(tc.candidate, plan, bad); err == nil {
+					t.Errorf("accepted installed versions %q", bad)
+				}
 			}
-			if !reflect.DeepEqual(test.candidate.Versions, original) {
-				t.Fatalf("candidate versions changed: got %v, want %v", test.candidate.Versions, original)
-			}
-		})
-	}
-}
-
-func TestVerifyInstalledErrors(t *testing.T) {
-	value := candidate{Versions: map[string]string{"knative": "knative-v1.15.2"}, Defaults: map[string]string{"KOURIER_VERSION": "knative-v1.16.0"}}
-	for _, test := range []struct{ name, content, want string }{
-		{"fallback", "knative=v1.34.0\nkourier=knative-v1.16.0\n", "installed version"},
-		{"missingKourier", "knative=knative-v1.15.2\n", "kourier"},
-		{"duplicate", "knative=knative-v1.15.2\nknative=knative-v1.15.2\n", "duplicate"},
-		{"malformed", "not an entry\n", "invalid installed"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := verifyInstalled(value, updatePlan{Group: "knative"}, test.content)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("verifyInstalled() = %v, want error containing %q", err, test.want)
+			if !maps.Equal(tc.candidate.Versions, original) {
+				t.Fatalf("verification modified expected recording versions: %v", tc.candidate.Versions)
 			}
 		})
 	}
 }
 
-func TestCandidateArtifacts(t *testing.T) {
-	fixture, plan := candidateFixture(t)
-	value := fixture.prepare(plan)
-	fixture.write(verificationRecording, verificationBytes)
-	files, err := candidateFiles(fixture.root, value)
-	requireNoError(t, err)
-	if want := []string{verificationRecording}; !reflect.DeepEqual(files, want) {
-		t.Fatalf("candidateFiles() = %v, want %v", files, want)
-	}
-	requireNoError(t, addRecordingHeaders(fixture.root, value))
-	data, err := os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-	requireNoError(t, err)
-	if !strings.HasPrefix(string(data), "# SPDX-License-Identifier: Apache-2.0\n") {
-		t.Fatalf("addRecordingHeaders() produced no SPDX header")
-	}
-	requireNoError(t, addRecordingHeaders(fixture.root, value))
-	again, err := os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-	requireNoError(t, err)
-	if string(data) != string(again) {
-		t.Fatal("addRecordingHeaders() is not idempotent")
-	}
-	_, err = validateCandidateChanges(t.Context(), fixture.root, value, false)
-	requireNoError(t, err)
-	fixture.write(pinsPath, verificationBefore)
-	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, true); err == nil || !strings.Contains(err.Error(), pinsPath) {
-		t.Fatalf("recording changed version pins: got %v, want path error", err)
-	}
-	fixture.write("unexpected", "unrelated")
-	if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err == nil || !strings.Contains(err.Error(), "unexpected changed") {
-		t.Fatalf("validateCandidateChanges(extra file) = %v, want rejection", err)
-	}
-}
-
-func TestVerifiedRecordingRejectsOtherDeletions(t *testing.T) {
-	for _, name := range []string{pinsPath, verificationExisting} {
-		t.Run(name, func(t *testing.T) {
-			fixture, plan := candidateFixture(t)
-			c := fixture.prepare(plan)
-			requireNoError(t, os.Remove(filepath.Join(fixture.root, name)))
-			if _, err := validateCandidateChanges(t.Context(), fixture.root, c, true); err == nil || !strings.Contains(err.Error(), name) {
-				t.Fatalf("deleting %s after recording: got %v, want path error", name, err)
-			}
-		})
-	}
-}
-
-func TestCandidateFilesErrors(t *testing.T) {
-	fixture, plan := candidateFixture(t)
-	value := fixture.prepare(plan)
-	if _, err := candidateFiles(fixture.root, value); err == nil {
-		t.Fatal("candidateFiles() accepted missing recordings")
-	}
-	fixture.write(verificationRecording, verificationBytes)
-	path := filepath.Join(fixture.root, verificationRecording)
-	requireNoError(t, os.Remove(path))
-	requireNoError(t, os.Symlink(filepath.Join(fixture.root, verificationExisting), path))
-	if _, err := candidateFiles(fixture.root, value); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("candidateFiles(symlink) = %v, want rejection", err)
-	}
-}
-
-func TestCandidatePathRejectsEscapes(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
-	requireNoError(t, os.Symlink(outside, filepath.Join(root, "recordings")))
-	for _, path := range []string{"../outside", outside, "recordings/version/kind/running.yaml"} {
-		t.Run(path, func(t *testing.T) {
-			if _, err := candidatePath(root, path); err == nil {
-				t.Fatalf("candidatePath(%q) accepted a path outside the checkout", path)
-			}
-		})
-	}
-}
-
-func TestPrepareCandidateWithRecordings(t *testing.T) {
-	fixture, plan := candidateFixture(t)
-	fixture.write(verificationRecording, verificationBytes)
-	fixture.commit()
-	fixture.prepare(plan)
-}
-
-func TestValidateCandidateChangesErrors(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		change func(*verificationFixture)
-		want   string
+func TestRecordingFileScope(t *testing.T) {
+	for _, tc := range []struct {
+		file, change string
+		after        bool
 	}{
-		{"unrelatedCommit", func(f *verificationFixture) {
-			f.write("Makefile", "unrelated")
-			f.commit()
-		}, "unexpected changed"},
-		{"otherVersion", func(f *verificationFixture) {
-			f.write(verificationExisting, "changed old recording")
-		}, "unexpected changed"},
-		{"nestedFile", func(f *verificationFixture) {
-			f.write(strings.Replace(verificationRecording, "running.yaml", "extra/running.yaml", 1), verificationBytes)
-		}, "unexpected changed"},
-		{"executable", func(f *verificationFixture) {
-			requireNoError(f.t, os.Chmod(filepath.Join(f.root, verificationRecording), 0o755))
-		}, "non-executable"},
-		{"deletedFile", func(f *verificationFixture) {
-			f.base = f.commit()
-			requireNoError(f.t, os.Remove(filepath.Join(f.root, verificationRecording)))
-		}, "inspect changed file"},
-		{"symlinkDirectory", func(f *verificationFixture) {
-			directory := filepath.Dir(filepath.Join(f.root, verificationRecording))
-			outside := f.t.TempDir()
-			requireNoError(f.t, os.Rename(directory, filepath.Join(outside, "files")))
-			requireNoError(f.t, os.Symlink(filepath.Join(outside, "files"), directory))
-		}, "unexpected changed"},
+		{"Makefile", "commit", false}, {"untracked.go", "write", false}, {verificationExisting, "write", false},
+		{verificationRecording + "/nested.yaml", "write", false}, {verificationRecording, "executable", false},
+		{verificationRecording, "delete", false}, {verificationRecording, "symlink", false},
+		{pinsPath, "write", true}, {pinsPath, "delete", true}, {verificationExisting, "delete", true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture, plan := candidateFixture(t)
-			value := fixture.prepare(plan)
-			fixture.write(verificationRecording, verificationBytes)
-			test.change(fixture)
-			value.Base = fixture.base
-			if _, err := validateCandidateChanges(t.Context(), fixture.root, value, false); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("validateCandidateChanges() = %v, want %q", err, test.want)
+		t.Run(tc.change+"/"+tc.file, func(t *testing.T) {
+			f, plan := candidateFixture(t)
+			value := f.prepare(plan)
+			file := filepath.Join(f.root, tc.file)
+			f.write(tc.file, "changed by recording")
+			switch tc.change {
+			case "commit":
+				f.commit()
+			case "executable":
+				requireNoError(t, os.Chmod(file, 0o755))
+			case "delete":
+				value.Base = f.commit()
+				requireNoError(t, os.Remove(file))
+			case "symlink":
+				requireNoError(t, os.Remove(file))
+				requireNoError(t, os.Symlink(f.root, file))
+			}
+			if _, err := validateCandidateChanges(t.Context(), f.root, value, tc.after); err == nil {
+				t.Fatalf("accepted %s of %s", tc.change, tc.file)
 			}
 		})
+	}
+}
+
+func TestCandidateFiles(t *testing.T) {
+	f, plan := candidateFixture(t)
+	value := f.prepare(plan)
+	if _, err := candidateFiles(f.root, value); err == nil {
+		t.Fatal("accepted empty recording directory")
+	}
+	f.write(verificationRecording, verificationBytes)
+	files, err := candidateFiles(f.root, value)
+	requireNoError(t, err)
+	if !slices.Equal(files, []string{verificationRecording}) {
+		t.Fatalf("recording paths = %v", files)
+	}
+	catalog := filepath.Dir(filepath.Join(f.root, verificationRecording))
+	outside := filepath.Join(t.TempDir(), "catalog")
+	requireNoError(t, os.Rename(catalog, outside))
+	requireNoError(t, os.Symlink(outside, catalog))
+	if _, err := candidateFiles(f.root, value); err == nil {
+		t.Fatal("accepted symlinked recording directory")
+	}
+	operator := filepath.Join(f.root, recordingsPath, "example")
+	moved := filepath.Join(t.TempDir(), "operator")
+	requireNoError(t, os.Rename(operator, moved))
+	requireNoError(t, os.Symlink(moved, operator))
+	if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("candidate with symlinked operator directory = %v", err)
+	}
+	for _, name := range []string{"../outside", outside, verificationRecording} {
+		if err := checkRecordingPath(f.root, name, false); err == nil {
+			t.Errorf("accepted unsafe path %s", name)
+		}
 	}
 }

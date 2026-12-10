@@ -195,8 +195,8 @@ lint-lib: golangci-lint ## Lint the library module (set VERBOSE=1 for -v)
 .PHONY: test-lib
 test-lib: lib-generate-mocks ## Run the library tests, plus the offline e2e recorder and predicate tests
 	cd karta/sdk && go test ./...
-	cd test/e2e && go test ./recorder/... ./cmd/verify-operator-update/...
-	cd test/e2e && go test -run '^TestPredicates' ./flows/
+	cd test/e2e && go test ./recorder/...
+	cd test/e2e && go test -run '^Test(Predicates|RecordingAudit)' ./flows/
 
 # The library is the one published module, so a replace in it would break every
 # consumer's `go get`. The other modules carry one on purpose.
@@ -920,7 +920,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_JUNIT_REPORT),-args $(if $(E2E_JUNIT_REPORT),-ginkgo.junit-report="$(E2E_JUNIT_REPORT)") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_JUNIT_REPORT),-args $(if $(E2E_JUNIT_REPORT),-ginkgo.junit-report="$(E2E_JUNIT_REPORT)") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)

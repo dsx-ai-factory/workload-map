@@ -18,29 +18,11 @@ import (
 
 type updatePlan struct {
 	Group       string            `json:"group"`
-	Pins        []operatorPin     `json:"pins"`
+	Pins        map[string]string `json:"pins"`
 	Workloads   []string          `json:"workloads"`
-	Recordings  []recordingPlan   `json:"recordings"`
 	WebhookMode string            `json:"webhookMode"`
 	Branch      string            `json:"branch"`
-	Defaults    map[string]string `json:"defaults"`
-}
-
-type operatorPin struct {
-	Name         string   `json:"name"`
-	Variable     string   `json:"variable"`
-	CurrentValue string   `json:"currentValue"`
-	Repository   string   `json:"repository"`
-	Prefix       string   `json:"prefix"`
-	Channel      string   `json:"channel"`
-	Note         string   `json:"note"`
-	ExcludedTags []string `json:"excludedTags"`
-}
-
-type recordingPlan struct {
-	Operator         string   `json:"operator"`
-	VersionVariables []string `json:"versionVariables"`
-	VersionSeparator string   `json:"versionSeparator"`
+	policy      options
 }
 
 var groups = []string{
@@ -71,6 +53,25 @@ func versionVariable(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_VERSION"
 }
 
+func recordingVersion(workload string, defaults map[string]string) (string, error) {
+	variables := []string{versionVariable(workload)}
+	if workload == "kubeflow" {
+		variables = append(variables, "MPI_OPERATOR_VERSION")
+	}
+	var parts []string
+	for _, variable := range variables {
+		v := defaults[variable]
+		if v == "" {
+			return "", fmt.Errorf("missing recording version pin %q", variable)
+		}
+		if !safeVersion.MatchString(v) {
+			return "", fmt.Errorf("unsafe recording version %q", v)
+		}
+		parts = append(parts, v)
+	}
+	return strings.Join(parts, "+mpi"), nil
+}
+
 func operatorGroups(group string) ([]string, error) {
 	if group == "all" {
 		return slices.Clone(groups), nil
@@ -93,22 +94,17 @@ func makePlan(ctx context.Context, root, group, baseBranch string) (updatePlan, 
 	if err != nil {
 		return updatePlan{}, err
 	}
-	pins, err := capturePolicies(ctx, root, group, defaults)
+	policy, err := capturePolicies(ctx, root, group, defaults)
+	if err != nil {
+		return updatePlan{}, err
+	}
+	pins, err := checkedPins(group, defaults, policy)
 	if err != nil {
 		return updatePlan{}, err
 	}
 	workloads := slices.Clone(infrastructureWorkloads[group])
 	if len(workloads) == 0 {
 		workloads = []string{group}
-	}
-	var recordings []recordingPlan
-	for _, name := range workloads {
-		recording := recordingPlan{Operator: name, VersionVariables: []string{versionVariable(name)}}
-		if name == "kubeflow" {
-			recording.VersionVariables = append(recording.VersionVariables, versionVariable(companionPins[name]))
-			recording.VersionSeparator = "+mpi"
-		}
-		recordings = append(recordings, recording)
 	}
 	webhookMode := "auto"
 	if group == "cert-manager" {
@@ -120,8 +116,8 @@ func makePlan(ctx context.Context, root, group, baseBranch string) (updatePlan, 
 		suffix = fmt.Sprintf("%x/", digest[:4])
 	}
 	return updatePlan{
-		Group: group, Pins: pins, Workloads: workloads, Recordings: recordings,
-		WebhookMode: webhookMode, Branch: "renovate-operators/" + group + "/" + suffix + "update", Defaults: defaults,
+		Group: group, Pins: pins, Workloads: workloads, policy: policy,
+		WebhookMode: webhookMode, Branch: "renovate-operators/" + group + "/" + suffix + "update",
 	}, nil
 }
 
@@ -140,7 +136,7 @@ func parseDefaults(data []byte) (map[string]string, error) {
 	return defaults, nil
 }
 
-func capturePolicies(ctx context.Context, root, group string, defaults map[string]string) ([]operatorPin, error) {
+func capturePolicies(ctx context.Context, root, group string, defaults map[string]string) (options, error) {
 	directory := "operators"
 	if len(infrastructureWorkloads[group]) != 0 {
 		directory = "infra"
@@ -153,20 +149,16 @@ func capturePolicies(ctx context.Context, root, group string, defaults map[strin
 	cmd.Env = environmentList(env)
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("capture %s release policy: %w", group, err)
+		return options{}, fmt.Errorf("capture %s release policy: %w", group, err)
 	}
 	args, ok := strings.CutSuffix(string(output), "\x00")
 	if !ok {
-		return nil, fmt.Errorf("invalid %s release policy output", group)
+		return options{}, fmt.Errorf("invalid %s release policy output", group)
 	}
-	return parsePolicies(group, defaults, strings.Split(args, "\x00"))
+	return parseArgs(strings.Split(args, "\x00"))
 }
 
-func parsePolicies(group string, defaults map[string]string, args []string) ([]operatorPin, error) {
-	policy, err := parseArgs(args)
-	if err != nil {
-		return nil, err
-	}
+func checkedPins(group string, defaults map[string]string, policy options) (map[string]string, error) {
 	if policy.help || policy.noHeader || policy.includePrereleases || policy.failOnUpdate {
 		return nil, fmt.Errorf("unexpected checker flags in %s release policy", group)
 	}
@@ -174,7 +166,7 @@ func parsePolicies(group string, defaults map[string]string, args []string) ([]o
 	if extra := companionPins[group]; extra != "" {
 		expected[extra] = true
 	}
-	var pins []operatorPin
+	pins := make(map[string]string, len(expected))
 	for _, op := range policy.operators {
 		if !expected[op.name] || (op.channel != "stable" && op.channel != "alpha") {
 			return nil, fmt.Errorf("unmapped or duplicate release policy for %s", op.name)
@@ -184,10 +176,7 @@ func parsePolicies(group string, defaults map[string]string, args []string) ([]o
 			return nil, fmt.Errorf("release policy for %s differs from its %s default", op.name, variable)
 		}
 		delete(expected, op.name)
-		pins = append(pins, operatorPin{
-			Name: op.name, Variable: variable, CurrentValue: op.pinned, Repository: op.repository,
-			Prefix: op.prefix, Channel: op.channel, Note: op.note, ExcludedTags: append([]string{}, policy.excludedTags...),
-		})
+		pins[variable] = op.pinned
 	}
 	if len(expected) != 0 {
 		return nil, fmt.Errorf("incomplete release policy for %s", group)
@@ -210,42 +199,43 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 	managers := make([]map[string]any, 0, len(plan.Pins))
 	rules := []map[string]any{}
 	ignoreUnstable := true
-	for _, pin := range plan.Pins {
+	for _, op := range plan.policy.operators {
+		variable := versionVariable(op.name)
 		const buildMetadata = `(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
 		release := `[0-9]+\.[0-9]+\.[0-9]+`
 		version := release + `(?:-[0-9A-Za-z.-]+)?` + buildMetadata
 		versioning := "semver"
-		if pin.Channel == "alpha" {
+		if op.channel == "alpha" {
 			release += `(?:-alpha\.[0-9]+)?`
 			// Grove promotes alpha.N-rcM to alpha.N. Maven orders that promotion
 			// correctly; SemVer ranks the RC above the promoted alpha.
 			versioning = "maven"
 			ignoreUnstable = false
 		}
-		pinPrefix := regexp.QuoteMeta(pinPrefixPattern.FindString(pin.CurrentValue))
+		pinPrefix := regexp.QuoteMeta(pinPrefixPattern.FindString(op.pinned))
 		managers = append(managers, map[string]any{
 			"customType":             "regex",
 			"managerFilePatterns":    []string{`/^hack\/e2e\/global\.env$/`},
-			"matchStrings":           []string{`(?:^|\n)` + pin.Variable + `="\$\{` + pin.Variable + `:-` + pinPrefix + `(?<currentValue>` + version + `)\}"`},
-			"depNameTemplate":        pin.Repository,
+			"matchStrings":           []string{`(?:^|\n)` + variable + `="\$\{` + variable + `:-` + pinPrefix + `(?<currentValue>` + version + `)\}"`},
+			"depNameTemplate":        op.repository,
 			"datasourceTemplate":     "github-tags",
 			"versioningTemplate":     versioning,
-			"extractVersionTemplate": `^` + regexp.QuoteMeta(pin.Prefix) + `(?<version>` + release + buildMetadata + `)$`,
+			"extractVersionTemplate": `^` + regexp.QuoteMeta(op.prefix) + `(?<version>` + release + buildMetadata + `)$`,
 			"depTypeTemplate":        "e2e-operator",
 		})
-		if pin.Name == "kubeflow" {
-			rules = append(rules, map[string]any{"matchPackageNames": []string{pin.Repository}, "allowedVersions": "<2.0.0"})
+		if op.name == "kubeflow" {
+			rules = append(rules, map[string]any{"matchPackageNames": []string{op.repository}, "allowedVersions": "<2.0.0"})
 		}
-		if len(pin.ExcludedTags) > 0 {
-			excluded := make([]string, 0, len(pin.ExcludedTags))
-			for _, tag := range pin.ExcludedTags {
-				version, ok := strings.CutPrefix(tag, pin.Prefix)
+		if len(plan.policy.excludedTags) > 0 {
+			excluded := make([]string, 0, len(plan.policy.excludedTags))
+			for _, tag := range plan.policy.excludedTags {
+				version, ok := strings.CutPrefix(tag, op.prefix)
 				if !ok {
-					return nil, fmt.Errorf("excluded tag %q does not use prefix %q", tag, pin.Prefix)
+					return nil, fmt.Errorf("excluded tag %q does not use prefix %q", tag, op.prefix)
 				}
 				excluded = append(excluded, regexp.QuoteMeta(version))
 			}
-			rules = append(rules, map[string]any{"matchPackageNames": []string{pin.Repository}, "allowedVersions": "!/^(" + strings.Join(excluded, "|") + ")$/"})
+			rules = append(rules, map[string]any{"matchPackageNames": []string{op.repository}, "allowedVersions": "!/^(" + strings.Join(excluded, "|") + ")$/"})
 		}
 	}
 	return map[string]any{

@@ -7,100 +7,66 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 )
 
 func TestVerifyTrackingIssue(t *testing.T) {
-	for _, test := range []struct {
-		name, url, repository, issue string
-		wantError                    bool
+	const url = "https://github.com/example/repo/issues/1"
+	installTestCommands(t, map[string]string{"gh": "#!/bin/sh\nprintf '%s' \"$TEST_ISSUE\"\n"})
+	for _, tc := range []struct {
+		url, issue string
+		valid      bool
 	}{
-		{"openPublic", "https://github.com/example/repo/issues/1", `{"private":false}`, `{"state":"open"}`, false},
-		{"private", "https://github.com/example/repo/issues/1", `{"private":true}`, `{"state":"open"}`, true},
-		{"closed", "https://github.com/example/repo/issues/1", `{"private":false}`, `{"state":"closed"}`, true},
-		{"pullRequest", "https://github.com/example/repo/issues/1", `{"private":false}`, `{"state":"open","pull_request":{}}`, true},
-		{"missingVisibility", "https://github.com/example/repo/issues/1", `{}`, `{"state":"open"}`, true},
-		{"malformedResponse", "https://github.com/example/repo/issues/1", `invalid`, `{"state":"open"}`, true},
-		{"invalidURL", "https://example.com/issues/1", `{"private":false}`, `{"state":"open"}`, true},
+		{url, `{"state":"OPEN","repository":{"visibility":"PUBLIC"}}`, true},
+		{url, `{"state":"CLOSED","repository":{"visibility":"PUBLIC"}}`, false},
+		{url, `{"state":"OPEN","repository":{"visibility":"PRIVATE"}}`, false},
+		{url, `{}`, false}, // A URL for a pull request has no Issue fields.
+		{url, `invalid`, false},
+		{"https://example.com/issues/1", `{"state":"OPEN","repository":{"visibility":"PUBLIC"}}`, false},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			installTestCommands(t, map[string]string{"gh": `#!/bin/sh
-set -eu
-case "$2" in
-  repos/example/repo) printf '%s\n' "$TEST_REPOSITORY" ;;
-  repos/example/repo/issues/1) printf '%s\n' "$TEST_ISSUE" ;;
-  *) exit 2 ;;
-esac
-`})
-			t.Setenv("TEST_REPOSITORY", test.repository)
-			t.Setenv("TEST_ISSUE", test.issue)
-			commands := executor{env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
-			err := verifyTrackingIssue(t.Context(), test.url, commands)
-			if (err != nil) != test.wantError {
-				t.Fatalf("verifyTrackingIssue() = %v, want error %v", err, test.wantError)
-			}
-		})
+		t.Setenv("TEST_ISSUE", tc.issue)
+		if err := verifyTrackingIssue(t.Context(), tc.url, executor{env: os.Environ()}); (err == nil) != tc.valid {
+			t.Errorf("verifyTrackingIssue(%q, %s) = %v", tc.url, tc.issue, err)
+		}
 	}
 }
 
-func TestPublishRecordings(t *testing.T) {
-	for _, scenario := range []string{"success", "concurrentUpdate", "dirtyValidation", "unexpectedParent"} {
-		t.Run(scenario, func(t *testing.T) {
-			fixture, plan := candidateFixture(t)
-			head := fixture.git("rev-parse", "HEAD")
-			candidate := fixture.prepare(plan)
-			remote := fixture.addOrigin()
-			branch := "renovate-operators/example/update"
-			fixture.git("push", "origin", head+":refs/heads/"+branch)
-			fixture.write(verificationRecording, verificationBytes)
-			commands := executor{dir: fixture.root, env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
-			opts := updateOptions{Root: fixture.root, Group: "example", Author: verificationAuthor, Repository: "example/repo", RunURL: "https://github.com/example/repo/actions/runs/1"}
-			requireNoError(t, commitRecordings(t.Context(), opts, candidate, commands))
-			published := fixture.git("rev-parse", "HEAD")
-			if got := fixture.git("show", "-s", "--format=%an <%ae>", "HEAD"); got != opts.Author {
-				t.Fatalf("author = %s", got)
-			}
-			if got := fixture.git("show", "-s", "--format=%B", "HEAD"); !strings.Contains(got, "Signed-off-by: "+opts.Author) || !strings.Contains(got, opts.RunURL) {
-				t.Fatalf("commit message = %s", got)
-			}
-			switch scenario {
-			case "concurrentUpdate":
-				fixture.git("-C", remote, "update-ref", "refs/heads/"+branch, fixture.base, head)
-			case "dirtyValidation":
-				fixture.write("unexpected.txt", "validation generated a file")
-			case "unexpectedParent":
-				fixture.git("commit", "--allow-empty", "-m", "concurrent local commit")
-			}
-			log := filepath.Join(t.TempDir(), "commands.log")
-			t.Setenv("TEST_COMMAND_LOG", log)
-			installTestCommands(t, map[string]string{"gh": "#!/bin/sh\nprintf '%s\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n"})
-			commands.env = os.Environ()
-			err := publishRecordings(t.Context(), opts, branch, head, commands)
-			if (err == nil) != (scenario == "success") {
-				t.Fatalf("publishRecordings = %v", err)
-			}
-			got := fixture.git("-C", remote, "rev-parse", "refs/heads/"+branch)
+func TestPublicationGuards(t *testing.T) {
+	for _, tc := range []struct{ scenario, want string }{
+		{"concurrentUpdate", "git: exit status"}, {"dirtyValidation", "validation changed"}, {"unexpectedParent", "directly on the fetched PR head"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			f, plan := candidateFixture(t)
+			head := f.git("rev-parse", "HEAD")
+			remote := f.addOrigin()
+			ref := "refs/heads/" + plan.Branch
+			f.git("push", "origin", head+":"+ref)
+			f.git("commit", "--allow-empty", "-m", "signed-off recording")
 			want := head
-			if scenario == "concurrentUpdate" {
-				want = fixture.base
+			switch tc.scenario {
+			case "concurrentUpdate":
+				f.git("-C", remote, "update-ref", ref, f.base, head)
+				want = f.base
+			case "dirtyValidation":
+				f.write("unexpected.txt", "validation generated a file")
+			case "unexpectedParent":
+				f.git("commit", "--allow-empty", "-m", "concurrent local commit")
 			}
-			if scenario == "success" {
-				want = published
+			installTestCommands(t, map[string]string{"gh": "#!/bin/sh\nexit 0\n"})
+			cmd := executor{dir: f.root, env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
+			if err := publishRecordings(t.Context(), updateOptions{}, plan.Branch, head, cmd); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("publishRecordings() = %v, want %q", err, tc.want)
 			}
-			if got != want {
+			if got := f.git("-C", remote, "rev-parse", ref); got != want {
 				t.Fatalf("remote SHA = %s, want %s", got, want)
-			}
-			calls, _ := os.ReadFile(log)
-			if strings.Contains(string(calls), "state=success") != (scenario == "success") {
-				t.Fatalf("unexpected status calls: %s", calls)
 			}
 		})
 	}
@@ -125,55 +91,30 @@ func TestCheckoutCandidateUsesCurrentBase(t *testing.T) {
 }
 
 func TestNeedsRecording(t *testing.T) {
-	fullPage := "[" + strings.Repeat(`{"context":"other"},`, 99) + `{"context":"other"}]`
-	for _, test := range []struct {
-		name, statuses               string
-		draft, failDraft, need, undo bool
+	for _, tc := range []struct {
+		state                                 string
+		draft, failUndo, wantRecord, wantUndo bool
 	}{
-		{"verifiedDraft", `[{"context":"e2e/operator-recording","state":"success"}]`, true, false, false, false},
-		{"verifiedReady", `[{"context":"e2e/operator-recording","state":"success"}]`, false, false, false, false},
-		{"pageTwoSuccess", fullPage, false, false, false, false},
-		{"unverifiedDraft", `[]`, true, false, true, false},
-		{"unverifiedReady", `[]`, false, false, true, true},
-		{"latestFailure", `[{"context":"e2e/operator-recording","state":"failure"},{"context":"e2e/operator-recording","state":"success"}]`, true, false, true, false},
-		{"draftConversionFails", `[]`, false, true, false, true},
+		{"SUCCESS", true, false, false, false},
+		{"SUCCESS", false, false, false, false},
+		{"", true, false, true, false},
+		{"", false, false, true, true},
+		{"FAILURE", false, true, false, true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			log := filepath.Join(t.TempDir(), "calls")
-			t.Setenv("TEST_COMMAND_LOG", log)
-			t.Setenv("TEST_STATUSES", test.statuses)
-			t.Setenv("TEST_DRAFT_FAIL", strconv.FormatBool(test.failDraft))
-			installTestCommands(t, map[string]string{"gh": `#!/bin/sh
-set -eu
-printf '%s\n' "$*" >> "$TEST_COMMAND_LOG"
-case "$1 $2" in
-  'pr ready') test "$TEST_DRAFT_FAIL" = false ;;
-  api*) case "$2" in
-    */commits/*/statuses\?per_page=100\&page=2) printf '%s\n' '[{"context":"e2e/operator-recording","state":"success"}]' ;;
-    */commits/*/statuses\?per_page=100\&page=1) printf '%s\n' "$TEST_STATUSES" ;;
-    */statuses/*) ;;
-    *) exit 2 ;;
-  esac ;;
-  *) exit 2 ;;
-esac
+		log := filepath.Join(t.TempDir(), "calls")
+		t.Setenv("CALLS", log)
+		t.Setenv("FAIL_UNDO", strconv.FormatBool(tc.failUndo))
+		installTestCommands(t, map[string]string{"gh": `#!/bin/sh
+echo "$*" >> "$CALLS"
+[ "$1 $2" != "pr ready" ] || [ "$FAIL_UNDO" = false ]
 `})
-			commands := executor{env: os.Environ(), stdout: io.Discard, stderr: io.Discard}
-			needed, err := needsRecording(t.Context(), updateOptions{Repository: "example/repo"}, updatePR{HeadRefOid: strings.Repeat("a", 40), URL: "https://github.com/example/repo/pull/1", IsDraft: test.draft}, commands)
-			if needed != test.need || (err != nil) != test.failDraft {
-				t.Fatalf("needsRecording = %v, %v", needed, err)
-			}
-			calls, err := os.ReadFile(log)
-			requireNoError(t, err)
-			if strings.Contains(string(calls), "&page=2") != (test.name == "pageTwoSuccess") {
-				t.Fatalf("unexpected status pages: %s", calls)
-			}
-			if strings.Contains(string(calls), "pr ready --undo") != test.undo {
-				t.Fatalf("draft conversion calls: %s", calls)
-			}
-			if strings.Contains(string(calls), "state=failure") != test.failDraft {
-				t.Fatalf("failure status calls: %s", calls)
-			}
-		})
+		pr := updatePR{RecordingState: tc.state, IsDraft: tc.draft, URL: "https://github.com/example/repo/pull/1"}
+		needed, err := needsRecording(t.Context(), updateOptions{}, pr, executor{env: os.Environ()})
+		calls, _ := os.ReadFile(log)
+		if needed != tc.wantRecord || (err != nil) != tc.failUndo || strings.Contains(string(calls), "pr ready --undo") != tc.wantUndo ||
+			strings.Contains(string(calls), "state=failure") != tc.failUndo {
+			t.Errorf("needsRecording(%+v) = %v, %v; gh calls: %s", tc, needed, err, calls)
+		}
 	}
 }
 
@@ -201,144 +142,116 @@ func TestRecordUpdateRejectsMismatchedTools(t *testing.T) {
 }
 
 func TestRecordPullRequestLifecycle(t *testing.T) {
-	const toolPins = `KIND_VERSION="${KIND_VERSION:-v0.30.0}"
-KUBECTL_VERSION="${KUBECTL_VERSION:-v1.34.0}"
-HELM_VERSION="${HELM_VERSION:-v3.16.4}"
-`
-	t.Setenv("KIND_VERSION", "v0.30.0")
-	t.Setenv("KUBECTL_VERSION", "v1.34.0")
-	t.Setenv("HELM_VERSION", "v3.16.4")
-	for _, test := range []struct {
-		name, failStage, want string
-	}{
-		{"completed", "", ""},
-		{"installationFailed", "install", "install.log"},
-		{"cleanupFailed", "cleanup", "clean recording environment"},
-		{"recordingFailed", "record-e2e", "recording.log"},
-		{"verificationFailed", "verify", "verification.log"},
-		{"replayFailed", "verify-recordings", "replay.log"},
-		{"presubmitFailed", "check", "make-check.log"},
+	var toolPins strings.Builder
+	for _, key := range []string{"KIND_VERSION", "KUBECTL_VERSION", "HELM_VERSION"} {
+		t.Setenv(key, "v1")
+		fmt.Fprintf(&toolPins, "%s=\"${%s:-v1}\"\n", key, key)
+	}
+	for _, tc := range []struct{ fail, want string }{
+		{"", ""}, {"make e2e-up", "install.log"}, {"make record-e2e", "recording.log"},
+		{"wrong proof", "verification.log"}, {"missing proof", "verification.log"}, {"make verify-recordings", "replay.log"},
+		{"kind delete", "clean recording environment"}, {"cleanup rewrites fixture", "changed after verification"}, {"make check", "make-check.log"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newVerificationFixture(t)
-			fixture.write(".gitignore", "hack/e2e/operators/.installed-versions-*\n")
-			fixture.write(pinsPath, toolPins+verificationBefore)
+		t.Run(tc.fail, func(t *testing.T) {
+			f := newVerificationFixture(t)
+			plan := examplePlan()
+			f.write(".gitignore", "hack/e2e/operators/.installed-versions-*\n")
+			f.write(pinsPath, toolPins.String()+verificationBefore)
 			retired := filepath.Join(filepath.Dir(verificationRecording), "retired.yaml")
-			fixture.write(retired, verificationBytes)
-			fixture.base = fixture.commit()
-			fixture.write(pinsPath, toolPins+verificationAfter)
-			retiredInPR := filepath.Join(filepath.Dir(verificationRecording), "old-pr-flow.yaml")
-			fixture.write(retiredInPR, verificationBytes)
-			head := fixture.commit()
-			plan := updatePlan{Group: "example", Branch: "renovate-operators/example/update", Pins: []operatorPin{{Variable: "EXAMPLE_VERSION"}}, Workloads: []string{"example"}, WebhookMode: "auto", Recordings: []recordingPlan{{Operator: "example", VersionVariables: []string{"EXAMPLE_VERSION"}}}}
-			remote := fixture.addOrigin()
-			fixture.git("push", "origin", head+":refs/heads/"+plan.Branch)
-			realGit, err := exec.LookPath("git")
-			requireNoError(t, err)
-			t.Setenv("TEST_GIT_BINARY", realGit)
+			f.write(retired, verificationBytes)
+			f.base = f.commit()
+			f.write(pinsPath, toolPins.String()+verificationAfter)
+			oldFlow := filepath.Join(filepath.Dir(verificationRecording), "old-pr-flow.yaml")
+			f.write(oldFlow, verificationBytes)
+			head := f.commit()
+			remote := f.addOrigin()
+			ref := "refs/heads/" + plan.Branch
+			f.git("push", "origin", head+":"+ref)
+
 			temp := t.TempDir()
-			artifacts := filepath.Join(temp, "evidence")
-			requireNoError(t, os.Mkdir(artifacts, 0o755))
-			const logCommand = `#!/bin/sh
+			opts := updateOptions{Root: f.root, Group: plan.Group, BaseSHA: f.base, Artifacts: temp, RunnerTemp: temp,
+				RunID: "1", RunAttempt: "2", RunURL: "https://example.com/run", Author: verificationAuthor, Repository: "example/repo"}
+			t.Setenv("TRACE", filepath.Join(temp, "trace"))
+			t.Setenv("FAIL", tc.fail)
+			t.Setenv("RECORDING", filepath.Join(f.root, verificationRecording))
+			for _, key := range []string{"EXAMPLE_VERSION", "FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE", "GITHUB_TOKEN", "GH_TOKEN", "RENOVATE_TOKEN"} {
+				t.Setenv(key, "caller-override")
+			}
+			const stub = `#!/bin/sh
 set -eu
-printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_COMMAND_LOG"
-`
-			installTestCommands(t, map[string]string{
-				"git": logCommand + `exec "$TEST_GIT_BINARY" "$@"
-`,
-				"gh": logCommand,
-				"kind": logCommand + `if [ "$1" = delete ] && [ "$TEST_FAIL_STAGE" = cleanup ]; then
-  exit 1
+step="${0##*/} $1"
+echo "$step $*" >> "$TRACE"
+if [ "$step" = 'kind delete' ] || [ "$step" = 'make check' ]; then git rev-parse HEAD >> "$TRACE"; fi
+[ "$step" != "$FAIL" ] || exit 1
+if [ "$step" = "kind delete" ] && [ "$FAIL" = "cleanup rewrites fixture" ]; then
+  echo "changed during cleanup" >> "$RECORDING"
 fi
-`,
-				"make": logCommand + `if [ "$1" = "$TEST_FAIL_STAGE" ]; then exit 1; fi
-case "$1" in
-  e2e-up)
-    test -z "${EXAMPLE_VERSION:-}"
-    test -z "${FLOW:-}"
-    test -z "${E2E_FOCUS:-}"
-    test -z "${E2E_LABELS:-}"
-    test -z "${KIND_NODE_IMAGE:-}"
-    touch "$KUBECONFIG"
-    if [ "$TEST_FAIL_STAGE" = install ]; then exit 1; fi
-    mkdir -p hack/e2e/operators
-    printf 'example=v0.2.0\n' > "hack/e2e/operators/.installed-versions-$CLUSTER_NAME"
-    ;;
-  record-e2e)
-    mkdir -p "$(dirname "$TEST_RECORDING")"
-    printf 'schemaVersion: 1\nresult:\n  succeeded: true\n' > "$TEST_RECORDING"
-    ;;
+case "$step" in
+  'make e2e-up')
+    test -z "${EXAMPLE_VERSION:-}${FLOW:-}${E2E_FOCUS:-}${E2E_LABELS:-}${KIND_NODE_IMAGE:-}"
+    test -z "${GITHUB_TOKEN:-}${GH_TOKEN:-}${RENOVATE_TOKEN:-}"
+    touch "$KUBECONFIG"; mkdir -p hack/e2e/operators
+    echo example=v0.2.0 > "hack/e2e/operators/.installed-versions-$CLUSTER_NAME" ;;
+  'gh api') case "$*" in *state=success*) git ls-remote --heads origin >> "$TRACE";; esac ;;
+  'go test')
+    if [ "$FAIL" != "missing proof" ]; then echo "$E2E_VERIFY_FLOWS" > "$E2E_FLOW_PROOF_DIR/expected.json"; fi ;;
+  'make record-e2e')
+    mkdir -p "$(dirname "$RECORDING")"; echo 'schemaVersion: 1' > "$RECORDING"
+    label=$E2E_VERIFY_FLOWS
+    if [ "$FAIL" = "wrong proof" ]; then label=unexpected; fi
+    echo "$label" > "$E2E_FLOW_PROOF_DIR/recorded.json" ;;
+  'kubectl version') echo '{"serverVersion":{"gitVersion":"v1.35.0"}}' ;;
+  'kubectl get') echo '{"items":[]}' ;;
 esac
-`,
-				"kubectl": logCommand + `case "$1" in
-  version) printf '{"serverVersion":{"gitVersion":"v1.35.0"}}\n' ;;
-  get) printf '{"items":[]}\n' ;;
-  *) exit 1 ;;
-esac
-`,
-				"go": logCommand + `if [ "$1" = run ] && [ "$TEST_FAIL_STAGE" = verify ]; then exit 1; fi
-`,
-			})
-			t.Setenv("TEST_COMMAND_LOG", filepath.Join(artifacts, "commands.log"))
-			t.Setenv("TEST_RECORDING", filepath.Join(fixture.root, verificationRecording))
-			t.Setenv("TEST_FAIL_STAGE", test.failStage)
-			for _, variable := range []string{"EXAMPLE_VERSION", "FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE"} {
-				t.Setenv(variable, "caller-override")
+`
+			installTestCommands(t, map[string]string{"gh": stub, "go": stub, "make": stub, "kind": stub, "kubectl": stub})
+			var output bytes.Buffer
+			err := recordPullRequest(t.Context(), opts, plan, head, executor{dir: f.root, env: os.Environ(), stdout: &output, stderr: &output})
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("recordPullRequest() = %v, want %q\n%s", err, tc.want, &output)
 			}
-			opts := updateOptions{Root: fixture.root, Group: "example", BaseSHA: fixture.base, Artifacts: artifacts, RunnerTemp: temp, RunID: "1", RunAttempt: "2", RunURL: "https://example.com/run", Author: verificationAuthor, Repository: "example/repo"}
-			expected := fixture.prepare(plan)
-			var output, diagnostics bytes.Buffer
-			err = recordPullRequest(t.Context(), opts, plan, head, executor{dir: fixture.root, env: os.Environ(), stdout: &output, stderr: &diagnostics})
-			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
-				t.Fatalf("recordPullRequest() = %v, want %q\nstdout: %s\nstderr: %s", err, test.want, output.String(), diagnostics.String())
-			}
-			data, readErr := os.ReadFile(filepath.Join(artifacts, "candidate.json"))
-			requireNoError(t, readErr)
 			var recorded candidate
+			data, err := os.ReadFile(filepath.Join(temp, "candidate.json"))
+			requireNoError(t, err)
 			requireNoError(t, json.Unmarshal(data, &recorded))
-			if !reflect.DeepEqual(recorded, expected) {
-				t.Fatalf("candidate evidence = %#v, want %#v", recorded, expected)
+			if recorded.Base != f.base || recorded.Pins["EXAMPLE_VERSION"] != (pinChange{"v0.1.0", "v0.2.0"}) {
+				t.Fatalf("wrong candidate evidence: %+v", recorded)
 			}
-			calls, readErr := os.ReadFile(filepath.Join(artifacts, "commands.log"))
-			requireNoError(t, readErr)
-			if !strings.Contains(string(calls), "kind delete cluster --name renovate-example-1-2\n") {
-				t.Fatalf("temporary cluster was not deleted: %s", calls)
-			}
-			if test.failStage != "" && test.failStage != "cleanup" && test.failStage != "check" && !strings.Contains(string(calls), "kind export logs ") {
-				t.Fatalf("failed recording did not collect diagnostics: %s", calls)
-			}
-			if (test.failStage == "" || test.failStage == "cleanup") && !strings.Contains(string(calls), "make verify-recordings test-replay") {
-				t.Fatalf("recording did not reach replay before cleanup: %s", calls)
+			data, err = os.ReadFile(os.Getenv("TRACE"))
+			requireNoError(t, err)
+			trace := string(data)
+			if !strings.Contains(trace, "delete cluster --name renovate-example-1-2\n"+head) {
+				t.Fatalf("cleanup did not run on the candidate head: %s", trace)
 			}
 			if _, err := os.Stat(filepath.Join(temp, "renovate-example-kubeconfig")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("temporary kubeconfig remains: %v", err)
+				t.Fatalf("kubeconfig cleanup: %v", err)
 			}
-			got := fixture.git("-C", remote, "rev-parse", "refs/heads/"+plan.Branch)
-			passed := test.want == ""
-			if (got != head) != passed || strings.Contains(string(calls), "state=success") != passed {
-				t.Fatalf("recording commit/status mismatch: remote head %s, calls %s", got, calls)
-			}
-			if !passed {
-				if !strings.Contains(string(calls), "state=failure") {
-					t.Fatalf("failed CI did not mark the draft head failed: %s", calls)
+			got := f.git("-C", remote, "rev-parse", ref)
+			if tc.want != "" {
+				if got != head || !strings.Contains(trace, "state=failure") || strings.Contains(trace, "state=success") {
+					t.Fatalf("failed recording changed remote or status: %s\n%s", got, trace)
+				}
+				if tc.fail != "make check" && tc.fail != "kind delete" && tc.fail != "cleanup rewrites fixture" && !strings.Contains(trace, "kind export") {
+					t.Fatalf("missing cluster diagnostics: %s", trace)
 				}
 				return
 			}
 			previous := -1
-			for _, step := range []string{"make record-e2e", "go run ./cmd/verify-operator-update", "make verify-recordings test-replay", "kind delete cluster", "commit --allow-empty", "make check", "git push", "state=success"} {
-				index := strings.Index(string(calls), step)
+			for _, step := range []string{"go test", "make record-e2e", "make verify-recordings", "kind delete", "make check", "state=success"} {
+				index := strings.Index(trace, step)
 				if index <= previous {
-					t.Fatalf("step %q missing or out of order: %s", step, calls)
+					t.Fatalf("%s missing or out of order: %s", step, trace)
 				}
 				previous = index
 			}
-			if got := fixture.git("ls-tree", "-r", "--name-only", got, "--", retired, retiredInPR); got != "" {
-				t.Fatalf("published commit retained retired recordings: %s", got)
+			if got == head || !strings.Contains(trace, "check VERSION=0.0.0-main-"+f.base[:7]+"\n"+got) || !strings.Contains(trace, "/statuses/"+got+" ") || !strings.Contains(trace, got+"\t"+ref+"\n") {
+				t.Fatalf("published SHA %s differs from presubmit or status SHA: %s", got, trace)
 			}
-			data, err = os.ReadFile(filepath.Join(fixture.root, verificationRecording))
-			requireNoError(t, err)
-			if !bytes.HasPrefix(data, []byte("# SPDX-License-Identifier: Apache-2.0\n")) {
-				t.Fatalf("recording is missing its license header: %s", data)
+			if body := f.git("show", "-s", "--format=%an <%ae>%n%B", got); !strings.HasPrefix(body, opts.Author+"\n") || !strings.Contains(body, "Signed-off-by: "+opts.Author) || !strings.Contains(body, opts.RunURL) {
+				t.Fatalf("unexpected bot recording attribution: %s", body)
+			}
+			if files := f.git("ls-tree", "-r", "--name-only", got, "--", retired, oldFlow, verificationRecording); files != verificationRecording {
+				t.Fatalf("published recording paths: %s", files)
 			}
 		})
 	}
@@ -404,13 +317,11 @@ func TestOptionsFromEnvironment(t *testing.T) {
 	fixture := newVerificationFixture(t)
 	t.Chdir(fixture.root)
 	temp := t.TempDir()
-	artifacts := filepath.Join(temp, "evidence")
-	requireNoError(t, os.Mkdir(artifacts, 0o755))
+	artifacts := filepath.Join(temp, "operator-evidence")
 	values := map[string]string{
 		"GITHUB_ACTIONS":              "true",
 		"E2E_UPDATE_GROUP":            "jobset",
 		"E2E_UPDATE_BASE_BRANCH":      "main",
-		"E2E_UPDATE_ARTIFACTS":        artifacts,
 		"E2E_UPDATE_RUN_URL":          "https://github.com/example/workload-map/actions/runs/1",
 		"GITHUB_RUN_ID":               "1",
 		"GITHUB_RUN_ATTEMPT":          "2",

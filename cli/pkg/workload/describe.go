@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -248,9 +249,12 @@ func buildComponent(
 			return ComponentView{}, err
 		}
 
-		// A presence-gated singleton can use its component name as the ID.
-		// Keep one row while still matching its pods by that ID.
-		if len(node.Instances) == 1 && label == node.Name {
+		// A fixed instance selector can use the component name as its ID.
+		// A dynamic instance can have that name too, but keeps its own row.
+		selector := def.PodSelector
+		if len(node.Instances) == 1 && label == node.Name && selector != nil &&
+			selector.ComponentInstanceSelector != nil &&
+			strings.TrimSpace(selector.ComponentInstanceSelector.IdPath) == strconv.Quote(label) {
 			return child, nil
 		}
 		parent.Children = appendComponent(parent.Children, child, node.HasPodDefinition)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -153,7 +154,7 @@ func ResolveDescribe(
 		if err != nil {
 			return nil, fmt.Errorf("build component %q: %w", node.Name, err)
 		}
-		view.Components = appendComponent(view.Components, component, node.HasPodDefinition)
+		view.Components = appendComponent(view.Components, component, node.HasPodDefinition && len(node.Instances) > 0)
 	}
 
 	for _, component := range view.Components {
@@ -248,6 +249,14 @@ func buildComponent(
 			return ComponentView{}, err
 		}
 
+		// A fixed instance selector can use the component name as its ID.
+		// A dynamic instance can have that name too, but keeps its own row.
+		selector := def.PodSelector
+		if len(node.Instances) == 1 && label == node.Name && selector != nil &&
+			selector.ComponentInstanceSelector != nil &&
+			strings.TrimSpace(selector.ComponentInstanceSelector.IdPath) == strconv.Quote(label) {
+			return child, nil
+		}
 		parent.Children = appendComponent(parent.Children, child, node.HasPodDefinition)
 		parent.aggregate(child)
 	}
@@ -269,7 +278,7 @@ func buildGroupingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			component.aggregate(child)
 		}
 	}
@@ -312,7 +321,7 @@ func buildPodBearingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			// Only the totals roll up: a child's own pods are its own rows.
 			component.Resources.add(child.Resources)
 			component.Nodes = mergeNodes(component.Nodes, child.Nodes)
@@ -351,7 +360,9 @@ func (c *ComponentView) attach(pods []corev1.Pod) {
 }
 
 // appendComponent drops plumbing the workload never populated, such as a
-// Deployment's ReplicaSet. A pod-bearing component stays even at zero replicas.
+// Deployment's ReplicaSet. A pod-bearing component with a desired instance
+// stays even at zero replicas. A component without instances stays when it
+// still has live pods.
 func appendComponent(components []ComponentView, component ComponentView, podBearing bool) []ComponentView {
 	if !podBearing && component.isEmpty() {
 		return components

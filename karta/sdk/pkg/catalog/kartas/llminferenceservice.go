@@ -147,9 +147,10 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 					{
 						// The decode pods, or every pod when .spec.prefill is
 						// unset and the topology is aggregated.
-						Name:     "main",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "main",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.worker == null) | "main"`),
 						// .spec.template is a bare PodSpec - the CRD declares no
 						// .spec.template.metadata - so this is PodSpecPath, not
 						// PodTemplateSpecPath. Taking the whole pod spec also
@@ -173,6 +174,7 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 							MaxReplicasPath: ptr.To("(select(.spec.worker == null) | .spec.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"main"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload"),
@@ -181,18 +183,20 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 					},
 					{
 						// Disaggregated serving only: exists when .spec.prefill is set.
-						Name:     "prefill",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "prefill",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.prefill != null and .spec.prefill.worker == null) | "prefill"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
-							PodSpecPath: ptr.To("(select(.spec.prefill.worker == null) | .spec.prefill.template)"),
+							PodSpecPath: ptr.To("(select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.template)"),
 						},
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
-							ReplicasPath:    ptr.To("(select(.spec.prefill.worker == null) | .spec.prefill.replicas)"),
-							MinReplicasPath: ptr.To("(select(.spec.prefill.worker == null) | .spec.prefill.scaling.minReplicas)"),
-							MaxReplicasPath: ptr.To("(select(.spec.prefill.worker == null) | .spec.prefill.scaling.maxReplicas)"),
+							ReplicasPath:    ptr.To("(select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.replicas)"),
+							MinReplicasPath: ptr.To("(select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.scaling.minReplicas)"),
+							MaxReplicasPath: ptr.To("(select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"prefill"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload-prefill"),
@@ -204,11 +208,12 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 						// LeaderWorkerSet whose worker pods run .spec.worker;
 						// .spec.replicas is the group count and the autoscaler
 						// bounds target the LeaderWorkerSet.
-						Name:     "worker",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "worker",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.worker != null) | "worker"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
-							PodSpecPath: ptr.To(".spec.worker"),
+							PodSpecPath: ptr.To("(select(.spec.worker != null) | .spec.worker)"),
 						},
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
 							ReplicasPath:    ptr.To("(select(.spec.worker != null) | .spec.replicas)"),
@@ -216,6 +221,7 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 							MaxReplicasPath: ptr.To("(select(.spec.worker != null) | .spec.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"worker"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload-worker"),
@@ -226,9 +232,10 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 						// Multi-node serving: the LeaderWorkerSet's leader pods
 						// run .spec.template, the same spec the single-node
 						// Deployment runs, under their own component label.
-						Name:     "leader",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "leader",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.worker != null) | "leader"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
 							PodSpecPath: ptr.To("(select(.spec.worker != null) | .spec.template)"),
 						},
@@ -238,6 +245,7 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 							MaxReplicasPath: ptr.To("(select(.spec.worker != null) | .spec.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"leader"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload-leader"),
@@ -248,9 +256,10 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 						// Disaggregated multi-node prefill: exists when
 						// .spec.prefill.worker is set; leaders run
 						// .spec.prefill.template.
-						Name:     "prefill-leader",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "prefill-leader",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.prefill.worker != null) | "prefill-leader"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
 							PodSpecPath: ptr.To("(select(.spec.prefill.worker != null) | .spec.prefill.template)"),
 						},
@@ -260,6 +269,7 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 							MaxReplicasPath: ptr.To("(select(.spec.prefill.worker != null) | .spec.prefill.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"prefill-leader"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload-leader-prefill"),
@@ -267,11 +277,12 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 						},
 					},
 					{
-						Name:     "prefill-worker",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
-						OwnerRef: ptr.To("llminferenceservice"),
+						Name:           "prefill-worker",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "leaderworkerset.x-k8s.io", Version: "v1", Kind: "LeaderWorkerSet"},
+						OwnerRef:       ptr.To("llminferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.prefill.worker != null) | "prefill-worker"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
-							PodSpecPath: ptr.To(".spec.prefill.worker"),
+							PodSpecPath: ptr.To("(select(.spec.prefill.worker != null) | .spec.prefill.worker)"),
 						},
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
 							ReplicasPath:    ptr.To("(select(.spec.prefill.worker != null) | .spec.prefill.replicas)"),
@@ -279,6 +290,7 @@ func llmInferenceService(version string) *v1alpha1.Karta {
 							MaxReplicasPath: ptr.To("(select(.spec.prefill.worker != null) | .spec.prefill.scaling.maxReplicas)"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"prefill-worker"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["app.kubernetes.io/component"]`,
 								Value:   ptr.To("llminferenceservice-workload-worker-prefill"),

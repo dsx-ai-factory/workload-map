@@ -106,6 +106,36 @@ func workerLabels() map[string]string {
 }
 
 var _ = Describe("ResolveDescribe", func() {
+
+	It("preserves the child for a Ray worker group named worker", func() {
+		view := describeObject([]byte(`
+apiVersion: ray.io/v1
+kind: RayCluster
+metadata:
+  name: ray
+spec:
+  headGroupSpec:
+    template:
+      spec:
+        containers: [{name: ray-head, image: ray}]
+  workerGroupSpecs:
+    - groupName: worker
+      replicas: 1
+      template:
+        spec:
+          containers: [{name: ray-worker, image: ray}]
+`), livePod("ray-worker-0", "node-01", map[string]string{
+			"ray.io/node-type": "worker",
+			"ray.io/group":     "worker",
+		}, "0"))
+
+		worker := componentNamed(view.Components, "worker")
+		Expect(worker).NotTo(BeNil())
+		Expect(worker.Children).To(HaveLen(1))
+		Expect(worker.Children[0].Name).To(Equal("worker"))
+		Expect(worker.Children[0].Replicas).To(Equal(Replicas{Desired: 1, Current: 1, Ready: 1}))
+	})
+
 	Context("without pods, as file mode builds it", func() {
 		It("carries the structure, the desired scale and the requested resources", func() {
 			view := describeFixture("pytorchjob.yaml")

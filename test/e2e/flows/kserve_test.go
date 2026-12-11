@@ -36,6 +36,16 @@ var _ = Describe("KServe InferenceService", Ordered, Label("kserve"), func() {
 		Expect(err).To(Succeed())
 	})
 
+	DescribeTable("Standard-mode InferenceService", func(ctx SpecContext, name string, ready recorder.StateCheck) {
+		out, err := recorder.NewFlow(rec, name, "testdata/kserve/"+name+".yaml").Through(
+			recorder.Reaches(kartav1alpha1.RunningStatus).With(ready)).Run(ctx)
+		Expect(rec.Save(fx, out)).Error().NotTo(HaveOccurred())
+		Expect(err).To(Succeed())
+	},
+		Entry("predictor only", "standard-predictor-only", CondTrue("PredictorReady")),
+		Entry("predictor and transformer", "standard-with-transformer", AllOf(CondTrue("PredictorReady"), CondTrue("TransformerReady"))),
+	)
+
 	// Custom predictor with a nonexistent-registry image: PredictorReady/PredictorConfigurationReady/
 	// RoutesReady all False -> Failed.
 	It("failed", func(ctx SpecContext) {

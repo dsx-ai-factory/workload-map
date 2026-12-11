@@ -20,6 +20,9 @@ spec:
           messageFieldName: message
         statusMappings:
           running:
+            - byExpression:
+                expression: .status.deploymentMode == "Standard" and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+                expectedResult: "true"
             - byConditions:
                 - type: PredictorReady
                   status: "True"
@@ -50,7 +53,7 @@ spec:
             podAffinityPath: .spec.predictor.affinity.podAffinity
             nodeAffinityPath: .spec.predictor.affinity.nodeAffinity
             containersPath: .spec.predictor.containers
-            containerPath: .spec.predictor | ( (.[]?  | select(type =="object" and .storageUri )))
+            containerPath: .spec.predictor | (.model // (.[]? | select(type == "object" and .storageUri)))
             priorityClassNamePath: .spec.predictor.priorityClassName
         scaleDefinition:
           minReplicasPath: .spec.predictor.minReplicas
@@ -66,15 +69,18 @@ spec:
           kind: Deployment
         ownerRef: inferenceservice
         specDefinition:
-          podSpecPath: .spec.transformer
-          metadataPath: .spec.transformer
+          podSpecPath: select(.spec.transformer != null) | .spec.transformer
+          metadataPath: select(.spec.transformer != null) | .spec.transformer
         scaleDefinition:
-          minReplicasPath: .spec.transformer.minReplicas
-          maxReplicasPath: .spec.transformer.maxReplicas
+          minReplicasPath: select(.spec.transformer != null) | .spec.transformer.minReplicas
+          maxReplicasPath: select(.spec.transformer != null) | .spec.transformer.maxReplicas
+        instanceIdPath: select(.spec.transformer != null) | "transformer"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["component"]
             value: transformer
+          componentInstanceSelector:
+            idPath: '"transformer"'
   optimizationInstructions:
     gangScheduling:
       podGroups:

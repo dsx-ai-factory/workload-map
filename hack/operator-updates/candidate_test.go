@@ -70,7 +70,7 @@ func (fixture *verificationFixture) commit() string {
 
 func (fixture *verificationFixture) prepare(plan updatePlan) candidate {
 	fixture.t.Helper()
-	c, err := prepareCandidate(fixture.t.Context(), fixture.root, plan, fixture.base)
+	c, err := prepareCandidate(fixture.t.Context(), executor{dir: fixture.root}, plan, fixture.base)
 	requireNoError(fixture.t, err)
 	return c
 }
@@ -119,7 +119,7 @@ func TestCandidatePins(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.write(pinsPath, tc.data)
-			_, err := prepareCandidate(t.Context(), f.root, plan, f.base)
+			_, err := prepareCandidate(t.Context(), executor{dir: f.root}, plan, f.base)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("prepareCandidate() = %v, want %q", err, tc.want)
 			}
@@ -127,7 +127,7 @@ func TestCandidatePins(t *testing.T) {
 	}
 	f.write(pinsPath, comment+verificationAfter)
 	plan.Pins = nil
-	if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil {
+	if _, err := prepareCandidate(t.Context(), executor{dir: f.root}, plan, f.base); err == nil {
 		t.Fatal("accepted another group's pin")
 	}
 }
@@ -136,7 +136,7 @@ func TestCandidateRecordingScopes(t *testing.T) {
 	f, plan := candidateFixture(t)
 	for _, workloads := range [][]string{nil, {"missing"}, {"example", "example"}, {"../example"}} {
 		plan.Workloads = workloads
-		if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil {
+		if _, err := prepareCandidate(t.Context(), executor{dir: f.root}, plan, f.base); err == nil {
 			t.Errorf("accepted invalid recording scope %v", workloads)
 		}
 	}
@@ -155,10 +155,10 @@ func TestInstalledVersions(t *testing.T) {
 	} {
 		t.Run(tc.group, func(t *testing.T) {
 			original := maps.Clone(tc.candidate.Versions)
-			plan := updatePlan{Group: tc.group}
-			requireNoError(t, verifyInstalled(tc.candidate, plan, tc.installed))
+			tc.candidate.Group = tc.group
+			requireNoError(t, verifyInstalled(tc.candidate, tc.installed))
 			for _, bad := range []string{"", tc.installed + "-wrong", tc.installed + "\n" + tc.installed, tc.installed + "\nmalformed", tc.installed + "\nextra=../outside"} {
-				if err := verifyInstalled(tc.candidate, plan, bad); err == nil {
+				if err := verifyInstalled(tc.candidate, bad); err == nil {
 					t.Errorf("accepted installed versions %q", bad)
 				}
 			}
@@ -196,7 +196,7 @@ func TestRecordingFileScope(t *testing.T) {
 				requireNoError(t, os.Remove(file))
 				requireNoError(t, os.Symlink(f.root, file))
 			}
-			if _, err := validateCandidateChanges(t.Context(), f.root, value, tc.after); err == nil {
+			if _, err := validateCandidateChanges(t.Context(), executor{dir: f.root}, value, tc.after); err == nil {
 				t.Fatalf("accepted %s of %s", tc.change, tc.file)
 			}
 		})
@@ -227,7 +227,7 @@ func TestStageRecordings(t *testing.T) {
 	moved := filepath.Join(t.TempDir(), "operator")
 	requireNoError(t, os.Rename(operator, moved))
 	requireNoError(t, os.Symlink(moved, operator))
-	if _, err := prepareCandidate(t.Context(), f.root, plan, f.base); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if _, err := prepareCandidate(t.Context(), executor{dir: f.root}, plan, f.base); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("candidate with symlinked operator directory = %v", err)
 	}
 	for _, name := range []string{"../outside", outside, verificationRecording} {

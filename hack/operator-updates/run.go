@@ -59,7 +59,7 @@ func optionsFromEnvironment(ctx context.Context) (updateOptions, error) {
 	if !slices.Contains(groups, opts.Group) {
 		return opts, fmt.Errorf("run requires one known operator group, got %q", opts.Group)
 	}
-	root, err := gitOutput(ctx, ".", "rev-parse", "--show-toplevel")
+	root, err := (executor{}).output(ctx, "git", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return opts, err
 	}
@@ -128,7 +128,6 @@ func runUpdates(ctx context.Context, opts updateOptions, commands executor) erro
 		return err
 	}
 
-	// Continue in this run: PRs made with the fork's GITHUB_TOKEN do not trigger CI.
 	// The named context returns the latest recording status even after hundreds of other checks.
 	const query = `query($owner:String!, $name:String!, $base:String!, $branch:String!) {
 		repository(owner:$owner, name:$name) {
@@ -221,7 +220,7 @@ func recordPullRequest(ctx context.Context, opts updateOptions, plan updatePlan,
 	if err := checkArtifactDirectory(opts.Root, opts.Artifacts); err != nil {
 		return err
 	}
-	candidate, err := prepareCandidate(ctx, opts.Root, plan, opts.BaseSHA)
+	candidate, err := prepareCandidate(ctx, record, plan, opts.BaseSHA)
 	if err != nil {
 		return err
 	}

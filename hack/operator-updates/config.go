@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,10 +142,8 @@ func capturePolicies(ctx context.Context, root, group string, defaults map[strin
 	}
 	cmd := exec.CommandContext(ctx, "bash", filepath.Join("hack/e2e", directory, group, "check-updates.sh"), "--print-args")
 	cmd.Dir = root
-	// Expand the wrapper's arguments against this checkout's pins, even if the caller set overrides.
-	env := environment(os.Environ())
-	maps.Copy(env, defaults)
-	cmd.Env = environmentList(env)
+	// os/exec gives these checkout defaults precedence over inherited pin overrides.
+	cmd.Env = append(os.Environ(), environmentList(defaults)...)
 	output, err := cmd.Output()
 	if err != nil {
 		return options{}, fmt.Errorf("capture %s release policy: %w", group, err)

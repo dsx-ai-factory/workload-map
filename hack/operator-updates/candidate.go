@@ -39,13 +39,13 @@ const (
 
 var safeVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]*$`)
 
-func prepareCandidate(ctx context.Context, root string, plan updatePlan, base string) (candidate, error) {
+func prepareCandidate(ctx context.Context, commands executor, plan updatePlan, base string) (candidate, error) {
 	var result candidate
-	before, err := gitOutput(ctx, root, "show", base+":"+pinsPath)
+	before, err := commands.output(ctx, "git", "show", base+":"+pinsPath)
 	if err != nil {
 		return result, err
 	}
-	after, err := os.ReadFile(filepath.Join(root, pinsPath))
+	after, err := os.ReadFile(filepath.Join(commands.dir, pinsPath))
 	if err != nil {
 		return result, fmt.Errorf("read candidate pins: %w", err)
 	}
@@ -92,18 +92,18 @@ func prepareCandidate(ctx context.Context, root string, plan updatePlan, base st
 			return result, err
 		}
 		directory := path.Join(recordingsPath, workload, version)
-		if err := checkRecordingPath(root, directory, true); err != nil {
+		if err := checkRecordingPath(commands.dir, directory, true); err != nil {
 			return result, err
 		}
 		versions[workload] = version
 		directories = append(directories, directory)
 	}
 	result = candidate{Base: base, Group: plan.Group, Versions: versions, Directories: directories, Pins: changes, Defaults: updated}
-	_, err = validateCandidateChanges(ctx, root, result, false)
+	_, err = validateCandidateChanges(ctx, commands, result, false)
 	return result, err
 }
 
-func verifyInstalled(candidate candidate, plan updatePlan, installed string) error {
+func verifyInstalled(candidate candidate, installed string) error {
 	values := make(map[string]string)
 	for line := range strings.SplitSeq(strings.TrimSpace(installed), "\n") {
 		name, version, ok := strings.Cut(line, "=")
@@ -117,11 +117,11 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 	}
 	expected := make(map[string]string, len(candidate.Versions))
 	maps.Copy(expected, candidate.Versions)
-	if plan.Group == "knative" {
+	if candidate.Group == "knative" {
 		expected["kourier"] = candidate.Defaults["KOURIER_VERSION"]
 	}
-	if _, infrastructure := infrastructureWorkloads[plan.Group]; infrastructure {
-		expected[plan.Group] = candidate.Defaults[versionVariable(plan.Group)]
+	if _, infrastructure := infrastructureWorkloads[candidate.Group]; infrastructure {
+		expected[candidate.Group] = candidate.Defaults[versionVariable(candidate.Group)]
 	}
 	for operator, version := range expected {
 		if version == "" || values[operator] != version {
@@ -132,7 +132,7 @@ func verifyInstalled(candidate candidate, plan updatePlan, installed string) err
 }
 
 func stageRecordings(ctx context.Context, candidate candidate, commands executor) error {
-	files, err := validateCandidateChanges(ctx, commands.dir, candidate, true)
+	files, err := validateCandidateChanges(ctx, commands, candidate, true)
 	if err != nil {
 		return err
 	}
@@ -204,15 +204,15 @@ func (c candidate) allowsRecording(name string) bool {
 		slices.Contains(c.Directories, path.Dir(catalog))
 }
 
-func validateCandidateChanges(ctx context.Context, root string, candidate candidate, afterRecording bool) ([]string, error) {
+func validateCandidateChanges(ctx context.Context, commands executor, candidate candidate, afterRecording bool) ([]string, error) {
 	var deleted []string
 	base := candidate.Base
 	if afterRecording {
 		// Stage changes relative to the PR head, including retired recordings added by the PR.
 		base = "HEAD"
 	}
-	for _, args := range [][]string{{"diff", "--name-only", "--no-renames", "-z", base}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
-		changed, err := gitOutput(ctx, root, args...)
+	for _, args := range [][]string{{"git", "diff", "--name-only", "--no-renames", "-z", base}, {"git", "ls-files", "--others", "--exclude-standard", "-z"}} {
+		changed, err := commands.output(ctx, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -224,8 +224,8 @@ func validateCandidateChanges(ctx context.Context, root string, candidate candid
 			if !allowedPin && !candidate.allowsRecording(name) {
 				return nil, fmt.Errorf("unexpected changed file: %s", name)
 			}
-			err := checkRecordingPath(root, name, false)
-			if afterRecording && args[0] == "diff" && errors.Is(err, fs.ErrNotExist) {
+			err := checkRecordingPath(commands.dir, name, false)
+			if afterRecording && args[1] == "diff" && errors.Is(err, fs.ErrNotExist) {
 				deleted = append(deleted, name)
 			} else if err != nil {
 				return nil, err

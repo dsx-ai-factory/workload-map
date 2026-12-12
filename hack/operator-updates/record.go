@@ -68,7 +68,7 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 		}
 	}()
 
-	patch, err := gitOutput(ctx, opts.Root, "diff", opts.BaseSHA, "--", pinsPath)
+	patch, err := exec.output(ctx, "git", "diff", opts.BaseSHA, "--", pinsPath)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func recordUpdate(ctx context.Context, opts updateOptions, plan updatePlan, cand
 	if err != nil {
 		return fmt.Errorf("read installed versions: %w", err)
 	}
-	if err := verifyInstalled(candidate, plan, string(installed)); err != nil {
+	if err := verifyInstalled(candidate, string(installed)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(opts.Artifacts, "installed-versions"), installed, 0o644); err != nil {

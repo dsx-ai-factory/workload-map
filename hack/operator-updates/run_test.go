@@ -204,9 +204,16 @@ case "$step" in
   'kubectl get') echo '{"items":[]}' ;;
 esac
 `
-			installTestCommands(t, map[string]string{"gh": stub, "go": stub, "make": stub, "kind": stub, "kubectl": stub})
+			git, err := exec.LookPath("git")
+			requireNoError(t, err)
+			t.Setenv("TEST_GIT", git)
+			const gitStub = `#!/bin/sh
+case "$1" in show|diff|ls-files) test -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}${RENOVATE_TOKEN:-}" || exit 1;; esac
+exec "$TEST_GIT" "$@"
+`
+			installTestCommands(t, map[string]string{"git": gitStub, "gh": stub, "go": stub, "make": stub, "kind": stub, "kubectl": stub})
 			var output bytes.Buffer
-			err := recordPullRequest(t.Context(), opts, plan, head, executor{dir: f.root, env: os.Environ(), stdout: &output, stderr: &output})
+			err = recordPullRequest(t.Context(), opts, plan, head, executor{dir: f.root, env: os.Environ(), stdout: &output, stderr: &output})
 			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("recordPullRequest() = %v, want %q\n%s", err, tc.want, &output)
 			}
@@ -258,38 +265,22 @@ esac
 }
 
 func TestOutputJSON(t *testing.T) {
-	for _, test := range []struct {
-		name, script, wantError string
-		wantValue               int
-	}{
-		{"success", `printf '{"value":7}'`, "", 7},
-		{"invalidJSON", `printf 'invalid'`, "decode sh output: invalid character 'i' looking for beginning of value", 0},
-		{"commandFailure", `printf '{"value":7}'; printf 'failed\n' >&2; exit 2`, "sh: failed: exit status 2", 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var value struct{ Value int }
-			err := (executor{}).outputJSON(t.Context(), &value, "sh", "-c", test.script)
-			if test.wantError == "" {
-				requireNoError(t, err)
-			} else if err == nil || err.Error() != test.wantError {
-				t.Fatalf("outputJSON() error = %v, want %q", err, test.wantError)
-			}
-			if value.Value != test.wantValue {
-				t.Fatalf("decoded value = %d, want %d", value.Value, test.wantValue)
-			}
-			switch test.name {
-			case "invalidJSON":
-				var syntax *json.SyntaxError
-				if !errors.As(err, &syntax) {
-					t.Fatalf("expected a JSON syntax error, got %v", err)
-				}
-			case "commandFailure":
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() != 2 {
-					t.Fatalf("command error must retain exit status: %v", err)
-				}
-			}
-		})
+	var value struct{ Value int }
+	decode := func(script string) error {
+		return (executor{}).outputJSON(t.Context(), &value, "sh", "-c", script)
+	}
+	requireNoError(t, decode(`printf '{"value":7}'`))
+	if value.Value != 7 {
+		t.Fatalf("decoded value = %d, want 7", value.Value)
+	}
+	var syntax *json.SyntaxError
+	if err := decode("printf invalid"); !errors.As(err, &syntax) || !strings.HasPrefix(err.Error(), "decode sh output: ") {
+		t.Fatalf("expected a syntax error with the command name, got %v", err)
+	}
+	var exit *exec.ExitError
+	err := decode(`printf '{"value":9}'; echo failed >&2; exit 2`)
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 || err.Error() != "sh: failed: exit status 2" || value.Value != 7 {
+		t.Fatalf("failed command returned %v and value %d", err, value.Value)
 	}
 }
 

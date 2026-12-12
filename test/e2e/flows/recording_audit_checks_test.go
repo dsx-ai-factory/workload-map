@@ -6,6 +6,7 @@ package flows
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -20,6 +21,22 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 )
+
+// Negative cases stop at the first assertion. Keep this handler private to the case
+// so unrelated Go and Ginkgo tests retain their own failure handling.
+func auditError(report types.Report, labels, dir, root string) (err error) {
+	g := NewGomega(func(message string, _ ...int) {
+		err = errors.New(message)
+		panic(err)
+	})
+	defer func() {
+		if p := recover(); p != nil && p != err {
+			panic(p)
+		}
+	}()
+	auditReport(g, report, labels, dir, root)
+	return nil
+}
 
 func discoverRecordingFlows(t *testing.T, labels string, args ...string) (types.Report, string, error) {
 	t.Helper()
@@ -75,9 +92,27 @@ func TestRecordingAuditDiscovery(t *testing.T) {
 	_, err = os.Stat(filepath.Join(proof, "recorded.json"))
 	g.Expect(os.IsNotExist(err)).To(BeTrue())
 	for _, flag := range []string{"-ginkgo.focus=running", "-ginkgo.skip=running", "-ginkgo.focus-file=sandbox_test.go", "-ginkgo.skip-file=sandbox_test.go", "-ginkgo.sem-ver-filter=1.5.0"} {
-		_, _, err := discoverRecordingFlows(t, "agent-sandbox", flag)
+		_, rejected, err := discoverRecordingFlows(t, "agent-sandbox", flag)
 		g.Expect(err).To(HaveOccurred(), flag)
+		contents, err := os.ReadDir(rejected)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(contents).To(BeEmpty(), flag)
 	}
+}
+
+func TestRecordingAuditJobSetLabels(t *testing.T) {
+	g := NewWithT(t)
+	report, proof, err := discoverRecordingFlows(t, "jobset")
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(string(mustReadAuditFile(t, filepath.Join(proof, "expected.json")))).To(ContainSubstring("JobSet running [jobset]"))
+	for i := range report.SpecReports {
+		spec := &report.SpecReports[i]
+		if spec.FullText() == "JobSet running" {
+			spec.ContainerHierarchyLabels = [][]string{{"JOBSET"}}
+		}
+	}
+	auditReport(g, report, "jobset", proof, recordedData)
+	g.Expect(string(mustReadAuditFile(t, filepath.Join(proof, "expected.json")))).To(ContainSubstring("JobSet running [JOBSET]"))
 }
 
 func TestRecordingAuditSandbox(t *testing.T) {
@@ -87,21 +122,21 @@ func TestRecordingAuditSandbox(t *testing.T) {
 	candidate := filepath.Join(filepath.Dir(proof), "candidate.json")
 	g.Expect(os.WriteFile(candidate, []byte(`{"versions":{"agent-sandbox":"v1.0.5"}}`), 0o644)).To(Succeed())
 	report.SuiteConfig.DryRun = false
-	g.Expect(auditReport(report, "agent-sandbox", proof, recordedData)).To(Succeed())
+	auditReport(g, report, "agent-sandbox", proof, recordedData)
 	actual := mustReadAuditFile(t, filepath.Join(proof, "recorded.json"))
 	g.Expect(actual).To(Equal(mustReadAuditFile(t, filepath.Join(proof, "expected.json"))))
-	// Compare against a checked-in Ginkgo report and the independent live Sandbox YAMLs.
+	// Compare against the producer's fixed JUnit and checked-in recordings.
 	var suite reporters.JUnitTestSuites
 	g.Expect(xml.Unmarshal(mustReadAuditFile(t, "testdata/sandbox.xml"), &suite)).To(Succeed())
-	want := map[string]string{}
-	for _, tc := range suite.TestSuites[0].TestCases {
+	var targets map[string]string
+	g.Expect(json.Unmarshal(actual, &targets)).To(Succeed())
+	cases := suite.TestSuites[0].TestCases
+	g.Expect(targets).To(HaveLen(len(cases)))
+	for _, tc := range cases {
 		id := strings.TrimPrefix(tc.Name, "[It] ")
 		flow, _, _ := strings.Cut(strings.TrimPrefix(id, "Sandbox "), " [")
-		want[id] = "agent-sandbox/agents-x-k8s-io-sandbox-v1beta1/" + flow + ".yaml"
+		g.Expect(targets).To(HaveKeyWithValue(id, "agent-sandbox/agents-x-k8s-io-sandbox-v1beta1/"+flow+".yaml"))
 	}
-	var got map[string]string
-	g.Expect(json.Unmarshal(actual, &got)).To(Succeed())
-	g.Expect(got).To(Equal(want))
 
 	selected := slices.IndexFunc(report.SpecReports, func(s types.SpecReport) bool {
 		return s.LeafNodeType == types.NodeTypeIt && s.State == types.SpecStatePassed
@@ -125,12 +160,12 @@ func TestRecordingAuditSandbox(t *testing.T) {
 			r := report
 			r.SpecReports = slices.Clone(report.SpecReports)
 			change(&r)
-			NewWithT(t).Expect(auditReport(r, "agent-sandbox", proof, recordedData)).To(HaveOccurred())
+			NewWithT(t).Expect(auditError(r, "agent-sandbox", proof, recordedData)).To(HaveOccurred())
 		})
 	}
 	for _, contents := range []string{`{}`, `{"versions":{"agent-sandbox":"../escape"}}`, "invalid"} {
 		g.Expect(os.WriteFile(candidate, []byte(contents), 0o644)).To(Succeed())
-		g.Expect(auditReport(report, "agent-sandbox", proof, recordedData)).To(HaveOccurred(), contents)
+		g.Expect(auditError(report, "agent-sandbox", proof, recordedData)).To(HaveOccurred(), contents)
 	}
 }
 
@@ -196,7 +231,7 @@ func TestRecordingAuditEvidence(t *testing.T) {
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(os.WriteFile(path, data, 0o644)).To(Succeed())
 			}
-			g.Expect(auditReport(report, op, proof, root)).To(HaveOccurred())
+			g.Expect(auditError(report, op, proof, root)).To(HaveOccurred())
 		})
 	}
 }

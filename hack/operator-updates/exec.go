@@ -122,11 +122,3 @@ func writeJSONFile(path string, value any) error {
 	}
 	return nil
 }
-
-func gitOutput(ctx context.Context, root string, args ...string) ([]byte, error) {
-	output, err := (executor{dir: root, env: os.Environ()}).output(ctx, append([]string{"git"}, args...)...)
-	if err != nil {
-		return nil, fmt.Errorf("git %s: %w", args[0], err)
-	}
-	return output, nil
-}

@@ -22,21 +22,19 @@ func testPlan(t *testing.T, group, base string) updatePlan {
 }
 
 func TestOperatorGroups(t *testing.T) {
-	checker, err := os.ReadFile("../e2e/check-updates.sh")
-	requireNoError(t, err)
-	inventory := regexp.MustCompile(`(?m)^ALL_OPERATORS=\(([^)]+)\)$`).FindSubmatch(checker)
-	if inventory == nil {
-		t.Fatal("missing checker inventory")
-	}
 	all, err := operatorGroups("all")
 	requireNoError(t, err)
 	manual := []string{"kueue", "argo-rollouts", "openkruise", "volcano"}
+	wrappers, err := filepath.Glob("../e2e/*/*/check-updates.sh")
+	requireNoError(t, err)
 	registered := slices.Concat(all, manual)
-	checkerGroups := strings.Fields(string(inventory[1]))
+	for i, script := range wrappers {
+		wrappers[i] = filepath.Base(filepath.Dir(script))
+	}
+	slices.Sort(wrappers)
 	slices.Sort(registered)
-	slices.Sort(checkerGroups)
-	if !slices.Equal(registered, checkerGroups) {
-		t.Fatalf("automated %v and manual %v differ from the checker inventory %s", all, manual, inventory[1])
+	if !slices.Equal(registered, wrappers) {
+		t.Fatalf("automated and manual groups %v differ from registered checkers %v", registered, wrappers)
 	}
 	data, err := os.ReadFile("../e2e/global.env")
 	requireNoError(t, err)
@@ -45,7 +43,6 @@ func TestOperatorGroups(t *testing.T) {
 	components := 0
 	for _, group := range all {
 		plan := testPlan(t, group, "main")
-		components += len(plan.Pins)
 		workloads := map[string]string{"cert-manager": "kserve", "fake-gpu-operator": "grove", "kai-scheduler": "grove,dynamo"}[group]
 		if workloads == "" {
 			workloads = group
@@ -62,7 +59,12 @@ func TestOperatorGroups(t *testing.T) {
 			t.Fatalf("operatorGroups(%s) = %v, %v", group, one, err)
 		}
 		config := configFor(t, plan, "main")
-		for i, manager := range config["customManagers"].([]map[string]any) {
+		managers := config["customManagers"].([]map[string]any)
+		if len(managers) != len(plan.Pins) {
+			t.Fatalf("%s: got %d managers for %d pins", group, len(managers), len(plan.Pins))
+		}
+		components += len(managers)
+		for i, manager := range managers {
 			op := plan.policy.operators[i]
 			variable := versionVariable(op.name)
 			re := regexp.MustCompile(manager["matchStrings"].([]string)[0])
@@ -96,21 +98,17 @@ func TestRecordingVersion(t *testing.T) {
 }
 
 func TestPlanForkBranches(t *testing.T) {
-	first := testPlan(t, "jobset", "validation-one")
-	second := testPlan(t, "jobset", "validation-two")
-	if first.Branch == second.Branch || !regexp.MustCompile(`^renovate-operators/jobset/[a-f0-9]{8}/update$`).MatchString(first.Branch) {
-		t.Fatalf("fork branches are not isolated: %s and %s", first.Branch, second.Branch)
+	const want = "renovate-operators/jobset/27d4c1e9/update"
+	if got := testPlan(t, "jobset", "renovate-operator-ci-validation").Branch; got != want {
+		t.Fatalf("fork branch = %s, want %s", got, want)
 	}
-	if got := testPlan(t, "jobset", "renovate-operator-ci-validation").Branch; got != "renovate-operators/jobset/27d4c1e9/update" {
-		t.Errorf("fork branch = %s, want existing validation branch", got)
+	if testPlan(t, "jobset", "another-base").Branch == want {
+		t.Fatal("two fork bases share an update branch")
 	}
 }
 
 func TestPlanErrors(t *testing.T) {
-	if _, err := operatorGroups("../jobset"); err == nil {
-		t.Error("operatorGroups accepted an unknown group")
-	}
-	if _, err := makePlan(t.Context(), "", "../jobset", ""); err == nil {
+	if _, err := makePlan(t.Context(), "../..", "../jobset", ""); err == nil || !strings.Contains(err.Error(), "unknown operator group") {
 		t.Error("makePlan accepted an unknown group")
 	}
 	if _, err := makePlan(t.Context(), t.TempDir(), "jobset", ""); err == nil {
@@ -211,13 +209,11 @@ func TestConfigReleasePolicies(t *testing.T) {
 	if got := kai[0]["allowedVersions"]; got != `!/^(0\.20\.0|0\.20\.1)$/` {
 		t.Errorf("KAI allowedVersions = %v, want retracted versions excluded", got)
 	}
-	if got := len(testConfig(t, "knative")["customManagers"].([]map[string]any)); got != 2 {
-		t.Errorf("Knative manager count = %d, want 2", got)
-	}
 }
 
 func TestConfigDraftPR(t *testing.T) {
-	config := testConfig(t, "jobset")
+	plan := testPlan(t, "jobset", "validation")
+	config := configFor(t, plan, "validation")
 	for name, want := range map[string]any{
 		"requireConfig": "ignored", "platformCommit": "disabled", "prCreation": "immediate",
 		"draftPR": true, "automerge": false, "ignoreTests": false, "dependencyDashboard": false,
@@ -234,7 +230,6 @@ func TestConfigDraftPR(t *testing.T) {
 			t.Errorf("obsolete publication setting %s", name)
 		}
 	}
-	plan := testPlan(t, "jobset", "validation")
 	if got := config["branchPrefix"].(string) + config["group"].(map[string]string)["branchTopic"]; got != plan.Branch {
 		t.Errorf("configured branch = %s, want %s", got, plan.Branch)
 	}
@@ -242,20 +237,15 @@ func TestConfigDraftPR(t *testing.T) {
 
 func TestConfigErrors(t *testing.T) {
 	plan := testPlan(t, "jobset", "main")
-	cases := map[string]map[string]string{
-		"MissingRepository": {"E2E_UPDATE_BASE_BRANCH": "main"},
-		"InvalidRepository": {"GITHUB_REPOSITORY": "example/repo/extra", "E2E_UPDATE_BASE_BRANCH": "main"},
-		"MissingBase":       {"GITHUB_REPOSITORY": "example/repo"},
-		"InvalidBase":       {"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "invalid branch"},
-		"ReservedBase":      {"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "$default"},
-		"UpstreamOtherBase": {"GITHUB_REPOSITORY": "dsx-ai-factory/workload-map", "E2E_UPDATE_BASE_BRANCH": "other"},
-	}
-	for name, env := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := renovateConfig(plan, env); err == nil {
-				t.Errorf("renovateConfig accepted invalid environment: %v", env)
-			}
-		})
+	for _, tc := range []struct{ repo, base string }{
+		{"", "main"}, {"example/repo/extra", "main"}, {"example/repo", ""},
+		{"example/repo", "invalid branch"}, {"example/repo", "$default"},
+		{"dsx-ai-factory/workload-map", "other"},
+	} {
+		env := map[string]string{"GITHUB_REPOSITORY": tc.repo, "E2E_UPDATE_BASE_BRANCH": tc.base}
+		if _, err := renovateConfig(plan, env); err == nil {
+			t.Errorf("accepted repository %q with base %q", tc.repo, tc.base)
+		}
 	}
 	plan.policy.excludedTags = []string{"wrong-prefix-1.2.3"}
 	if _, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "main"}); err == nil {

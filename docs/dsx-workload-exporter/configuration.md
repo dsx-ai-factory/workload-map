@@ -306,7 +306,10 @@ How exactly the exporter can judge depends on what it knows about Prometheus:
   certificates in `tls.crt` as intermediates. A cross-signed copy of the root
   in `tls.crt` that has expired or is not valid yet then does not matter, since
   Prometheus stops at the root it trusts. A new CA in the ConfigMap or Secret
-  is read again with the certificate.
+  is read again with the certificate. While the CA file cannot be read or
+  holds no certificate, the Pod reports not ready, because Prometheus cannot
+  verify the certificate either. The exporter keeps serving its last
+  certificate meanwhile.
 - Without the CA, which CA Prometheus trusts cannot be seen. The exporter
   verifies the server certificate against each certificate in `tls.crt` that
   issued it, as if Prometheus trusted that issuer or a CA above it, and does

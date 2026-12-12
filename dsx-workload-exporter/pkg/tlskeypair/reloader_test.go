@@ -422,6 +422,39 @@ func TestCertificateJudgesThePairsAgainWhenTheCAChanges(t *testing.T) {
 	require.ErrorContains(t, pair.Valid(), "unknown authority", "the served pair is judged again with the CA")
 }
 
+func TestValidReportsNotReadyWhileTheCAFileCannotBeUsed(t *testing.T) {
+	now := time.Now()
+	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
+	caDir := t.TempDir()
+	caFile := writeRoots(t, caDir, root.cert)
+	dir := t.TempDir()
+	writeChain(t, dir, 1, now.Add(-time.Minute), now.Add(12*time.Hour), root)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), Peer{Usage: x509.ExtKeyUsageServerAuth, RootsFile: caFile})
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+	require.NoError(t, pair.Valid())
+	served := pair.Certificate()
+
+	require.NoError(t, os.Remove(caFile))
+	require.ErrorContains(t, pair.Valid(), "read CA certificates")
+	require.Same(t, served, pair.Certificate(), "the last certificate is served meanwhile")
+	writeRoots(t, caDir, root.cert)
+	require.NoError(t, pair.Valid(), "the same CA certificates as before are read again")
+
+	require.NoError(t, os.WriteFile(caFile, nil, 0o600))
+	writeChain(t, dir, 2, now.Add(-time.Minute), now.Add(12*time.Hour), root)
+	for range 3 {
+		require.ErrorContains(t, pair.Valid(), "peers cannot verify the served TLS certificate chain: CA certificates "+caFile+" hold no PEM certificate")
+		require.Same(t, served, pair.Certificate(), "a renewal waits for usable CA certificates")
+	}
+	require.Equal(t, 2, strings.Count(logs.String(), "reporting not ready"), "each reason is logged once")
+
+	writeRoots(t, caDir, root.cert)
+	require.NoError(t, pair.Valid())
+	require.EqualValues(t, 2, serial(t, pair.Certificate()), "the renewal is served once the CA certificates can be used")
+}
+
 func TestValidReportsWhenTheCAExpires(t *testing.T) {
 	clock := time.Now()
 	root := newIssuer(t, "root", clock.Add(-24*time.Hour), clock.Add(time.Hour), nil)

@@ -86,6 +86,40 @@ func nestedView() *workload.DescribeView {
 	}
 }
 
+// sliceView is a workload on a node with a mixed MIG layout: a server holding
+// slices of two profiles beside one whole GPU, and a client holding none.
+func sliceView() *workload.DescribeView {
+	server := workload.Resources{
+		GPUs: 2, CPUMillis: 2000, MemoryBytes: 8 << 30,
+		MIG: map[string]int64{"3g.20gb": 2, "1g.10gb": 4},
+	}
+	client := workload.Resources{CPUMillis: 1000, MemoryBytes: 2 << 30}
+	total := workload.Resources{
+		GPUs: 2, CPUMillis: 3000, MemoryBytes: 10 << 30,
+		MIG: map[string]int64{"3g.20gb": 2, "1g.10gb": 4},
+	}
+	return &workload.DescribeView{
+		View:      workload.View{Name: "slices", Namespace: "ml-team", Kind: "Deployment", Phases: []string{"Running"}},
+		Resources: total,
+		Components: []workload.ComponentView{
+			{
+				Name:      "server",
+				Replicas:  workload.Replicas{Desired: 2, Current: 1, Ready: 1},
+				Resources: server,
+				Pods: []workload.PodView{{
+					Name: "server-0", Phase: "Running", Ready: true, Node: ptr.To("node-01"),
+					Resources: workload.Resources{MIG: map[string]int64{"3g.20gb": 1, "1g.10gb": 2}},
+				}},
+			},
+			{
+				Name:      "client",
+				Replicas:  workload.Replicas{Desired: 1, Current: 1, Ready: 1},
+				Resources: client,
+			},
+		},
+	}
+}
+
 // wideView is a workload whose root fans out into n components with one ready
 // pod each, the shape --component-limit exists for.
 func wideView(n int) *workload.DescribeView {
@@ -534,6 +568,114 @@ var _ = Describe("RenderWorkload", func() {
 			Expect(found).To(BeTrue())
 			Expect(resources).NotTo(ContainSubstring("mid"))
 			Expect(resources).To(ContainSubstring("TOTAL       3          3"))
+		})
+	})
+
+	// A MIG slice is a fraction of a GPU: the GPU column keeps counting whole
+	// devices, and the slices get a column of their own, per profile.
+	Context("MIG slices", func() {
+		It("adds a MIG column beside GPU, with the profiles in name order", func() {
+			_, resources, found := strings.Cut(renderWorkload(sliceView(), DescribeOptions{}), "Resources:\n")
+			Expect(found).To(BeTrue())
+
+			rows := cells(resources)
+			Expect(rows[0]).To(Equal([]string{"COMPONENT", "REPLICAS", "GPU", "MIG", "CPU", "MEMORY"}))
+			Expect(rows[1]).To(Equal([]string{"server", "2", "2", "1g.10gb=4,3g.20gb=2", "2", "8Gi"}))
+			Expect(rows[2]).To(Equal([]string{"client", "1", "0", "<none>", "1", "2Gi"}))
+			Expect(rows[3]).To(Equal([]string{"TOTAL", "3", "2", "1g.10gb=4,3g.20gb=2", "3", "10Gi"}))
+		})
+
+		It("leaves the resources table as it was for a workload without slices", func() {
+			_, resources, found := strings.Cut(renderWorkload(detailView(), DescribeOptions{}), "Resources:\n")
+			Expect(found).To(BeTrue())
+
+			Expect(cells(resources)[0]).To(Equal([]string{"COMPONENT", "REPLICAS", "GPU", "CPU", "MEMORY"}))
+			Expect(resources).NotTo(ContainSubstring("MIG"))
+		})
+
+		It("names the slices in the tree rows of components and pods", func() {
+			lines := treeLines(renderWorkload(sliceView(), DescribeOptions{}))
+
+			Expect(lines[0]).To(ContainSubstring("gpu: 2, mig: 1g.10gb=4,3g.20gb=2"))
+			Expect(lines[1]).To(ContainSubstring("mig: 1g.10gb=2,3g.20gb=1"))
+			Expect(lines[1]).NotTo(ContainSubstring("gpu:"))
+			Expect(lines[2]).NotTo(ContainSubstring("mig"), "a component with no slices has an empty cell")
+		})
+
+		It("breaks the slices down into rows that sum to the total", func() {
+			view := sliceView()
+			view.Components = []workload.ComponentView{{
+				Name:      "mid",
+				Replicas:  workload.Replicas{Desired: 2, Current: 2, Ready: 2},
+				Resources: workload.Resources{MIG: map[string]int64{"1g.10gb": 5, "3g.20gb": 1}},
+				Pods: []workload.PodView{
+					{Name: "mid-0", Phase: "Running", Ready: true, Node: ptr.To("node-01")},
+					{Name: "mid-1", Phase: "Running", Ready: true, Node: ptr.To("node-01")},
+				},
+				Children: []workload.ComponentView{{
+					Name:      "leaf",
+					Replicas:  workload.Replicas{Desired: 3, Current: 3, Ready: 3},
+					Resources: workload.Resources{MIG: map[string]int64{"1g.10gb": 3, "3g.20gb": 1}},
+				}},
+			}}
+			view.Resources = workload.Resources{MIG: map[string]int64{"1g.10gb": 5, "3g.20gb": 1}}
+
+			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			Expect(found).To(BeTrue())
+
+			rows := cells(resources)
+			Expect(rows[1][3]).To(Equal("1g.10gb=2"), "the parent is charged only what its child does not hold")
+			Expect(rows[2][3]).To(Equal("1g.10gb=3,3g.20gb=1"))
+			Expect(rows[3][3]).To(Equal("1g.10gb=5,3g.20gb=1"))
+			Expect(view.Components[0].Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 5, "3g.20gb": 1}),
+				"rendering does not change the view")
+		})
+
+		It("does not mistake a component with slices of its own for a grouping one", func() {
+			view := sliceView()
+			view.Components = []workload.ComponentView{{
+				Name:      "mid",
+				Replicas:  workload.Replicas{Desired: 3, Current: 3, Ready: 3},
+				Resources: workload.Resources{MIG: map[string]int64{"1g.10gb": 3}},
+				Children: []workload.ComponentView{{
+					Name:      "leaf",
+					Replicas:  workload.Replicas{Desired: 3, Current: 3, Ready: 3},
+					Resources: workload.Resources{MIG: map[string]int64{"1g.10gb": 1}},
+				}},
+			}}
+			view.Resources = workload.Resources{MIG: map[string]int64{"1g.10gb": 3}}
+
+			_, resources, found := strings.Cut(renderWorkload(view, DescribeOptions{}), "Resources:\n")
+			Expect(found).To(BeTrue())
+			Expect(resources).To(ContainSubstring("mid"), "its own two slices are not a child's")
+		})
+
+		It("emits slices as a number per profile in machine output, and omits them when absent", func() {
+			var out bytes.Buffer
+			Expect(RenderWorkload(&out, sliceView(), DescribeOptions{Output: OutputJSON})).To(Succeed())
+
+			var decoded map[string]any
+			Expect(json.Unmarshal(out.Bytes(), &decoded)).To(Succeed())
+			Expect(decoded["resources"]).To(HaveKeyWithValue("gpus", BeNumerically("==", 2)))
+			mig := decoded["resources"].(map[string]any)["mig"]
+			Expect(mig).To(HaveKeyWithValue("1g.10gb", BeNumerically("==", 4)))
+			Expect(mig).To(HaveKeyWithValue("3g.20gb", BeNumerically("==", 2)))
+
+			out.Reset()
+			Expect(RenderWorkload(&out, detailView(), DescribeOptions{Output: OutputJSON})).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring(`"mig"`))
+		})
+
+		It("agrees between json and yaml on a view with slices", func() {
+			var asJSON, asYAML bytes.Buffer
+			Expect(RenderWorkload(&asJSON, sliceView(), DescribeOptions{Output: OutputJSON})).To(Succeed())
+			Expect(RenderWorkload(&asYAML, sliceView(), DescribeOptions{Output: OutputYAML})).To(Succeed())
+
+			var fromJSON, fromYAML workload.DescribeView
+			Expect(json.Unmarshal(asJSON.Bytes(), &fromJSON)).To(Succeed())
+			Expect(decodeYAML(asYAML.Bytes(), &fromYAML)).To(Succeed())
+			Expect(fromYAML).To(Equal(fromJSON))
+			Expect(fromJSON.Resources.MIG).To(Equal(map[string]int64{"1g.10gb": 4, "3g.20gb": 2}))
 		})
 	})
 

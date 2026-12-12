@@ -77,6 +77,8 @@ The two-token form `kli describe jobset my-training` works as well. The output s
 - The normalized phase.
 - The resources that each component requests, and their total.
 
+The `GPU` column counts whole GPUs, requested as `nvidia.com/gpu`. A MIG slice is a fraction of a GPU, so it is not added to that count. When a workload requests MIG slices, such as `nvidia.com/mig-1g.10gb`, the resources table gains a `MIG` column with the number of slices of each profile, for example `1g.10gb=2`. With `-o json`, the counts are under `resources.mig`. For a component, the counts include its child components. They can be larger than the counts in the table row of that component.
+
 For a complete output, refer to the [CLI quickstart](../getting-started/quickstarts/quickstart-cli.md).
 
 A large workload can have many pods and components. To keep the output short, set a limit. When you set a limit, the output shows the unhealthy pods and components first:

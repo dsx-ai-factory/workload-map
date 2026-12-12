@@ -67,11 +67,15 @@ type Reloader struct {
 	// that do not parse are parsed again only once a file changes.
 	failed     error
 	failedSums digests
-	// roots are the CA certificates of the peer's RootsFile, read from contents
-	// with digest rootsSum, or rootsErr when those contents hold none.
-	roots    *roots
-	rootsSum [sha256.Size]byte
-	rootsErr error
+	// roots are the last CA certificates read from the peer's RootsFile.
+	// rootsErr says why the file cannot be used now, if it cannot: it could
+	// not be read, or its contents, with digest rootsSum, hold no
+	// certificate. rootsRead says the contents with digest rootsSum were
+	// parsed, so they are not parsed again.
+	roots     *roots
+	rootsSum  [sha256.Size]byte
+	rootsRead bool
+	rootsErr  error
 	// noted is the last reason logged for not serving the files, so each reason
 	// is logged once, not on every handshake that meets it.
 	noted string
@@ -138,18 +142,22 @@ func (r *Reloader) Certificate() *tls.Certificate {
 
 // Valid rereads the files like Certificate, then reports whether a peer can
 // verify the chain it would serve now. A peer rejects it otherwise, so a
-// server whose chain is not valid should not count as ready.
+// server whose chain is not valid should not count as ready. Neither should
+// one whose peers' CA certificates cannot be used: peers that read the same
+// file cannot verify anything.
 func (r *Reloader) Valid() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.refresh()
 	var err error
-	switch state, at, why := r.certUse.at(r.now()); state {
-	case notYetValid:
+	switch state, at, why := r.certUse.at(r.now()); {
+	case r.rootsErr != nil:
+		err = fmt.Errorf("peers cannot verify the served TLS certificate chain: %w", r.rootsErr)
+	case state == notYetValid:
 		err = fmt.Errorf("the served TLS certificate chain is not valid until %s", at.UTC().Format(time.RFC3339))
-	case expired:
+	case state == expired:
 		err = fmt.Errorf("the served TLS certificate chain expired at %s", at.UTC().Format(time.RFC3339))
-	case unusable:
+	case state == unusable:
 		err = fmt.Errorf("the served TLS certificate chain cannot be used: %w", why)
 	}
 	reason := ""
@@ -218,20 +226,22 @@ func (r *Reloader) reload() error {
 
 // reloadRoots rereads the peer's CA certificates, when it has a RootsFile. A
 // peer that trusts other CAs verifies differently, so new ones judge the
-// served and pending pairs again.
+// served and pending pairs again. While the file cannot be used, the pairs
+// keep the last CA certificates that could.
 func (r *Reloader) reloadRoots() error {
 	if r.peer.RootsFile == "" {
 		return nil
 	}
 	contents, err := os.ReadFile(r.peer.RootsFile)
 	if err != nil {
-		return fmt.Errorf("read CA certificates: %w", err)
-	}
-	sum := sha256.Sum256(contents)
-	if (r.roots != nil || r.rootsErr != nil) && sum == r.rootsSum {
+		r.rootsErr, r.rootsRead = fmt.Errorf("read CA certificates: %w", err), false
 		return r.rootsErr
 	}
-	r.rootsSum = sum
+	sum := sha256.Sum256(contents)
+	if r.rootsRead && sum == r.rootsSum {
+		return r.rootsErr
+	}
+	r.rootsSum, r.rootsRead = sum, true
 	certs := parseCertificates(contents)
 	if len(certs) == 0 {
 		r.rootsErr = fmt.Errorf("CA certificates %s hold no PEM certificate", r.peer.RootsFile)

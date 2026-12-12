@@ -212,6 +212,49 @@ func TestReadinessAgreesWithAClientThatVerifiesTheChain(t *testing.T) {
 	}
 }
 
+func TestReadinessReportsACAFileThatCannotBeUsed(t *testing.T) {
+	ca := newTestCA(t)
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
+	require.NoError(t, os.WriteFile(caFile, caPEM, 0o600))
+	certFile, keyFile := ca.writeServingPair(t, t.TempDir(), 2)
+	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile, Scrape{CAFile: caFile})
+	require.NoError(t, err)
+	address := startTLSApplication(t, tlsConfig, tlsValid)
+
+	// Like the kubelet's HTTPS probe, this client does not verify the certificate.
+	readyz := func() (int, string) {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // as the kubelet probes
+			DisableKeepAlives: true,
+		}}
+		resp, err := client.Get("https://" + address + "/readyz")
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode, string(body)
+	}
+	code, _ := readyz()
+	require.Equal(t, http.StatusOK, code)
+
+	require.NoError(t, os.WriteFile(caFile, nil, 0o600))
+	code, body := readyz()
+	require.Equal(t, http.StatusServiceUnavailable, code, "Prometheus cannot verify the certificate with an empty CA file")
+	require.Contains(t, body, "hold no PEM certificate")
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: ca.pool, MinVersion: tls.VersionTLS12}, DisableKeepAlives: true,
+	}}
+	resp, err := client.Get("https://" + address + "/healthz")
+	require.NoError(t, err, "the working certificate is still served")
+	require.NoError(t, resp.Body.Close())
+
+	require.NoError(t, os.WriteFile(caFile, caPEM, 0o600))
+	code, _ = readyz()
+	require.Equal(t, http.StatusOK, code, "ready again once the CA file holds the CA")
+}
+
 // startTLSApplication serves an application over HTTPS whose runtime is ready,
 // and stops it when t ends.
 func startTLSApplication(t *testing.T, tlsConfig *tls.Config, tlsValid func() error) string {

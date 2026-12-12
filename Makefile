@@ -291,6 +291,7 @@ lint-operator-updates: golangci-lint ## Lint the operator update checker
 
 .PHONY: test-operator-updates
 test-operator-updates: ## Test operator update detection offline
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Operator update tests require Python 3.10 or newer." >&2; exit 1; }
 	cd hack/operator-updates && go test ./...
 	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 

@@ -144,11 +144,11 @@ class Lifecycle(unittest.TestCase):
         shim.chmod(0o755)
         for command in ("gh", "make", "kind", "kubectl", "go", "renovate", "renovate-config-validator"):
             (bins / command).symlink_to(shim)
-        git(root, "init", "-qb", "main")
+        git(root, "init", "--object-format=sha1", "-qb", "main")
         git(root, "config", "user.name", AUTHOR.split(" <")[0])
         git(root, "config", "user.email", AUTHOR.split(" <")[1][:-1])
         git(root, "config", "commit.gpgsign", "false")
-        git(root, "init", "-q", "--bare", str(work / "remote"))
+        git(root, "init", "--object-format=sha1", "-q", "--bare", str(work / "remote"))
         git(root, "remote", "add", "origin", str(work / "remote"))
         tools = ("KIND_VERSION", "KUBECTL_VERSION", "HELM_VERSION")
         def defaults(value):
@@ -299,7 +299,7 @@ class CandidateFiles(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "repo"
         self.root.mkdir()
-        git(self.root, "init", "-q")
+        git(self.root, "init", "--object-format=sha1", "-q")
         git(self.root, "config", "user.name", "Test")
         git(self.root, "config", "user.email", "test@example.org")
         self.pin = 'JOBSET_VERSION="${JOBSET_VERSION:-v1}"\n'

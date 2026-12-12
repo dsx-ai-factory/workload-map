@@ -125,8 +125,8 @@ to create pull requests. Use a manual or reusable workflow call with
 to upstream.
 
 To add a group, update `hack/operator-updates/config.go` and register its
-recorded kinds in `test/e2e/flows/recording_audit_test.go`. Run
-`make test-e2e-updates` and `make check`, then test the update in a fork.
+recorded kinds in `test/e2e/flows/recording_audit_test.go`. With Python 3.10 or newer,
+run `make test-e2e-updates` and `make check`, then test the update in a fork.
 
 ## Testing a configuration change
 

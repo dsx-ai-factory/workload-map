@@ -411,7 +411,7 @@ by default and is not needed for the exporter installation guide.
 | `resources` | Requests: `500m` CPU, `512Mi` memory. Limits: `2` CPU, `4Gi` memory. | Sizes the exporter container. Watch count, object size and scrape frequency affect usage. |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter` | Exporter image repository. |
 | `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. |
-| `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. |
+| `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. An empty `affinity` or `tolerations` uses `global.affinity` or `global.tolerations`. |
 | `podLabels`, `podAnnotations` | `{}` | Adds Pod metadata. Selector labels and `checksum/config` are reserved. |
 
 The default workload ClusterRole grants `list` and `watch` on every API

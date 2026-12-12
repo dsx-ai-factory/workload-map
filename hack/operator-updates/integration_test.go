@@ -418,6 +418,7 @@ func TestOperatorUpdatesStandaloneBuild(t *testing.T) {
 	fixture := t.TempDir()
 	files := []string{
 		"hack/operator-updates/go.mod",
+		"hack/operator-updates/record.py",
 		"hack/e2e/_updates.sh",
 		"hack/e2e/global.env",
 		"hack/e2e/operators/jobset/check-updates.sh",

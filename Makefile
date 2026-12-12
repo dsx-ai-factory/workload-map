@@ -292,6 +292,7 @@ lint-operator-updates: golangci-lint ## Lint the operator update checker
 .PHONY: test-operator-updates
 test-operator-updates: ## Test operator update detection offline
 	cd hack/operator-updates && go test ./...
+	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 
 .PHONY: modules-check-operator-updates
 modules-check-operator-updates: ## Verify operator update checker module metadata

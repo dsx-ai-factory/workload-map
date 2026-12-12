@@ -88,7 +88,7 @@ metadata or prove API, behavior, or Go patch compatibility. Reviewers must still
 read the changes and the CI results. Release branches retain their patch and
 digest updates within these limits.
 
-## Operator updates and recordings
+## Operator Updates and Recordings
 
 Every Sunday at 04:00 UTC, the `Renovate operators` workflow checks 14 groups on
 `main`, two at a time. Dispatch it with an `operator` name to retry one group.
@@ -99,15 +99,16 @@ and Volcano have update checks and still need manual recordings.
 
 Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`. In the
 same job, the workflow checks the PR diff, installs the candidate in a fresh kind
-cluster and verifies installed versions. Ginkgo discovers the expected flows.
-The flow suite validates each fixture, and the workflow compares the discovered
-and recorded flow lists before replay. A cert-manager change exercises KServe
+cluster and verifies installed versions. Ginkgo discovers the expected flows, then checks that each one
+ran and produced its YAML file. Replay checks the recorded states against the
+Karta catalog. A cert-manager change exercises KServe
 and the cert-manager webhook. Fake GPU Operator exercises Grove. KAI exercises
 Grove and Dynamo.
 
-The bot commits the recordings with DCO sign-off, runs `make check`, and pushes
-only if the PR head still matches. A successful head is skipped on retry. An
-unverified update goes back to draft. On failure, the draft and diagnostics stay
+GitHub signs the recording commit with the bot's DCO sign-off. The workflow
+runs `make check` on that SHA and marks it successful before updating the draft
+branch. A concurrent change to the draft prevents the push. A retry skips a
+head with successful recordings. On failure, the draft and diagnostics stay
 available for retry. Actions retains logs, reports, installed versions and image
 references for 14 days.
 
@@ -116,8 +117,7 @@ repository, such as `https://github.com/OWNER/REPO/issues/123`.
 Upstream uses `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`. The App
 needs write access to contents, pull requests and commit statuses, and read access
 to issues. Before enabling the schedule, allow the App to create branches under
-`renovate-operators/` and confirm its commits meet the base branch's signing rule.
-The recording commit currently has a DCO sign-off only.
+`renovate-operators/`.
 
 Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions
 to create pull requests. Use a manual or reusable workflow call with

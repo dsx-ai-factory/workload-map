@@ -82,21 +82,6 @@ func TestOperatorGroups(t *testing.T) {
 	}
 }
 
-func TestRecordingVersion(t *testing.T) {
-	pins := map[string]string{"KNATIVE_VERSION": "knative-v1.0.0", "KOURIER_VERSION": "v2.1.0", "KUBEFLOW_VERSION": "v1.8.0", "MPI_OPERATOR_VERSION": "v0.9.0"}
-	for group, want := range map[string]string{"knative": "knative-v1.0.0", "kubeflow": "v1.8.0+mpiv0.9.0"} {
-		if got, err := recordingVersion(group, pins); got != want || err != nil {
-			t.Fatalf("%s: got %q, %v; want %q", group, got, err, want)
-		}
-	}
-	for _, v := range []string{"", "../outside"} {
-		pins["MPI_OPERATOR_VERSION"] = v
-		if _, err := recordingVersion("kubeflow", pins); err == nil {
-			t.Fatalf("accepted MPI version %q", v)
-		}
-	}
-}
-
 func TestPlanForkBranches(t *testing.T) {
 	const want = "renovate-operators/jobset/27d4c1e9/update"
 	if got := testPlan(t, "jobset", "renovate-operator-ci-validation").Branch; got != want {
@@ -215,7 +200,7 @@ func TestConfigDraftPR(t *testing.T) {
 	plan := testPlan(t, "jobset", "validation")
 	config := configFor(t, plan, "validation")
 	for name, want := range map[string]any{
-		"requireConfig": "ignored", "platformCommit": "disabled", "prCreation": "immediate",
+		"requireConfig": "ignored", "platformCommit": "enabled", "prCreation": "immediate",
 		"draftPR": true, "automerge": false, "ignoreTests": false, "dependencyDashboard": false,
 	} {
 		if config[name] != want {
@@ -250,5 +235,12 @@ func TestConfigErrors(t *testing.T) {
 	plan.policy.excludedTags = []string{"wrong-prefix-1.2.3"}
 	if _, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "main"}); err == nil {
 		t.Error("renovateConfig accepted an excluded tag with a different prefix")
+	}
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

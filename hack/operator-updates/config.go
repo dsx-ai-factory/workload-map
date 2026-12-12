@@ -16,13 +16,16 @@ import (
 )
 
 type updatePlan struct {
-	Group       string            `json:"group"`
-	Pins        map[string]string `json:"pins"`
-	Workloads   []string          `json:"workloads"`
-	WebhookMode string            `json:"webhookMode"`
-	Branch      string            `json:"branch"`
+	Group       string              `json:"group"`
+	Pins        map[string]string   `json:"pins"`
+	Workloads   []string            `json:"workloads"`
+	WebhookMode string              `json:"webhookMode"`
+	Branch      string              `json:"branch"`
+	VersionPins map[string][]string `json:"versionPins"`
 	policy      options
 }
+
+const pinsPath = "hack/e2e/global.env"
 
 var groups = []string{
 	"cert-manager", "fake-gpu-operator", "kai-scheduler", "lws", "jobset", "kuberay", "kubeflow",
@@ -50,25 +53,6 @@ func versionVariable(name string) string {
 		name = "fake-gpu"
 	}
 	return strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_VERSION"
-}
-
-func recordingVersion(workload string, defaults map[string]string) (string, error) {
-	variables := []string{versionVariable(workload)}
-	if workload == "kubeflow" {
-		variables = append(variables, "MPI_OPERATOR_VERSION")
-	}
-	var parts []string
-	for _, variable := range variables {
-		v := defaults[variable]
-		if v == "" {
-			return "", fmt.Errorf("missing recording version pin %q", variable)
-		}
-		if !safeVersion.MatchString(v) {
-			return "", fmt.Errorf("unsafe recording version %q", v)
-		}
-		parts = append(parts, v)
-	}
-	return strings.Join(parts, "+mpi"), nil
 }
 
 func operatorGroups(group string) ([]string, error) {
@@ -105,6 +89,16 @@ func makePlan(ctx context.Context, root, group, baseBranch string) (updatePlan, 
 	if len(workloads) == 0 {
 		workloads = []string{group}
 	}
+	versionPins := map[string][]string{group: {versionVariable(group)}}
+	for _, workload := range workloads {
+		versionPins[workload] = []string{versionVariable(workload)}
+	}
+	switch group {
+	case "kubeflow":
+		versionPins[group] = append(versionPins[group], "MPI_OPERATOR_VERSION")
+	case "knative":
+		versionPins["kourier"] = []string{"KOURIER_VERSION"}
+	}
 	webhookMode := "auto"
 	if group == "cert-manager" {
 		webhookMode = "cert-manager"
@@ -115,7 +109,7 @@ func makePlan(ctx context.Context, root, group, baseBranch string) (updatePlan, 
 		suffix = fmt.Sprintf("%x/", digest[:4])
 	}
 	return updatePlan{
-		Group: group, Pins: pins, Workloads: workloads, policy: policy,
+		Group: group, Pins: pins, Workloads: workloads, VersionPins: versionPins, policy: policy,
 		WebhookMode: webhookMode, Branch: "renovate-operators/" + group + "/" + suffix + "update",
 	}, nil
 }
@@ -143,7 +137,10 @@ func capturePolicies(ctx context.Context, root, group string, defaults map[strin
 	cmd := exec.CommandContext(ctx, "bash", filepath.Join("hack/e2e", directory, group, "check-updates.sh"), "--print-args")
 	cmd.Dir = root
 	// os/exec gives these checkout defaults precedence over inherited pin overrides.
-	cmd.Env = append(os.Environ(), environmentList(defaults)...)
+	cmd.Env = os.Environ()
+	for pin, value := range defaults {
+		cmd.Env = append(cmd.Env, pin+"="+value)
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		return options{}, fmt.Errorf("capture %s release policy: %w", group, err)
@@ -260,7 +257,7 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 		"ignoreTests":            false,
 		"ignoreUnstable":         ignoreUnstable,
 		"binarySource":           "global",
-		"platformCommit":         "disabled",
+		"platformCommit":         "enabled",
 		"semanticCommits":        "enabled",
 		"semanticCommitType":     "build",
 		"semanticCommitScope":    "e2e",

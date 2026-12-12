@@ -25,12 +25,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate renovate-sync
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release hack/renovate \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -336,6 +336,40 @@ modules-check-pr-issue-gate: ## Verify PR issue gate module metadata
 
 .PHONY: check-pr-issue-gate
 check-pr-issue-gate: fmt-check-pr-issue-gate vet-pr-issue-gate lint-pr-issue-gate modules-check-pr-issue-gate test-pr-issue-gate ## Full PR issue gate presubmit
+
+##@ Renovate module synchronizer (nested module)
+
+.PHONY: fmt-renovate-sync
+fmt-renovate-sync: ## Format the Renovate module synchronizer tests
+	cd hack/renovate && go fmt ./...
+
+.PHONY: fmt-check-renovate-sync
+fmt-check-renovate-sync: ## Check Renovate module synchronizer formatting
+	@set -e; \
+	cd hack/renovate; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-renovate-sync
+vet-renovate-sync: ## Vet the Renovate module synchronizer tests
+	cd hack/renovate && go vet ./...
+
+.PHONY: lint-renovate-sync
+lint-renovate-sync: golangci-lint ## Lint the Renovate module synchronizer tests
+	cd hack/renovate && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-renovate-sync
+test-renovate-sync: ## Test the Renovate module synchronizer offline
+	cd hack/renovate && go test ./...
+
+.PHONY: modules-check-renovate-sync
+modules-check-renovate-sync: ## Verify Renovate module synchronizer module metadata
+	cd hack/renovate && go mod tidy -diff
+	cd hack/renovate && go mod verify
+
+.PHONY: check-renovate-sync
+check-renovate-sync: fmt-check-renovate-sync vet-renovate-sync lint-renovate-sync modules-check-renovate-sync test-renovate-sync ## Full Renovate module synchronizer presubmit
 
 ##@ CLI
 

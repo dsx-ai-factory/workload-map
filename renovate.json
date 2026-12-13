@@ -64,7 +64,8 @@
         "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n\\s*[A-Z_]+_VERSION\\s*(?:\\?=|:)\\s*[\"']?(?<currentValue>[^\"'\\s]+)"
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n\\s*[A-Z_]+_VERSION\\s*(?:\\?=|:)\\s*[\"']?(?<currentValue>[^\"'\\s]+)",
+        "# renovate: datasource=(?<datasource>docker)\\s*\\n\\s*RENOVATE_IMAGE:\\s*(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ]
     },
     {

@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -20,6 +21,8 @@ import (
 const header = "STATUS   OPERATOR             PINNED                       LATEST TAG"
 
 const usage = `Usage: operator-updates --operator NAME PIN REPO PREFIX CHANNEL NOTE [options]
+
+CI commands: operator-updates matrix GROUP | plan GROUP BASE
 
 Report upstream operator tags without changing pins or contacting Kubernetes.
 
@@ -60,6 +63,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup tagLookup) int {
+	if len(args) > 0 && (args[0] == "matrix" || args[0] == "plan") {
+		if err := writePlan(ctx, args, stdout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
 	opts, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s\nerror: %v\n", usage, err)
@@ -90,6 +100,36 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup ta
 		return 2
 	}
 	return 0
+}
+
+func writePlan(ctx context.Context, args []string, stdout io.Writer) error {
+	if args[0] == "matrix" {
+		if len(args) != 2 {
+			return fmt.Errorf("usage: operator-updates matrix GROUP")
+		}
+		groups, err := operatorGroups(args[1])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(groups)
+	}
+	if len(args) != 3 {
+		return fmt.Errorf("usage: operator-updates plan GROUP BASE")
+	}
+	plan, err := makePlan(ctx, ".", args[1], args[2])
+	if err != nil {
+		return err
+	}
+	config, err := renovateConfig(plan, map[string]string{
+		"GITHUB_REPOSITORY":           os.Getenv("GITHUB_REPOSITORY"),
+		"E2E_UPDATE_BASE_BRANCH":      args[2],
+		"E2E_UPDATE_RUN_URL":          os.Getenv("E2E_UPDATE_RUN_URL"),
+		"E2E_OPERATOR_TRACKING_ISSUE": os.Getenv("E2E_OPERATOR_TRACKING_ISSUE"),
+	}, time.Now())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(map[string]any{"plan": plan, "config": config})
 }
 
 func parseArgs(args []string) (options, error) {

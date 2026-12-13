@@ -3,7 +3,7 @@
 
 module github.com/dsx-ai-factory/workload-map/docs/tutorials/quickstart
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/dsx-ai-factory/workload-map/karta/sdk v0.0.0

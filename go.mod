@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/workload-map
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/itchyny/gojq v0.12.20

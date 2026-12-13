@@ -2,8 +2,8 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
+import type { GroupVersionKind, Karta } from '../lib/karta/karta.types';
 import { gvkKey } from './gvkKey';
-import type { GroupVersionKind, Karta } from './karta.types';
 
 export type DefinitionOrigin = 'catalog' | 'cluster';
 

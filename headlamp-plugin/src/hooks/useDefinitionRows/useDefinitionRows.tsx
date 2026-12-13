@@ -5,7 +5,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReportCRDError } from '../../components/definitionName/KartaCRDFetcher';
 import { buildDefinitionRow, type DefinitionRow } from '../../components/definitions/definitionRow';
 import type { ReportInstancesError } from '../../components/definitions/InstancesErrorContext';
-import { isForbidden } from '../../lib/karta/isForbidden';
+import { isForbidden } from '../../k8s/isForbidden';
 import { useClusters } from '../useClusters/useClusters';
 import { useEngineLoad } from '../useEngineLoad/useEngineLoad';
 import {

@@ -6,7 +6,7 @@ import {
   type DefinitionStatus,
   type ListedDefinition,
   namedRootKind,
-} from '../../lib/karta/definitions';
+} from '../../k8s/definitions';
 import type { GroupVersionKind } from '../../lib/karta/karta.types';
 import { type ReadyCondition, readyCondition } from '../../status/readyCondition';
 

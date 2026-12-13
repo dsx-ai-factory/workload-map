@@ -82,7 +82,7 @@ vi.mock('./DefinitionsFetcher', () => ({
   },
 }));
 
-import { isForbidden } from '../../lib/karta/isForbidden';
+import { isForbidden } from '../../k8s/isForbidden';
 import { useDefinitionRows, type UseDefinitionRowsResult } from './useDefinitionRows';
 
 function mount() {

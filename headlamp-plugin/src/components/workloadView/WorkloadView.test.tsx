@@ -45,7 +45,7 @@ vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
   servedKindKey: (group: string, version: string, kind: string) => `${group}/${version}/${kind}`,
   groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
 }));
-vi.mock('../../lib/karta/workloads', () => ({ makeWorkloadClass }));
+vi.mock('../../k8s/workloads', () => ({ makeWorkloadClass }));
 vi.mock('../../lib/karta/kartaUtil', () => ({ buildTree }));
 vi.mock('../workloadMap/WorkloadMap', () => ({
   WorkloadMap: (props: any) => {

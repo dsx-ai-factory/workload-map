@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { describe, expect, it } from 'vitest';
-import type { Definition } from '../../../lib/karta/definitions';
+import type { Definition } from '../../../k8s/definitions';
 import type { Karta, Workload } from '../../../lib/karta/karta.types';
 import { buildWorkloadRow } from './buildRow';
 

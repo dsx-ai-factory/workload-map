@@ -3,7 +3,7 @@
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isForbidden } from '../../lib/karta/isForbidden';
+import { isForbidden } from '../../k8s/isForbidden';
 import { GroupVersionKind } from '../../lib/karta/karta.types';
 
 export interface ServedKind {

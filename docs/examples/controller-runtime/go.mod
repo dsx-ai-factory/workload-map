@@ -3,7 +3,7 @@
 
 module github.com/dsx-ai-factory/workload-map/docs/examples/controller-runtime
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/dsx-ai-factory/workload-map v0.0.0

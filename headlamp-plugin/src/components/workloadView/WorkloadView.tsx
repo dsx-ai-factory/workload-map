@@ -7,6 +7,7 @@ import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import MuiLink from '@mui/material/Link';
 import { type ReactNode, useMemo } from 'react';
+import { useEngineLoad } from '../../hooks/useEngineLoad/useEngineLoad';
 import { useKartaDefinitions } from '../../hooks/useKartaDefinitions/useKartaDefinitions';
 import {
   groupVersionOf,
@@ -18,6 +19,7 @@ import type { Definition } from '../../lib/karta/definitions';
 import { gvkKey } from '../../lib/karta/gvkKey';
 import type { Workload } from '../../lib/karta/karta.types';
 import { makeWorkloadClass } from '../../lib/karta/workloads';
+import { EngineLoadError } from '../engineLoadError/EngineLoadError';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
 import { WorkloadMap } from '../workloadMap/WorkloadMap';
 import { WorkloadVitals } from '../workloadVitals/WorkloadVitals';
@@ -85,12 +87,13 @@ export function WorkloadView({
   // Set where the view is a drawer: closes it. Without it the view is a page.
   onBack?: () => void;
 }) {
+  const { error: engineError, attempt: engineAttempt, retry: retryEngine } = useEngineLoad();
   const {
     definitions,
     loading: definitionsLoading,
     error: definitionsError,
     statusPending,
-  } = useKartaDefinitions(ref.cluster);
+  } = useKartaDefinitions(ref.cluster, engineAttempt);
 
   const refKey = gvkKey(ref);
   const definition = definitions.find(candidate => gvkKey(candidate.rootKind) === refKey);
@@ -107,6 +110,17 @@ export function WorkloadView({
     loading: servedLoading,
     error: servedError,
   } = useServedKinds(ref.cluster, requested);
+
+  // The definitions come from the engine, so without it nothing here can be
+  // resolved and a missing definition would be the wrong thing to report.
+  if (engineError) {
+    return (
+      <SectionBox>
+        <EngineLoadError error={engineError} onRetry={retryEngine} />
+        <BackToWorkloads onBack={onBack} />
+      </SectionBox>
+    );
+  }
 
   // The hook reports loading once the catalog is read, before the cluster's Karta
   // CRs arrive. A definition that exists only on the cluster would show as

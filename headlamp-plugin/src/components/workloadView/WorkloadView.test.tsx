@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {
   getAllowedNamespaces,
   useKartaDefinitions,
+  useKartaWasm,
   useServedKinds,
   useList,
   makeWorkloadClass,
@@ -17,6 +18,7 @@ const {
 } = vi.hoisted(() => ({
   getAllowedNamespaces: vi.fn(() => [] as string[]),
   useKartaDefinitions: vi.fn(),
+  useKartaWasm: vi.fn(),
   useServedKinds: vi.fn(),
   useList: vi.fn(),
   makeWorkloadClass: vi.fn(),
@@ -37,6 +39,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   ),
 }));
 vi.mock('../../hooks/useKartaDefinitions/useKartaDefinitions', () => ({ useKartaDefinitions }));
+vi.mock('../../hooks/useKartaWasm/useKartaWasm', () => ({ useKartaWasm }));
 vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
   useServedKinds,
   servedKindKey: (group: string, version: string, kind: string) => `${group}/${version}/${kind}`,
@@ -109,6 +112,8 @@ function list(items: any[] | null, error: any = null) {
 
 beforeEach(() => {
   headerProps.length = 0;
+  useKartaWasm.mockReset();
+  useKartaWasm.mockReturnValue({ karta: null, error: null, loading: false });
   getAllowedNamespaces.mockReset();
   getAllowedNamespaces.mockReturnValue([]);
   routeParams.current = {
@@ -248,6 +253,97 @@ describe('WorkloadView', () => {
 
     expect(screen.getByText('Loading workload')).toBeTruthy();
     expect(screen.queryByText('Workload not found')).toBeNull();
+  });
+
+  const engineFailed = () => ({
+    karta: null,
+    error: new Error('wasm load failed'),
+    loading: false,
+  });
+
+  it('shows the engine error, not a missing definition, when the engine fails to load', () => {
+    useKartaWasm.mockReturnValue(engineFailed());
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('The Karta engine failed to load')).toBeTruthy();
+    expect(screen.getByText('wasm load failed')).toBeTruthy();
+    expect(screen.queryByText('No Karta definition')).toBeNull();
+    expect(screen.getByText('Back to workloads')).toBeTruthy();
+  });
+
+  // The failed engine also fails the catalog, so the definitions can still be
+  // loading when the engine error is already known.
+  it('shows the engine error ahead of the loader and a definitions error', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: true,
+      statusPending: true,
+      error: new Error('wasm load failed'),
+    });
+    useKartaWasm.mockReturnValue(engineFailed());
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('The Karta engine failed to load')).toBeTruthy();
+    expect(screen.queryByText('Loading workload')).toBeNull();
+  });
+
+  it('closes the drawer from the engine error', () => {
+    const onBack = vi.fn();
+    useKartaWasm.mockReturnValue(engineFailed());
+
+    render(<WorkloadView workload={routeRef()} onBack={onBack} />);
+    fireEvent.click(screen.getByText('Back to workloads'));
+
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('links back to the workloads page from the engine error when it is not a drawer', () => {
+    useKartaWasm.mockReturnValue(engineFailed());
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Back to workloads').closest('a')?.dataset.route).toBe(
+      'karta-workloads'
+    );
+  });
+
+  // After the failed read there is no catalog, so the definitions report
+  // loading again rather than a kind with no definition.
+  it('shows the loader, not a missing definition, while the retried catalog loads', () => {
+    const failedRead = {
+      definitions: [],
+      loading: false,
+      statusPending: false,
+      error: new Error('wasm load failed'),
+    };
+    useKartaDefinitions.mockImplementation((_cluster: string, attempt = 0) =>
+      attempt === 0
+        ? failedRead
+        : { definitions: [], loading: true, statusPending: true, error: null }
+    );
+    useKartaWasm.mockImplementation((attempt = 0) =>
+      attempt === 0 ? engineFailed() : { karta: {}, error: null, loading: false }
+    );
+
+    render(<WorkloadView workload={routeRef()} />);
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+
+    expect(screen.getByText('Loading workload')).toBeTruthy();
+    expect(screen.queryByText('No Karta definition')).toBeNull();
+  });
+
+  it('retries the engine, reads the definitions again and leaves the error', () => {
+    useKartaWasm.mockImplementation((attempt = 0) =>
+      attempt === 0 ? engineFailed() : { karta: {}, error: null, loading: false }
+    );
+
+    render(<WorkloadView workload={routeRef()} />);
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+
+    expect(useKartaDefinitions).toHaveBeenLastCalledWith('prod', 1);
+    expect(screen.queryByText('The Karta engine failed to load')).toBeNull();
   });
 
   it('reports a missing workload as not found', () => {

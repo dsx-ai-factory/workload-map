@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import type { Karta } from './karta.types';
+import type { Karta } from '../lib/karta/karta.types';
 import type { StatusItem } from './statusItem';
 
 // 'not-applicable' is not an operator verdict: it is what a catalog definition

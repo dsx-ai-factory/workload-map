@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { describe, expect, it } from 'vitest';
-import type { Karta } from './karta.types';
+import type { Karta } from '../lib/karta/karta.types';
 import { readyCondition, readySortRank, type ReadyState, readyStatusItem } from './readyCondition';
 
 function karta(

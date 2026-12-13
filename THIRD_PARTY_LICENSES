@@ -123,7 +123,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/net
 - Name: golang.org/x/net
-- Version: v0.62.0
+- Version: v0.64.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sync
@@ -133,7 +133,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/sys
 - Name: golang.org/x/sys
-- Version: v0.49.0
+- Version: v0.50.0
 - License: BSD-3-Clause
 
 ### golang.org/x/text

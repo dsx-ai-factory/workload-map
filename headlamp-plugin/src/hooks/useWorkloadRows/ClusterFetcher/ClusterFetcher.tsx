@@ -3,7 +3,7 @@
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { gvkKey } from '../../../lib/karta/gvkKey';
+import { gvkKey } from '../../../k8s/gvkKey';
 import { useKartaDefinitions } from '../../useKartaDefinitions/useKartaDefinitions';
 import { groupVersionOf, servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
 import { KindFetcher } from '../KindFetcher/KindFetcher';

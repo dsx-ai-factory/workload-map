@@ -3,7 +3,7 @@
 
 import { createTheme, getContrastRatio } from '@mui/material/styles';
 import { describe, expect, it } from 'vitest';
-import type { WorkloadMapNodeKind } from '../../lib/karta/workloadMap';
+import type { WorkloadMapNodeKind } from '../../workloadMap/workloadMap';
 import { accentColor } from './MapNode';
 
 // Headlamp builds its palette with its own secondary colour, a near-black

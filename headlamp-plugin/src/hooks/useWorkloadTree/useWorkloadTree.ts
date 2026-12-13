@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Definition } from '../../lib/karta/definitions';
+import type { Definition } from '../../k8s/definitions';
 import type { Workload, WorkloadTree } from '../../lib/karta/karta.types';
 import { buildTree } from '../../lib/karta/kartaUtil';
 

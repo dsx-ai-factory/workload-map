@@ -9,7 +9,7 @@ const { crdGet } = vi.hoisted(() => ({ crdGet: vi.fn() }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { ResourceClasses: { CustomResourceDefinition: { useGet: crdGet } } },
 }));
-vi.mock('../../lib/karta/definitions', () => ({ KARTA_CRD_NAME: 'kartas.run.ai' }));
+vi.mock('../../k8s/definitions', () => ({ KARTA_CRD_NAME: 'kartas.run.ai' }));
 
 import { KartaCRDFetcher } from './KartaCRDFetcher';
 

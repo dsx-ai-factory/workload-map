@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { Definition } from '../../../lib/karta/definitions';
+import { Definition } from '../../../k8s/definitions';
 import { Karta, Workload } from '../../../lib/karta/karta.types';
 import { WorkloadRow } from '../workloadRow.types';
 
@@ -29,5 +29,6 @@ export function buildWorkloadRow(definition: Definition, workload: Workload, clu
     creationTimestamp: workload.metadata.creationTimestamp ?? '',
     phases: [],
     componentsCount: componentsCount(karta),
+    definitionName: definition.origin === 'cluster' ? karta.metadata.name : undefined,
   };
 }

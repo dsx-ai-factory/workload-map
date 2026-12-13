@@ -10,8 +10,19 @@ const { useWorkloadRows, workloadsTableProps } = vi.hoisted(() => ({
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ children }: any) => <div>{children}</div>,
-  SectionFilterHeader: ({ title }: any) => <h1>{title}</h1>,
+  SectionBox: ({ title, children }: any) => (
+    <div>
+      {title}
+      {children}
+    </div>
+  ),
+  SectionFilterHeader: ({ title }: any) => (
+    <h1>
+      {title}
+      <span data-testid="namespace-filter" />
+    </h1>
+  ),
+  SectionHeader: ({ title }: any) => <h1>{title}</h1>,
 }));
 vi.mock('../../hooks/useWorkloadRows/useWorkloadRows', () => ({ useWorkloadRows }));
 vi.mock('../../components/workloadsTable/WorkloadsTable', () => ({
@@ -63,8 +74,26 @@ describe('WorkloadsPage', () => {
     expect(workloadsTableProps.slice(-1)[0]?.errorMessage).toBe('every cluster unreachable');
   });
 
-  // Names, namespaces and ages are metadata: only the status column needs the
-  // engine, so its failure belongs beside the rows.
+  it('replaces the page with the engine error when the engine fails to load', () => {
+    givenRows({
+      rows: [{ id: 'local/api', name: 'api' }] as any,
+      engineError: new Error('wasm load failed'),
+      fetchers: <span>fetchers</span>,
+      errorsByCluster: { 'cluster-a': new Error('unreachable') },
+    });
+
+    render(<WorkloadsPage />);
+
+    // Unmounted, so a retry mounts them fresh and reads the catalog again.
+    expect(screen.queryByText('fetchers')).toBeNull();
+    expect(screen.queryByText(/Unable to read cluster/)).toBeNull();
+    expect(screen.getByText('The Karta engine failed to load')).toBeDefined();
+    expect(screen.getByText('wasm load failed')).toBeDefined();
+    expect(screen.queryByTestId('table')).toBeNull();
+    expect(screen.getByText('Workloads')).toBeDefined();
+    expect(screen.queryByTestId('namespace-filter')).toBeNull();
+  });
+
   // Nothing announces that a failed download could now succeed, so the retry
   // has to be askable.
   it('offers a retry on the engine failure', () => {
@@ -75,19 +104,6 @@ describe('WorkloadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
 
     expect(retryEngine).toHaveBeenCalledTimes(1);
-  });
-
-  it('reports a failed engine beside the rows rather than hiding them', () => {
-    givenRows({
-      rows: [{ id: 'local/api', name: 'api' }] as any,
-      engineError: new Error('wasm load failed'),
-    });
-
-    render(<WorkloadsPage />);
-
-    expect(screen.getByText(/Status unavailable: wasm load failed/)).toBeDefined();
-    expect(workloadsTableProps.slice(-1)[0]?.errorMessage).toBeUndefined();
-    expect(workloadsTableProps.slice(-1)[0]?.rows).toHaveLength(1);
   });
 
   it('reports a failing kind beside the table rather than in place of it', () => {

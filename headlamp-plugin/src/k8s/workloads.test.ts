@@ -8,7 +8,7 @@ const { makeCustomResourceClass } = vi.hoisted(() => ({
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({ K8s: { crd: { makeCustomResourceClass } } }));
 
-import type { Workload } from './karta.types';
+import type { Workload } from '../lib/karta/karta.types';
 import { isRootWorkload, makeWorkloadClass } from './workloads';
 
 const workload = (ownerReferences?: { controller?: boolean }[]): Workload => ({

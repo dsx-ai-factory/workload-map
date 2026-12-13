@@ -23,7 +23,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   useThrottle: useThrottleMock,
 }));
 
-import type { Definition } from '../../../lib/karta/definitions';
+import type { Definition } from '../../../k8s/definitions';
 import { KindFetcher } from './KindFetcher';
 
 const deploymentGVK = { group: 'apps', version: 'v1', kind: 'Deployment' };

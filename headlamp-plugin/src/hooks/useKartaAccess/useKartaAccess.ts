@@ -3,8 +3,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { accessKey, type KartaAccess } from '../../components/definitionName/KartaAccessContext';
-import { type CheckState, reviewState } from '../../lib/karta/accessReview';
-import { KartaCR } from '../../lib/karta/definitions';
+import { type CheckState, reviewState } from '../../k8s/accessReview';
+import { KartaCR } from '../../k8s/definitions';
 
 const MAX_IN_FLIGHT = 6;
 

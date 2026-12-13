@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 type updatePlan struct {
@@ -178,7 +179,7 @@ func checkedPins(group string, defaults map[string]string, policy options) (map[
 	return pins, nil
 }
 
-func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, error) {
+func renovateConfig(plan updatePlan, env map[string]string, now time.Time) (map[string]any, error) {
 	repository := env["GITHUB_REPOSITORY"]
 	if !repositoryPattern.MatchString(repository) {
 		return nil, fmt.Errorf("invalid GITHUB_REPOSITORY %q", repository)
@@ -232,6 +233,10 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 			rules = append(rules, map[string]any{"matchPackageNames": []string{op.repository}, "allowedVersions": "!/^(" + strings.Join(excluded, "|") + ")$/"})
 		}
 	}
+	// A grouped branch inherits one schedule. Filter majors before grouping
+	// and keep minor releases selectable when a newer major is unavailable.
+	_, month, day := now.UTC().Date()
+	allowMajor := base == "main" && day == 1 && (month-1)%3 == 0
 	return map[string]any{
 		"platform":               "github",
 		"repositories":           []string{repository},
@@ -247,8 +252,10 @@ func renovateConfig(plan updatePlan, env map[string]string) (map[string]any, err
 		"groupName":              "e2e " + plan.Group,
 		"groupSlug":              plan.Group,
 		"group":                  map[string]string{"branchTopic": "update"},
-		"separateMajorMinor":     false,
+		"major":                  map[string]bool{"enabled": allowMajor},
+		"separateMajorMinor":     !allowMajor,
 		"separateMinorPatch":     false,
+		"rebaseWhen":             "behind-base-branch",
 		"prCreation":             "immediate",
 		"draftPR":                true,
 		"dependencyDashboard":    false,

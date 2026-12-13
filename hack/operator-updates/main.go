@@ -125,7 +125,7 @@ func writePlan(ctx context.Context, args []string, stdout io.Writer) error {
 		"E2E_UPDATE_BASE_BRANCH":      args[2],
 		"E2E_UPDATE_RUN_URL":          os.Getenv("E2E_UPDATE_RUN_URL"),
 		"E2E_OPERATOR_TRACKING_ISSUE": os.Getenv("E2E_OPERATOR_TRACKING_ISSUE"),
-	})
+	}, time.Now())
 	if err != nil {
 		return err
 	}

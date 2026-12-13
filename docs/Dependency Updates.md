@@ -90,9 +90,10 @@ digest updates within these limits.
 
 ## Operator Updates and Recordings
 
-Every Sunday at 04:00 UTC, the `Renovate operators` workflow checks the configured
-operator groups on `main`, two at a time. Dispatch it with an `operator` name
-to retry one group.
+The `Renovate operators` workflow checks two groups at a time on `main` at 04:00 UTC
+every Sunday and on the first day of each quarter. Only the quarterly dates
+allow major upgrades. To retry one group, dispatch the workflow with its
+`operator` name. Renovate rebases stale bot drafts before recording.
 Each group's `check-updates.sh` supplies its release policy. Knative/Kourier and
 Kubeflow/MPI update together. Trainer v2 needs an API migration. Tool, Ray runtime
 and Gateway API pins are outside this workflow. Kueue, Argo Rollouts, OpenKruise

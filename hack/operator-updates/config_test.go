@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testPlan(t *testing.T, group, base string) updatePlan {
@@ -138,7 +139,7 @@ func TestCheckedPins(t *testing.T) {
 
 func configFor(t *testing.T, plan updatePlan, base string) map[string]any {
 	t.Helper()
-	config, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": base})
+	config, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": base}, time.Time{})
 	requireNoError(t, err)
 	_, err = json.Marshal(config)
 	requireNoError(t, err)
@@ -196,11 +197,36 @@ func TestConfigReleasePolicies(t *testing.T) {
 	}
 }
 
+func TestQuarterlyMajors(t *testing.T) {
+	plan := testPlan(t, "nim", "main")
+	for _, tc := range []struct {
+		base, date string
+		want       bool
+	}{
+		{"main", "2026-12-13T04:00:00Z", false},
+		{"main", "2027-01-01T01:00:00+02:00", false},
+		{"main", "2027-01-01T04:00:00Z", true},
+		{"main", "2027-02-01T04:00:00Z", false},
+		{"main", "2027-04-01T04:00:00Z", true},
+		{"main", "2027-07-01T04:00:00Z", true},
+		{"main", "2027-10-01T04:00:00Z", true},
+		{"validation", "2027-10-01T04:00:00Z", false},
+	} {
+		now, err := time.Parse(time.RFC3339, tc.date)
+		requireNoError(t, err)
+		config, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/workload-map", "E2E_UPDATE_BASE_BRANCH": tc.base}, now)
+		requireNoError(t, err)
+		if config["major"].(map[string]bool)["enabled"] != tc.want || config["separateMajorMinor"] != !tc.want {
+			t.Errorf("%s on %s: want majors enabled=%t and separateMajorMinor=%t", tc.base, tc.date, tc.want, !tc.want)
+		}
+	}
+}
+
 func TestConfigDraftPR(t *testing.T) {
 	plan := testPlan(t, "jobset", "validation")
 	config := configFor(t, plan, "validation")
 	for name, want := range map[string]any{
-		"requireConfig": "ignored", "platformCommit": "enabled", "prCreation": "immediate",
+		"requireConfig": "ignored", "platformCommit": "enabled", "prCreation": "immediate", "rebaseWhen": "behind-base-branch",
 		"draftPR": true, "automerge": false, "ignoreTests": false, "dependencyDashboard": false,
 	} {
 		if config[name] != want {
@@ -228,12 +254,12 @@ func TestConfigErrors(t *testing.T) {
 		{"dsx-ai-factory/workload-map", "other"},
 	} {
 		env := map[string]string{"GITHUB_REPOSITORY": tc.repo, "E2E_UPDATE_BASE_BRANCH": tc.base}
-		if _, err := renovateConfig(plan, env); err == nil {
+		if _, err := renovateConfig(plan, env, time.Time{}); err == nil {
 			t.Errorf("accepted repository %q with base %q", tc.repo, tc.base)
 		}
 	}
 	plan.policy.excludedTags = []string{"wrong-prefix-1.2.3"}
-	if _, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "main"}); err == nil {
+	if _, err := renovateConfig(plan, map[string]string{"GITHUB_REPOSITORY": "example/repo", "E2E_UPDATE_BASE_BRANCH": "main"}, time.Time{}); err == nil {
 		t.Error("renovateConfig accepted an excluded tag with a different prefix")
 	}
 }

@@ -7,6 +7,7 @@ import { buildDefinitionRow, type DefinitionRow } from '../../components/definit
 import type { ReportInstancesError } from '../../components/definitions/InstancesErrorContext';
 import { isForbidden } from '../../lib/karta/isForbidden';
 import { useClusters } from '../useClusters/useClusters';
+import { useEngineLoad } from '../useEngineLoad/useEngineLoad';
 import {
   type ClusterDefinitions,
   type ClusterDiscovery,
@@ -32,6 +33,12 @@ export interface UseDefinitionRowsResult {
   // columns depend on.
   hasKartaCRD: boolean;
   retry: () => void;
+  // The engine failed to load, and the catalog behind every row with it. The
+  // other fields are not to be shown meanwhile: a consumer replaces itself with
+  // the failure, which unmounts the fetchers.
+  engineError: Error | null;
+  // Loads the engine again and forgets what the unmounted fetchers reported.
+  retryEngine: () => void;
   // The retry attempt of the CRD read of each cluster that failed.
   crdAttempts: ReadonlyMap<string, number>;
   reportCRDError: ReportCRDError;
@@ -72,6 +79,7 @@ function settledState(states: ReadonlyMap<string, ClusterDefinitions>, cluster: 
 // Definitions merge by root kind within a cluster, never across them: two
 // clusters each defining Deployment would otherwise collapse into one.
 export function useDefinitionRows(): UseDefinitionRowsResult {
+  const { error: engineError, retry: loadEngineAgain } = useEngineLoad();
   // One counter per cluster, so a retry restarts only the ones that failed.
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(new Map());
   // Its own counter, so a CRD-only retry does not reload fine definitions.
@@ -288,6 +296,20 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     }
   }, [failures, clusters]);
 
+  // The fetchers are gone while the failure shows, but what they reported stays
+  // here, engine message included. Kept past the retry, it would show as a
+  // cluster failure before the fresh fetchers answer.
+  const retryEngine = useCallback(() => {
+    setStates(new Map());
+    setCrdErrors(new Map());
+    setAccessErrors(new Map());
+    setListErrors(new Map());
+    // Back to the first-load state, or the table would show an empty list while
+    // the clusters answer again.
+    setLoadedOnce(false);
+    loadEngineAgain();
+  }, [loadEngineAgain]);
+
   const discoveryByCluster = useMemo(
     () =>
       new Map(
@@ -311,6 +333,8 @@ export function useDefinitionRows(): UseDefinitionRowsResult {
     hasKartaCRD:
       clusters.length === 0 || !clusters.every(cluster => states.get(cluster)?.crdMissing),
     retry,
+    engineError,
+    retryEngine,
     crdAttempts,
     reportCRDError,
     reportAccessError,

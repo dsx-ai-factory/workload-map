@@ -3,7 +3,7 @@
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useClusters } from '../useClusters/useClusters';
-import { useKartaWasm } from '../useKartaWasm/useKartaWasm';
+import { useEngineLoad } from '../useEngineLoad/useEngineLoad';
 import { useSelectedNamespaces } from '../useSelectedNamespaces/useSelectedNamespaces';
 import { ClusterFetcher, ClusterState } from './ClusterFetcher/ClusterFetcher';
 import { WorkloadRow } from './workloadRow.types';
@@ -14,8 +14,9 @@ export interface UseWorkloadRowsResult {
   // Set only when nothing could be fetched on any cluster, so a consumer can
   // hide the view.
   error: Error | null;
-  // The engine failed to load. Rows are metadata and survive without it, so
-  // this costs the status column rather than the table.
+  // The engine failed to load, so no workload can be described. The other
+  // fields are not to be shown meanwhile: a consumer replaces itself with the
+  // failure, which unmounts the fetchers.
   engineError: Error | null;
   // Loads the engine and the catalog again. Nothing announces that a failed
   // download could now succeed, so retrying is the user's to ask for.
@@ -43,9 +44,7 @@ function stateOf(states: Record<string, ClusterState>, cluster: string) {
 // per-kind instance list and projects each instance into a row, across every
 // selected cluster.
 export function useWorkloadRows(): UseWorkloadRowsResult {
-  const [attempt, setAttempt] = useState(0);
-  const retryEngine = useCallback(() => setAttempt(previous => previous + 1), []);
-  const { error: engineError, loading: engineLoading } = useKartaWasm(attempt);
+  const { error: engineError, loading: engineLoading, attempt, retry } = useEngineLoad();
   const clusters = useClusters();
   const namespaces = useSelectedNamespaces();
   // Entries are scoped by namespace selection as well as cluster. Wiping them
@@ -55,6 +54,16 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
   const [rowsByKey, setRowsByKey] = useState<Record<string, WorkloadRow[]>>({});
   const [errorsByKey, setErrorsByKey] = useState<Record<string, Error>>({});
   const [clusterStates, setClusterStates] = useState<Record<string, ClusterState>>({});
+
+  // The fetchers are gone while the failure shows, but what they reported
+  // stays here, engine message included. Kept past the retry, it would show as
+  // a cluster failure before the fresh fetchers answer.
+  const retryEngine = useCallback(() => {
+    setRowsByKey({});
+    setErrorsByKey({});
+    setClusterStates({});
+    retry();
+  }, [retry]);
 
   // Definition names repeat across clusters and selections, so every entry is
   // scoped by both.
@@ -162,39 +171,29 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
     );
   });
 
-  // The catalog is read through the engine, so a failed load surfaces again as
-  // every cluster's definitions failing. One failure, one owner: engineError
-  // reports it, and the clusters it knocked out stay quiet rather than blaming
-  // themselves for a local download.
-  const causedByEngine = useCallback(
-    (clusterError?: Error | null) =>
-      !!engineError && !!clusterError && clusterError.message === engineError.message,
-    [engineError]
-  );
-
   // Kept apart: a cluster that still produced rows explains nothing about a
   // kind that failed under it, so folding the two would hide real kind errors.
   const errorsByCluster = useMemo(() => {
     const scoped: Record<string, Error> = Object.create(null);
     for (const cluster of clusters) {
       const clusterError = stateOf(clusterStates, cluster)?.error;
-      if (clusterError && !causedByEngine(clusterError)) {
+      if (clusterError) {
         scoped[cluster] = clusterError;
       }
     }
     return scoped;
-  }, [clusters, clusterStates, causedByEngine]);
+  }, [clusters, clusterStates]);
 
   const warningsByCluster = useMemo(() => {
     const scoped: Record<string, Error> = Object.create(null);
     for (const cluster of clusters) {
       const warning = stateOf(clusterStates, cluster)?.warning;
-      if (warning && !causedByEngine(warning)) {
+      if (warning) {
         scoped[cluster] = warning;
       }
     }
     return scoped;
-  }, [clusters, clusterStates, causedByEngine]);
+  }, [clusters, clusterStates]);
 
   const errorsByKind = useMemo(() => {
     const scoped: Record<string, Error> = {};

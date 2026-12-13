@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { Definition } from '../../../lib/karta/definitions';
+import { Definition } from '../../../k8s/definitions';
 import { Karta, Workload } from '../../../lib/karta/karta.types';
 import { WorkloadRow } from '../workloadRow.types';
 

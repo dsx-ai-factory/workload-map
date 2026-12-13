@@ -30,7 +30,7 @@ vi.mock('../KindFetcher/KindFetcher', () => ({
   },
 }));
 
-import type { Definition } from '../../../lib/karta/definitions';
+import type { Definition } from '../../../k8s/definitions';
 import type { ServedKind } from '../../useServedKinds/useServedKinds';
 import { ClusterFetcher, ClusterState } from './ClusterFetcher';
 

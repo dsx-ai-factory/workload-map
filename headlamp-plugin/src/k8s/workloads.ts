@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
-import type { GroupVersionKind, Workload } from './karta.types';
+import type { GroupVersionKind, Workload } from '../lib/karta/karta.types';
 
 // The list class for one workload kind. The plural and the scope come from
 // discovery, because neither can be derived from the kind name or the spec.

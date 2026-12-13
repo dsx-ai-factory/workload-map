@@ -6,9 +6,9 @@ import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useTheme } from '@mui/material/styles';
 import { useContext, useEffect, useId, useMemo, useRef } from 'react';
 import type { KindDiscovery, ServedKind } from '../../../hooks/useServedKinds/useServedKinds';
-import { isForbidden } from '../../../lib/karta/isForbidden';
+import { isForbidden } from '../../../k8s/isForbidden';
+import { isRootWorkload, makeWorkloadClass } from '../../../k8s/workloads';
 import type { GroupVersionKind, Workload } from '../../../lib/karta/karta.types';
-import { isRootWorkload, makeWorkloadClass } from '../../../lib/karta/workloads';
 import { InstancesErrorContext } from '../../definitions/InstancesErrorContext';
 import { InfoNote, InfoTooltip, LoadingDots } from './InfoTooltip';
 

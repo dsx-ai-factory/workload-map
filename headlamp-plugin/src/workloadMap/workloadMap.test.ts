@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { describe, expect, it } from 'vitest';
-import type { ComponentNode, InstanceNode, WorkloadTree } from './karta.types';
+import type { ComponentNode, InstanceNode, WorkloadTree } from '../lib/karta/karta.types';
 import { buildWorkloadMap, ROOT_NODE_ID, scaleRangeLabel } from './workloadMap';
 
 const root = { name: 'train', kind: 'PyTorchJob', phases: ['Running'] };

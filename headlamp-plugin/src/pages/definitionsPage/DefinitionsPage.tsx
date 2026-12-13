@@ -8,7 +8,7 @@ import Typography from '@mui/material/Typography';
 import { DefinitionsTable } from '../../components/definitions/DefinitionsTable';
 import { EngineLoadError } from '../../components/engineLoadError/EngineLoadError';
 import { useDefinitionRows } from '../../hooks/useDefinitionRows/useDefinitionRows';
-import { isForbidden } from '../../lib/karta/isForbidden';
+import { isForbidden } from '../../k8s/isForbidden';
 
 const FAILURE_MESSAGES = {
   definitions: { forbidden: 'Not allowed to list definitions for', other: 'Partial results for' },

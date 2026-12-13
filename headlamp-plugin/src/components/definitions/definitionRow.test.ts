@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { describe, expect, it } from 'vitest';
-import type { ListedDefinition } from '../../lib/karta/definitions';
+import type { ListedDefinition } from '../../k8s/definitions';
 import { buildDefinitionRow } from './definitionRow';
 
 function definition(origin: 'cluster' | 'catalog'): ListedDefinition {

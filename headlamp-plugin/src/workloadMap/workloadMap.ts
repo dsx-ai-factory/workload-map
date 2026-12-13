@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import type { ComponentNode, GroupVersionKind, Scale, WorkloadTree } from './karta.types';
+import type { ComponentNode, GroupVersionKind, Scale, WorkloadTree } from '../lib/karta/karta.types';
 
 export const ROOT_NODE_ID = 'root';
 

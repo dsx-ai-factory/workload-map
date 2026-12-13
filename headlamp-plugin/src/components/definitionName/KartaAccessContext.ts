@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { createContext } from 'react';
-import type { CheckState } from '../../lib/karta/accessReview';
+import type { CheckState } from '../../k8s/accessReview';
 
 // Listing Kartas and getting one are separate permissions, so a listed name can still 403.
 export interface KartaAccess {

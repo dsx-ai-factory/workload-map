@@ -9,7 +9,7 @@ import {
   listDefinitions,
   ListedDefinition,
   mergeDefinitions,
-} from '../../lib/karta/definitions';
+} from '../../k8s/definitions';
 import { Karta } from '../../lib/karta/karta.types';
 import { listCatalog } from '../../lib/karta/kartaUtil';
 

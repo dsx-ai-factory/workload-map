@@ -15,10 +15,10 @@ import {
   useServedKinds,
 } from '../../hooks/useServedKinds/useServedKinds';
 import { useWorkloadTree } from '../../hooks/useWorkloadTree/useWorkloadTree';
-import type { Definition } from '../../lib/karta/definitions';
-import { gvkKey } from '../../lib/karta/gvkKey';
+import type { Definition } from '../../k8s/definitions';
+import { gvkKey } from '../../k8s/gvkKey';
+import { makeWorkloadClass } from '../../k8s/workloads';
 import type { Workload } from '../../lib/karta/karta.types';
-import { makeWorkloadClass } from '../../lib/karta/workloads';
 import { EngineLoadError } from '../engineLoadError/EngineLoadError';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
 import { WorkloadMap } from '../workloadMap/WorkloadMap';

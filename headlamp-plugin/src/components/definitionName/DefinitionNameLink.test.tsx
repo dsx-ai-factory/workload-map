@@ -9,7 +9,7 @@ const { crdGet, kartaGet } = vi.hoisted(() => ({ crdGet: vi.fn(), kartaGet: vi.f
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { ResourceClasses: { CustomResourceDefinition: { useGet: crdGet } } },
 }));
-vi.mock('../../lib/karta/definitions', () => ({
+vi.mock('../../k8s/definitions', () => ({
   KARTA_CRD_NAME: 'kartas.run.ai',
   KartaCR: { useGet: kartaGet },
 }));
@@ -26,7 +26,7 @@ vi.mock('../routeLink/RouteLink', () => ({
   ),
 }));
 
-import type { CheckState } from '../../lib/karta/accessReview';
+import type { CheckState } from '../../k8s/accessReview';
 import { ClusterDefinitionName, DefinitionNameLink } from './DefinitionNameLink';
 import { accessKey, KartaAccessContext } from './KartaAccessContext';
 import { KartaCRDContext } from './KartaCRDContext';

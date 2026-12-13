@@ -1,166 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
+// Package definitions reads the cluster's Karta definitions for the CLI. The
+// SDK merges them over the catalog; this package holds the cluster API call.
 package definitions
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	sdk "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
-var GVR = schema.GroupVersionResource{Group: "run.ai", Version: "v1alpha1", Resource: "kartas"}
-
-type Warning struct {
-	Reason  string
-	Message string
-}
-
-const (
-	ReasonCollision   = "collision"
-	ReasonNoCRD       = "no_crd"
-	ReasonForbidden   = "forbidden"
-	ReasonUnreachable = "unreachable"
-	ReasonInvalid     = "invalid"
-)
-
-// loader accumulates the warnings one cluster read produces.
-type loader struct {
-	warnings           []Warning
-	enableExperimental bool
-}
-
-func (l *loader) warn(reason, format string, args ...any) {
-	l.warnings = append(l.warnings, Warning{Reason: reason, Message: fmt.Sprintf(format, args...)})
-}
-
-// Load builds the resolver every CLI command looks definitions up in. It seeds
-// the built-in catalog and then best-effort merges the cluster's Karta
-// definitions on top. Experimental definitions are excluded from both sources
-// before merging unless enableExperimental is true.
-func Load(ctx context.Context, rcg genericclioptions.RESTClientGetter, enableExperimental bool) (*Resolver, []Warning) {
-	l := &loader{enableExperimental: enableExperimental}
-	cluster, err := l.fetchCluster(ctx, rcg)
-	if err != nil {
-		if w, ok := classify(err); ok {
-			l.warnings = append(l.warnings, w)
-		}
-		cluster = nil
-	}
-
-	resolver := New(builtins(enableExperimental), cluster)
-	for _, c := range resolver.Collisions() {
-		names := make([]string, 0, len(c.Names))
-		for _, name := range c.Names {
-			names = append(names, fmt.Sprintf("%q", name))
-		}
-		l.warn(ReasonCollision, "%d cluster Karta definitions claim %s: %s",
-			len(c.Names), FormatGVK(c.GVK), strings.Join(names, ", "))
-	}
-	return resolver, l.warnings
-}
-
-// LoadCatalog returns catalog definitions without reading kubeconfig or contacting Kubernetes.
-func LoadCatalog(enableExperimental bool) *Resolver {
-	return New(builtins(enableExperimental), nil)
-}
-
-func builtins(enableExperimental bool) []*v1alpha1.Karta {
-	kartas := catalog.List()
-	if !enableExperimental {
-		kartas = slices.DeleteFunc(kartas, func(karta *v1alpha1.Karta) bool {
-			return karta.Spec.Experimental
-		})
-	}
-	return kartas
-}
-
-// classify turns a cluster read failure into either silence or a warning.
-func classify(err error) (Warning, bool) {
-	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		if clientcmd.IsEmptyConfig(cause) {
-			return Warning{}, false
-		}
-	}
-
-	switch {
-	case apierrors.IsNotFound(err):
-		return Warning{
-			Reason:  ReasonNoCRD,
-			Message: "the kartas.run.ai CRD is not installed; showing built-in definitions only",
-		}, true
-	case apierrors.IsForbidden(err):
-		return Warning{
-			Reason: ReasonForbidden,
-			Message: "not allowed to list kartas.run.ai; showing built-in definitions only. " +
-				"Ask a cluster administrator for \"list\" permission on kartas.run.ai to include cluster definitions.",
-		}, true
-	default:
-		return Warning{
-			Reason: ReasonUnreachable,
-			Message: strings.Join(strings.Fields(
-				fmt.Sprintf("could not read Karta definitions from the cluster: %v; showing built-in definitions only", err)), " "),
-		}, true
-	}
-}
-
-// fetchCluster reads the Karta definitions installed in the cluster that rcg
-// points at. An empty cluster yields an empty result and no error.
-func (l *loader) fetchCluster(ctx context.Context, rcg genericclioptions.RESTClientGetter) ([]*v1alpha1.Karta, error) {
+// Load builds the resolver every CLI command looks definitions up in: the
+// built-in catalog plus the cluster's definitions. No kubeconfig at all is the
+// offline case, so it is the one failure not warned about.
+func Load(ctx context.Context, rcg genericclioptions.RESTClientGetter, enableExperimental bool) (*sdk.Resolver, []sdk.Warning) {
 	cfg, err := rcg.ToRESTConfig()
 	if err != nil {
-		return nil, fmt.Errorf("kubernetes config: %w", err)
+		err = fmt.Errorf("kubernetes config: %w", err)
+	} else {
+		// Per-config: the global handler would leak to every other client, and
+		// its output would land in the middle of machine-readable stderr.
+		cfg.WarningHandler = rest.NoWarnings{}
+		var dyn dynamic.Interface
+		if dyn, err = dynamic.NewForConfig(cfg); err == nil {
+			return readCluster(ctx, dyn, enableExperimental)
+		}
+		err = fmt.Errorf("kubernetes dynamic client: %w", err)
 	}
 
-	// Per-config: the global handler would leak to every other client, and its
-	// output would land in the middle of machine-readable stderr.
-	cfg.WarningHandler = rest.NoWarnings{}
-
-	dyn, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("kubernetes dynamic client: %w", err)
+	resolver, warnings := sdk.Load(nil, enableExperimental)
+	// The error arrives wrapped, which defeats clientcmd.IsEmptyConfig on its own.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if clientcmd.IsEmptyConfig(cause) {
+			return resolver, warnings
+		}
 	}
-	return l.listWithClient(ctx, dyn)
+	return resolver, append([]sdk.Warning{sdk.ReadWarning(err)}, warnings...)
 }
 
-// listWithClient reads every Karta in the cluster through a dynamic client.
-// Kartas are cluster-scoped, so the request carries no namespace and no selector.
-func (l *loader) listWithClient(ctx context.Context, dyn dynamic.Interface) ([]*v1alpha1.Karta, error) {
-	list, err := dyn.Resource(GVR).List(ctx, metav1.ListOptions{})
+// readCluster lists the cluster's Kartas and merges them over the catalog.
+// A failed list degrades to the catalog with a warning. Kartas are
+// cluster-scoped, so the request carries no namespace and no selector.
+func readCluster(ctx context.Context, dyn dynamic.Interface, enableExperimental bool) (*sdk.Resolver, []sdk.Warning) {
+	list, err := dyn.Resource(sdk.GVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list Karta definitions: %w", err)
+		resolver, warnings := sdk.Load(nil, enableExperimental)
+		return resolver, append([]sdk.Warning{
+			sdk.ReadWarning(fmt.Errorf("list Karta definitions: %w", err)),
+		}, warnings...)
 	}
-
-	kartas := make([]*v1alpha1.Karta, 0, len(list.Items))
-	for i := range list.Items {
-		// Excluded definitions must not produce conversion warnings either.
-		experimental, _, _ := unstructured.NestedBool(list.Items[i].Object, "spec", "experimental")
-		if experimental && !l.enableExperimental {
-			continue
-		}
-		var karta v1alpha1.Karta
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &karta); err != nil {
-			// One definition this build cannot read must not cost the user the
-			// ones it can. Reached through CRD schema skew, not bad input.
-			l.warn(ReasonInvalid, "skipping Karta definition %q: %v", list.Items[i].GetName(), err)
-			continue
-		}
-		kartas = append(kartas, &karta)
-	}
-	return kartas, nil
+	return sdk.Load(list.Items, enableExperimental)
 }

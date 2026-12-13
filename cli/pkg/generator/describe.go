@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/cli-runtime/pkg/printers"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 // ShowAllPods is the --pod-limit default: a hidden pod is the one a reader most
@@ -47,7 +46,7 @@ type treeLimits struct {
 
 // RenderWorkload writes one workload to out. The machine formats emit the view
 // itself, so what a human reads and what an agent parses cannot drift.
-func RenderWorkload(out io.Writer, view *workload.DescribeView, opts DescribeOptions) error {
+func RenderWorkload(out io.Writer, dv *view.DescribeView, opts DescribeOptions) error {
 	format := opts.Output
 	if format == "" {
 		format = OutputTable
@@ -58,38 +57,38 @@ func RenderWorkload(out io.Writer, view *workload.DescribeView, opts DescribeOpt
 		limits.pods = ShowAllPods
 	}
 
-	return RenderOne(out, format, view, func(w io.Writer) error {
-		return workloadText(w, view, limits)
+	return RenderOne(out, format, dv, func(w io.Writer) error {
+		return workloadText(w, dv, limits)
 	})
 }
 
-func workloadText(out io.Writer, view *workload.DescribeView, limits treeLimits) error {
-	if err := writeHeader(out, view); err != nil {
+func workloadText(out io.Writer, dv *view.DescribeView, limits treeLimits) error {
+	if err := writeHeader(out, dv); err != nil {
 		return err
 	}
-	if err := writeTree(out, view, limits); err != nil {
+	if err := writeTree(out, dv, limits); err != nil {
 		return err
 	}
-	if err := writeStatus(out, view); err != nil {
+	if err := writeStatus(out, dv); err != nil {
 		return err
 	}
-	return writeResources(out, view)
+	return writeResources(out, dv)
 }
 
-func writeHeader(out io.Writer, view *workload.DescribeView) error {
+func writeHeader(out io.Writer, dv *view.DescribeView) error {
 	fields := []string{
-		fmt.Sprintf("%s/%s", view.Kind, view.Name),
-		"namespace: " + orNone(view.Namespace),
-		fmt.Sprintf("definition: %s (%s)", view.Definition, view.Origin),
+		fmt.Sprintf("%s/%s", dv.Kind, dv.Name),
+		"namespace: " + orNone(dv.Namespace),
+		fmt.Sprintf("definition: %s (%s)", dv.Definition, dv.Origin),
 	}
-	if !view.FileMode {
-		fields = append(fields, "age: "+age(time.Now(), view.CreatedAt))
+	if !dv.FileMode {
+		fields = append(fields, "age: "+age(time.Now(), dv.CreatedAt))
 	}
 
 	if _, err := fmt.Fprintln(out, strings.Join(fields, "   ")); err != nil {
 		return fmt.Errorf("write header: %w", err)
 	}
-	if view.FileMode {
+	if dv.FileMode {
 		if _, err := fmt.Fprintln(out, fileModeNote); err != nil {
 			return fmt.Errorf("write header: %w", err)
 		}
@@ -99,8 +98,8 @@ func writeHeader(out io.Writer, view *workload.DescribeView) error {
 
 // writeTree renders the component hierarchy, one row per component and one per
 // pod, through a tab writer so every column lines up across both row kinds.
-func writeTree(out io.Writer, view *workload.DescribeView, limits treeLimits) error {
-	if len(view.Components) == 0 {
+func writeTree(out io.Writer, dv *view.DescribeView, limits treeLimits) error {
+	if len(dv.Components) == 0 {
 		return nil
 	}
 	if _, err := fmt.Fprintln(out); err != nil {
@@ -110,7 +109,7 @@ func writeTree(out io.Writer, view *workload.DescribeView, limits treeLimits) er
 	// Every row keeps all its cells so the columns stay aligned down the tree.
 	var tree bytes.Buffer
 	writer := printers.GetNewTabWriter(&tree)
-	writeComponents(writer, view.Components, "", limits, view.FileMode)
+	writeComponents(writer, dv.Components, "", limits, dv.FileMode)
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("write tree: %w", err)
 	}
@@ -122,7 +121,7 @@ func writeTree(out io.Writer, view *workload.DescribeView, limits treeLimits) er
 	return nil
 }
 
-func writeComponents(out io.Writer, components []workload.ComponentView, prefix string, limits treeLimits, fileMode bool) {
+func writeComponents(out io.Writer, components []view.ComponentView, prefix string, limits treeLimits, fileMode bool) {
 	shown, hidden, hiddenUnhealthy, hiddenMissing := limitComponents(components, limits.components, fileMode)
 
 	for i, component := range shown {
@@ -160,38 +159,29 @@ func writeComponents(out io.Writer, components []workload.ComponentView, prefix 
 	}
 }
 
-// componentHealth ranks components for --component-limit, most urgent first.
-type componentHealth int
-
-const (
-	// healthUnhealthy is an unhealthy pod anywhere under the component, which is
-	// direct evidence of a problem.
-	healthUnhealthy componentHealth = iota
-	// healthMissingPods is fewer pods than desired. The view cannot tell pods
-	// never created from pods cleaned up after finishing, so it ranks below
-	// healthUnhealthy and the note names it as a fact, not as a failure.
-	healthMissingPods
-	healthOK
-)
-
 // limitComponents applies --component-limit. Components claim the shown rows
 // in health order, as pods do under --pod-limit, but the shown ones keep the
 // definition's order so the tree still reads in the order the workload declares.
 func limitComponents(
-	components []workload.ComponentView, limit int, fileMode bool,
-) (shown []workload.ComponentView, hidden, hiddenUnhealthy, hiddenMissing int) {
+	components []view.ComponentView, limit int, fileMode bool,
+) (shown []view.ComponentView, hidden, hiddenUnhealthy, hiddenMissing int) {
 	if limit <= 0 || len(components) <= limit {
 		return components, 0, 0, 0
 	}
 
-	health := make([]componentHealth, len(components))
+	// A manifest in file mode has no live status, so all of its components rank
+	// as healthy.
+	health := make([]view.Health, len(components))
 	for i, component := range components {
-		health[i] = healthOf(component, fileMode)
+		health[i] = view.HealthOK
+		if !fileMode {
+			health[i] = component.Health()
+		}
 	}
 
 	keep := make([]bool, len(components))
 	kept := 0
-	for _, want := range []componentHealth{healthUnhealthy, healthMissingPods, healthOK} {
+	for _, want := range []view.Health{view.HealthUnhealthy, view.HealthMissingPods, view.HealthOK} {
 		for i := range components {
 			if kept < limit && health[i] == want {
 				keep[i] = true
@@ -204,38 +194,18 @@ func limitComponents(
 		switch {
 		case keep[i]:
 			shown = append(shown, component)
-		case health[i] == healthUnhealthy:
+		case health[i] == view.HealthUnhealthy:
 			hiddenUnhealthy++
-		case health[i] == healthMissingPods:
+		case health[i] == view.HealthMissingPods:
 			hiddenMissing++
 		}
 	}
 	return shown, len(components) - limit, hiddenUnhealthy, hiddenMissing
 }
 
-// healthOf reports the most urgent health anywhere under component. Readiness
-// alone would not do: a completed pod is not ready either. A manifest in file
-// mode has no live status, so all of its components are healthOK.
-func healthOf(component workload.ComponentView, fileMode bool) componentHealth {
-	if fileMode {
-		return healthOK
-	}
-	if slices.ContainsFunc(component.Pods, podUnhealthy) {
-		return healthUnhealthy
-	}
-	health := healthOK
-	if component.Replicas.Current < component.Replicas.Desired {
-		health = healthMissingPods
-	}
-	for _, child := range component.Children {
-		health = min(health, healthOf(child, false))
-	}
-	return health
-}
-
 // writePods draws a component's pods. childComponents says whether component
 // rows follow at this same depth, which decides who owns the closing glyph.
-func writePods(out io.Writer, pods []workload.PodView, prefix string, limit int, childComponents bool) {
+func writePods(out io.Writer, pods []view.PodView, prefix string, limit int, childComponents bool) {
 	shown, hidden, shownUnhealthy, allUnhealthy := limitPods(pods, limit)
 
 	for i, pod := range shown {
@@ -266,9 +236,9 @@ func writePods(out io.Writer, pods []workload.PodView, prefix string, limit int,
 
 // limitPods applies --pod-limit. Unhealthy pods sort first, so the rows that
 // survive truncation go to the failing pods before the healthy ones.
-func limitPods(pods []workload.PodView, limit int) (shown []workload.PodView, hidden, shownUnhealthy, allUnhealthy int) {
+func limitPods(pods []view.PodView, limit int) (shown []view.PodView, hidden, shownUnhealthy, allUnhealthy int) {
 	for _, pod := range pods {
-		if podUnhealthy(pod) {
+		if pod.Unhealthy() {
 			allUnhealthy++
 		}
 	}
@@ -277,11 +247,11 @@ func limitPods(pods []workload.PodView, limit int) (shown []workload.PodView, hi
 	}
 
 	ordered := slices.Clone(pods)
-	slices.SortStableFunc(ordered, func(a, b workload.PodView) int {
+	slices.SortStableFunc(ordered, func(a, b view.PodView) int {
 		switch {
-		case podUnhealthy(a) == podUnhealthy(b):
+		case a.Unhealthy() == b.Unhealthy():
 			return 0
-		case podUnhealthy(a):
+		case a.Unhealthy():
 			return -1
 		default:
 			return 1
@@ -290,26 +260,20 @@ func limitPods(pods []workload.PodView, limit int) (shown []workload.PodView, hi
 
 	shown = ordered[:limit]
 	for _, pod := range shown {
-		if podUnhealthy(pod) {
+		if pod.Unhealthy() {
 			shownUnhealthy++
 		}
 	}
 	return shown, len(ordered) - limit, shownUnhealthy, allUnhealthy
 }
 
-// podUnhealthy separates a pod needing attention from one that finished: a
-// completed pod is not ready either, and would take a failing pod's row.
-func podUnhealthy(pod workload.PodView) bool {
-	return !pod.Ready && pod.Phase != string(corev1.PodSucceeded)
-}
-
-func writeStatus(out io.Writer, view *workload.DescribeView) error {
-	if view.FileMode {
+func writeStatus(out io.Writer, dv *view.DescribeView) error {
+	if dv.FileMode {
 		return nil
 	}
 	// Several status mappings can match at once, and hiding one would misreport
 	// the workload, so every matched phase is named.
-	if _, err := fmt.Fprintf(out, "\nPhase: %s\n", strings.Join(view.Phases, ",")); err != nil {
+	if _, err := fmt.Fprintf(out, "\nPhase: %s\n", strings.Join(dv.Phases, ",")); err != nil {
 		return fmt.Errorf("write status: %w", err)
 	}
 	return nil
@@ -317,7 +281,7 @@ func writeStatus(out io.Writer, view *workload.DescribeView) error {
 
 // writeResources breaks the request down per component, with the workload total
 // last, so a reader can see which component accounts for the bill.
-func writeResources(out io.Writer, view *workload.DescribeView) error {
+func writeResources(out io.Writer, dv *view.DescribeView) error {
 	if _, err := fmt.Fprintln(out, "\nResources:"); err != nil {
 		return fmt.Errorf("write resources: %w", err)
 	}
@@ -326,11 +290,11 @@ func writeResources(out io.Writer, view *workload.DescribeView) error {
 	fmt.Fprintln(writer, "COMPONENT\tREPLICAS\tGPU\tCPU\tMEMORY")
 
 	var replicas int32
-	for _, row := range resourceRows(view.Components) {
+	for _, row := range resourceRows(dv.Components) {
 		replicas += row.replicas
 		writeResourceRow(writer, row.name, row.replicas, row.request)
 	}
-	writeResourceRow(writer, "TOTAL", replicas, view.Resources)
+	writeResourceRow(writer, "TOTAL", replicas, dv.Resources)
 
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("write resources: %w", err)
@@ -338,7 +302,7 @@ func writeResources(out io.Writer, view *workload.DescribeView) error {
 	return nil
 }
 
-func writeResourceRow(out io.Writer, name string, replicas int32, request workload.Resources) {
+func writeResourceRow(out io.Writer, name string, replicas int32, request view.Resources) {
 	fmt.Fprintf(out, "%s\t%d\t%d\t%s\t%s\n",
 		name, replicas, request.GPUs, cpu(request.CPUMillis), memory(request.MemoryBytes))
 }
@@ -346,45 +310,20 @@ func writeResourceRow(out io.Writer, name string, replicas int32, request worklo
 type resourceRow struct {
 	name     string
 	replicas int32
-	request  workload.Resources
+	request  view.Resources
 }
 
 // resourceRows charges a component only what it requests beyond its children,
 // whose totals already roll up into it, so the rows sum to TOTAL.
-func resourceRows(components []workload.ComponentView) []resourceRow {
+func resourceRows(components []view.ComponentView) []resourceRow {
 	var rows []resourceRow
 	for _, component := range components {
-		if !isGrouping(component) {
-			rows = append(rows, resourceRow{component.Name, component.Replicas.Desired, ownRequest(component)})
+		if !component.IsGrouping() {
+			rows = append(rows, resourceRow{component.Name, component.Replicas.Desired, component.OwnRequest()})
 		}
 		rows = append(rows, resourceRows(component.Children)...)
 	}
 	return rows
-}
-
-// isGrouping reports a component that only repeats its children: it runs no pods
-// of its own, requests nothing beyond theirs, and its replicas are their sum.
-func isGrouping(component workload.ComponentView) bool {
-	if len(component.Children) == 0 || len(component.Pods) > 0 {
-		return false
-	}
-	var replicas int32
-	for _, child := range component.Children {
-		replicas += child.Replicas.Desired
-	}
-	return ownRequest(component) == (workload.Resources{}) && component.Replicas.Desired == replicas
-}
-
-// ownRequest subtracts the children a component already rolled up. Replicas
-// need no such correction: only a grouping component counts its children's.
-func ownRequest(component workload.ComponentView) workload.Resources {
-	request := component.Resources
-	for _, child := range component.Children {
-		request.GPUs -= child.Resources.GPUs
-		request.CPUMillis -= child.Resources.CPUMillis
-		request.MemoryBytes -= child.Resources.MemoryBytes
-	}
-	return request
 }
 
 func branch(last bool) string {
@@ -403,21 +342,21 @@ func indent(last bool) string {
 
 // scale reports readiness against the desired count. File mode has no pods, so
 // it reports the count alone; "0/9 ready" would read as nine that failed.
-func scale(replicas workload.Replicas, fileMode bool) string {
+func scale(replicas view.Replicas, fileMode bool) string {
 	if fileMode {
 		return fmt.Sprintf("replicas: %d", replicas.Desired)
 	}
 	return fmt.Sprintf("%d/%d ready", replicas.Ready, replicas.Desired)
 }
 
-func podStatus(pod workload.PodView) string {
+func podStatus(pod view.PodView) string {
 	if pod.Reason == "" {
 		return pod.Phase
 	}
 	return fmt.Sprintf("%s (%s)", pod.Phase, pod.Reason)
 }
 
-func resourceCell(request workload.Resources) string {
+func resourceCell(request view.Resources) string {
 	if request.GPUs == 0 {
 		return ""
 	}

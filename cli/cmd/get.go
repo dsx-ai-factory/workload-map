@@ -23,10 +23,10 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 const (
@@ -249,10 +249,10 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 	}
 
 	var (
-		views        []workload.View
+		views        []view.View
 		searched     = look.namespace
 		listWarnings []string
-		typeOf       func(workload.View) string
+		typeOf       func(view.View) string
 	)
 	if opts.allTypes {
 		views, listWarnings, err = collectAllTypes(ctx, look, opts)
@@ -283,8 +283,8 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 // workload is at the top, and a missing creation time reads as the oldest and
 // sorts last. Remaining ties fall back to kind, name, namespace and API
 // version, so the order does not depend on the order the cluster listed them.
-func sortViews(views []workload.View, key sortKey) {
-	slices.SortStableFunc(views, func(a, b workload.View) int {
+func sortViews(views []view.View, key sortKey) {
+	slices.SortStableFunc(views, func(a, b view.View) int {
 		switch key {
 		case sortByName:
 			if c := strings.Compare(a.Name, b.Name); c != 0 {
@@ -390,7 +390,7 @@ func resolveTarget(
 
 	// Without discovery only an exact Kind matches, but a type whose CRD is
 	// absent must still resolve, including the qualified form suggested below.
-	switch matches := matchDefinitions(resolver, opts.typeToken); len(matches) {
+	switch matches := resolver.Match(opts.typeToken); len(matches) {
 	case 0:
 		return definitions.Definition{}, noDefinitionForType(opts.typeToken)
 	case 1:
@@ -427,29 +427,6 @@ func ambiguous(token string, matches []definitions.Definition) error {
 // unambiguously.
 func qualifiedToken(gvk schema.GroupVersionKind) string {
 	return fmt.Sprintf("%s.%s.%s", strings.ToLower(gvk.Kind), gvk.Version, gvk.Group)
-}
-
-// matchDefinitions matches a type token against the definitions themselves,
-// narrowing by group and version when the token carries them.
-func matchDefinitions(resolver *definitions.Resolver, token string) []definitions.Definition {
-	qualified, groupKind := schema.ParseKindArg(token)
-
-	matches := resolver.ByRootKind(groupKind.Kind)
-	if groupKind.Group == "" {
-		return matches
-	}
-
-	narrowed := make([]definitions.Definition, 0, len(matches))
-	for _, match := range matches {
-		switch gvk := catalog.RootKey(match.Karta); {
-		case qualified != nil && strings.EqualFold(gvk.Group, qualified.Group) &&
-			strings.EqualFold(gvk.Version, qualified.Version):
-			narrowed = append(narrowed, match)
-		case strings.EqualFold(gvk.Group, groupKind.Group):
-			narrowed = append(narrowed, match)
-		}
-	}
-	return narrowed
 }
 
 // resolveVia turns a partial resource into a kind and looks it up. A miss lets
@@ -490,7 +467,7 @@ func collect(
 	def definitions.Definition,
 	namespace string,
 	opts *getOptions,
-) (views []workload.View, searched string, warnings []string, err error) {
+) (views []view.View, searched string, warnings []string, err error) {
 	gvk := catalog.RootKey(def.Karta)
 
 	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
@@ -545,7 +522,7 @@ func collect(
 // Track resolutions before phase filtering so filtered workloads do not count
 // as failures.
 type workloadResolutions struct {
-	views    []workload.View
+	views    []view.View
 	failures []string
 	resolved int
 }
@@ -553,21 +530,21 @@ type workloadResolutions struct {
 func (r *workloadResolutions) resolve(
 	ctx context.Context, object *unstructured.Unstructured, def definitions.Definition, phases []string,
 ) bool {
-	view, err := workload.Resolve(ctx, object, def)
+	dv, err := view.Resolve(ctx, object, def)
 	if err != nil {
 		r.failures = append(r.failures, fmt.Sprintf("could not resolve %s/%s: %v",
 			object.GetKind(), object.GetName(), err))
 		return false
 	}
 	r.resolved++
-	if !matchesPhase(view, phases) {
+	if !matchesPhase(dv, phases) {
 		return false
 	}
-	r.views = append(r.views, *view)
+	r.views = append(r.views, *dv)
 	return true
 }
 
-func (r *workloadResolutions) result() ([]workload.View, []string, error) {
+func (r *workloadResolutions) result() ([]view.View, []string, error) {
 	if len(r.failures) == 0 {
 		return r.views, nil, nil
 	}
@@ -622,13 +599,13 @@ func inNamespace(namespace string) string {
 	return " in namespace " + namespace
 }
 
-func matchesPhase(view *workload.View, requested []string) bool {
+func matchesPhase(dv *view.View, requested []string) bool {
 	if len(requested) == 0 {
 		return true
 	}
 	// Both sides come from the ResourceStatus enum, so the match is exact.
 	for _, want := range requested {
-		if slices.Contains(view.Phases, want) {
+		if slices.Contains(dv.Phases, want) {
 			return true
 		}
 	}

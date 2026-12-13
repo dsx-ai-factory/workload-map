@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 var errWriteFailed = errors.New("write failed")

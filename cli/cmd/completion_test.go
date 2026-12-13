@@ -21,10 +21,10 @@ import (
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog/kartas"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
 )
 
 // complete runs cobra's hidden completion command, returning the candidates
@@ -108,6 +108,31 @@ func TestCompleteOffersNamesAfterTheType(t *testing.T) {
 				t.Errorf("expected %v, got %v", tc.want, got)
 			}
 		})
+	}
+}
+
+// An empty page with a continuation token is not the end of the list, so
+// completion must follow the token to the names on the next page.
+func TestCompleteFollowsTheTokenPastAnEmptyPage(t *testing.T) {
+	client := fakeCluster(t)
+	var continues []string
+	client.PrependReactor("list", "jobsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		token := action.(k8stesting.ListActionImpl).GetListOptions().Continue
+		continues = append(continues, token)
+		page := &unstructured.UnstructuredList{Object: map[string]any{"apiVersion": "v1", "kind": "List"}}
+		if token == "" {
+			page.SetContinue("next")
+			return true, page, nil
+		}
+		page.Items = []unstructured.Unstructured{*jobSet("etl-1", 1)}
+		return true, page, nil
+	})
+
+	if got, want := complete(t, "get", "jobset", ""), []string{"etl-1"}; !slices.Equal(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+	if want := []string{"", "next"}; !slices.Equal(continues, want) {
+		t.Errorf("expected continuation tokens %q, got %q", want, continues)
 	}
 }
 

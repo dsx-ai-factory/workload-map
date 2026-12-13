@@ -7,26 +7,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/discovery"
 
-	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/workload"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/view"
 )
 
 // collectAllTypes lists the top-level workloads of every covered type. A type
 // or an owner the caller cannot read degrades the result with a warning.
-func collectAllTypes(ctx context.Context, look lookup, opts *getOptions) ([]workload.View, []string, error) {
-	versions, kinds := coveredVersions(look.resolver)
+func collectAllTypes(ctx context.Context, look lookup, opts *getOptions) ([]view.View, []string, error) {
+	versions, kinds := look.resolver.CoveredVersions()
 
 	// Listing every kind first settles the covered set, so a kind left out
 	// never hides what it owns.
@@ -116,32 +115,6 @@ func coveringKartas(resolver *definitions.Resolver, gk schema.GroupKind) string 
 	return strings.Join(covers, " and ")
 }
 
-// coveredVersions returns each covered Kind's versions, most stable first, so a
-// Kind covered at several versions is listed once.
-func coveredVersions(resolver *definitions.Resolver) (map[schema.GroupKind][]string, []schema.GroupKind) {
-	versions := map[schema.GroupKind][]string{}
-	var kinds []schema.GroupKind
-	for _, def := range resolver.List() {
-		gvk := catalog.RootKey(def.Karta)
-		if gvk.Version == "" || gvk.Kind == "" {
-			continue
-		}
-		gk := gvk.GroupKind()
-		if _, seen := versions[gk]; !seen {
-			kinds = append(kinds, gk)
-		}
-		if !slices.Contains(versions[gk], gvk.Version) {
-			versions[gk] = append(versions[gk], gvk.Version)
-		}
-	}
-	for _, gk := range kinds {
-		slices.SortFunc(versions[gk], func(a, b string) int {
-			return version.CompareKubeAwareVersionStrings(b, a)
-		})
-	}
-	return versions, kinds
-}
-
 // listKinds lists every mapped Kind. A Kind left out also leaves versions, so
 // the owner walk treats it as uncovered.
 func listKinds(
@@ -214,7 +187,7 @@ func listKind(
 func topLevelViews(
 	ctx context.Context, look lookup, opts *getOptions, versions map[schema.GroupKind][]string,
 	listed []*listedKind,
-) ([]workload.View, []string, error) {
+) ([]view.View, []string, error) {
 	walker := workload.NewOwnerWalker(look.metadata, look.mapper)
 	covered := func(gk schema.GroupKind) bool {
 		_, ok := versions[gk]
@@ -256,7 +229,7 @@ func topLevelViews(
 }
 
 // typeColumn names a row by Kind, as Kind.group where covered groups share it.
-func typeColumn(resolver *definitions.Resolver) func(workload.View) string {
+func typeColumn(resolver *definitions.Resolver) func(view.View) string {
 	groups := map[string]map[string]bool{}
 	for _, def := range resolver.List() {
 		gvk := catalog.RootKey(def.Karta)
@@ -265,11 +238,11 @@ func typeColumn(resolver *definitions.Resolver) func(workload.View) string {
 		}
 		groups[gvk.Kind][gvk.Group] = true
 	}
-	return func(view workload.View) string {
-		group := schema.FromAPIVersionAndKind(view.APIVersion, view.Kind).Group
-		if len(groups[view.Kind]) < 2 || group == "" {
-			return view.Kind
+	return func(dv view.View) string {
+		group := schema.FromAPIVersionAndKind(dv.APIVersion, dv.Kind).Group
+		if len(groups[dv.Kind]) < 2 || group == "" {
+			return dv.Kind
 		}
-		return view.Kind + "." + group
+		return dv.Kind + "." + group
 	}
 }

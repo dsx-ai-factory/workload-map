@@ -231,7 +231,7 @@ def stage_recordings(root, candidate, env):
 
 
 class Run:
-    def __init__(self, helper):
+    def __init__(self):
         if os.environ.get("GITHUB_ACTIONS") != "true":
             raise ValueError("operator updates run in GitHub Actions")
         def required(key):
@@ -256,7 +256,6 @@ class Run:
         self.evidence = (self.temp / "operator-evidence").resolve()
         if not self.temp.is_absolute() or self.evidence.is_relative_to(self.root):
             raise ValueError("artifact directory must be absolute and outside the repository")
-        self.helper = Path(helper).resolve()
         self.cluster = f"renovate-{self.group}-{run_id}-{attempt}"
         self.kubeconfig = self.temp / f"renovate-{self.group}-kubeconfig"
 
@@ -280,7 +279,7 @@ class Run:
         if issue.get("state") != "OPEN" or issue.get("repository", {}).get("visibility") != "PUBLIC":
             raise ValueError("tracking issue must be public and open")
         self.evidence.mkdir(parents=True, exist_ok=True)
-        generated = decode("operator-updates", command(self.helper, "plan", self.group, self.base, cwd=self.root, env=self.env))
+        generated = decode("operator-updates", command("operator-updates", "plan", self.group, self.base, cwd=self.root, env=self.env))
         plan, config_path = generated["plan"], self.evidence / "renovate.json"
         save_json(self.evidence / "plan.json", plan)
         save_json(config_path, generated["config"])
@@ -338,7 +337,7 @@ class Run:
             path = self.root / directory
             if path.exists():
                 shutil.rmtree(path)
-        remove = {"FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE", "E2E_VERIFY_FLOWS", "E2E_FLOW_PROOF_DIR"}
+        remove = {"FLOW", "E2E_FOCUS", "E2E_LABELS", "KIND_NODE_IMAGE", "E2E_REPORT_DIR", "GOFLAGS"}
         env = {k: v for k, v in self.env.items() if not k.endswith("_VERSION") and k not in remove}
         env.update(CLUSTER_NAME=self.cluster, KUBECONFIG=str(self.kubeconfig))
         if self.cluster in command("kind", "get", "clusters", cwd=self.root, env=env).split():
@@ -370,14 +369,15 @@ class Run:
             save_json(self.evidence / "images.json", images)
             if plan["webhookMode"] == "cert-manager":
                 logged("operator", "make", "test-operator-e2e", cluster, "KARTA_WEBHOOK_MODE=cert-manager")
-            proof = Path(tempfile.mkdtemp(prefix="flow-proof-", dir=self.evidence))
+            reports = Path(tempfile.mkdtemp(prefix="flows-", dir=self.evidence))
             labels = ",".join(plan["workloads"])
-            env.update(E2E_VERIFY_FLOWS=labels, E2E_FLOW_PROOF_DIR=str(proof))
+            e2e = self.root / "test/e2e"
             logged("discovery", "go", "test", "-count=1", "-run", "^TestFlows$", "./flows", "-args",
-                   "-ginkgo.dry-run", "-ginkgo.label-filter=" + labels, f"-ginkgo.junit-report={self.evidence}/expected.xml",
-                   cwd=self.root / "test/e2e")
-            logged("recording", "make", "record-e2e", workload, cluster, f"E2E_JUNIT_REPORT={self.evidence}/actual.xml")
-            logged("verification", "cmp", proof / "expected.json", proof / "recorded.json")
+                   "-ginkgo.dry-run", "-ginkgo.label-filter=" + labels, f"-ginkgo.junit-report={reports}/expected.xml",
+                   f"-ginkgo.json-report={reports}/expected.json", cwd=e2e)
+            logged("recording", "make", "record-e2e", workload, cluster, f"E2E_REPORT_DIR={reports}")
+            logged("verification", "go", "test", "-count=1", "../../hack/operator-updates/recording_audit_test.go",
+                   "-args", reports, labels, cwd=e2e)
             tree = stage_recordings(self.root, candidate, self.env)
             logged("replay", "make", "verify-recordings", "test-replay")
             failed = False
@@ -463,7 +463,7 @@ if __name__ == "__main__":
     for stop in STOP:
         signal.signal(stop, cancel)
     try:
-        Run(sys.argv[1]).run()
+        Run().run()
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

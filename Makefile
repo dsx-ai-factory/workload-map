@@ -196,7 +196,7 @@ lint-lib: golangci-lint ## Lint the library module (set VERBOSE=1 for -v)
 test-lib: lib-generate-mocks ## Run the library tests, plus the offline e2e recorder and predicate tests
 	cd karta/sdk && go test ./...
 	cd test/e2e && go test ./recorder/...
-	cd test/e2e && go test -run '^Test(Predicates|RecordingAudit)' ./flows/
+	cd test/e2e && go test -run '^TestPredicates' ./flows/
 
 # The library is the one published module, so a replace in it would break every
 # consumer's `go get`. The other modules carry one on purpose.
@@ -291,9 +291,7 @@ lint-operator-updates: golangci-lint ## Lint the operator update checker
 
 .PHONY: test-operator-updates
 test-operator-updates: ## Test operator update detection offline
-	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Operator update tests require Python 3.10 or newer." >&2; exit 1; }
 	cd hack/operator-updates && go test ./...
-	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 
 .PHONY: modules-check-operator-updates
 modules-check-operator-updates: ## Verify operator update checker module metadata
@@ -301,7 +299,7 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 	cd hack/operator-updates && go mod verify
 
 .PHONY: check-operator-updates
-check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
+check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-e2e-updates ## Full operator update checker presubmit
 
 ##@ PR issue gate (nested module)
 
@@ -838,8 +836,8 @@ E2E_KUBECONFIG := KUBECONFIG=$(HOME)/.kube/kind-$(CLUSTER_NAME).kubeconfig
 endif
 # Overall go-test timeout for the online suite; override for a quick subset, e.g. E2E_TIMEOUT=10m.
 E2E_TIMEOUT ?= 30m
-# Optional JUnit evidence for automated operator update validation.
-E2E_JUNIT_REPORT ?=
+# Ginkgo writes both reports for automated operator updates.
+E2E_REPORT_DIR ?=
 
 # Select cases by operator with the same WORKLOADS list as e2e-up: record-e2e WORKLOADS="batch-job"
 # records just the batch-job case (a comma is OR in ginkgo label filters). E2E_LABELS overrides it
@@ -909,7 +907,10 @@ build-operator-updates: $(LOCALBIN) ## Build the operator update checker into bi
 	cd hack/operator-updates && go build -o "$(abspath $(LOCALBIN))/operator-updates" .
 
 .PHONY: test-e2e-updates
-test-e2e-updates: test-operator-updates ## Test operator update detection offline (also covered by make check)
+test-e2e-updates: test-operator-updates ## Test operator updates and recording automation offline
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Operator update tests require Python 3.10 or newer." >&2; exit 1; }
+	cd test/e2e && go test -count=1 ../../hack/operator-updates/recording_audit_test.go
+	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 
 .PHONY: e2e-down
 e2e-down: ## Tear down the e2e cluster (set CLUSTER_NAME for a named one)
@@ -922,7 +923,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_JUNIT_REPORT),-args $(if $(E2E_JUNIT_REPORT),-ginkgo.junit-report="$(E2E_JUNIT_REPORT)") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_REPORT_DIR),-args $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)

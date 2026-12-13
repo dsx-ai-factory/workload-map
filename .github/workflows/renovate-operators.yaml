@@ -182,7 +182,7 @@ jobs:
           login="${APP_SLUG:-github-actions}[bot]"
           id=$(gh api "users/$login" --jq .id)
           export RENOVATE_GIT_AUTHOR="$login <$id+$login@users.noreply.github.com>"
-          RENOVATE_TOKEN="$GH_TOKEN" operator-updates run
+          RENOVATE_TOKEN="$GH_TOKEN" python3 -I hack/operator-updates/record.py
 
       - name: Upload recording evidence
         if: always()

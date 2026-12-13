@@ -1,34 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-// Command operator-updates checks release tags and records operator updates in CI.
+// Package main reports upstream operator tags without changing pins or contacting Kubernetes.
 package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"os/exec"
-	"os/signal"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
-
-//go:embed record.py
-var recordingScript string
 
 const header = "STATUS   OPERATOR             PINNED                       LATEST TAG"
 
 const usage = `Usage: operator-updates --operator NAME PIN REPO PREFIX CHANNEL NOTE [options]
 
-CI commands: operator-updates matrix GROUP | plan GROUP BASE | run
+CI commands: operator-updates matrix GROUP | plan GROUP BASE
 
 Report upstream operator tags without changing pins or contacting Kubernetes.
 
@@ -69,8 +63,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup tagLookup) int {
-	if len(args) > 0 && (args[0] == "matrix" || args[0] == "plan" || args[0] == "run") {
-		if err := runAutomation(ctx, args, stdout, stderr); err != nil {
+	if len(args) > 0 && (args[0] == "matrix" || args[0] == "plan") {
+		if err := writePlan(ctx, args, stdout); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -108,9 +102,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookup ta
 	return 0
 }
 
-func runAutomation(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	switch args[0] {
-	case "matrix":
+func writePlan(ctx context.Context, args []string, stdout io.Writer) error {
+	if args[0] == "matrix" {
 		if len(args) != 2 {
 			return fmt.Errorf("usage: operator-updates matrix GROUP")
 		}
@@ -119,37 +112,24 @@ func runAutomation(ctx context.Context, args []string, stdout, stderr io.Writer)
 			return err
 		}
 		return json.NewEncoder(stdout).Encode(groups)
-	case "plan":
-		if len(args) != 3 {
-			return fmt.Errorf("usage: operator-updates plan GROUP BASE")
-		}
-		plan, err := makePlan(ctx, ".", args[1], args[2])
-		if err != nil {
-			return err
-		}
-		config, err := renovateConfig(plan, map[string]string{
-			"GITHUB_REPOSITORY": os.Getenv("GITHUB_REPOSITORY"), "E2E_UPDATE_BASE_BRANCH": args[2],
-			"E2E_UPDATE_RUN_URL": os.Getenv("E2E_UPDATE_RUN_URL"), "E2E_OPERATOR_TRACKING_ISSUE": os.Getenv("E2E_OPERATOR_TRACKING_ISSUE"),
-		})
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(map[string]any{"plan": plan, "config": config})
 	}
-	if len(args) != 1 {
-		return fmt.Errorf("operator-updates run takes configuration from the CI environment")
+	if len(args) != 3 {
+		return fmt.Errorf("usage: operator-updates plan GROUP BASE")
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	binary, err := os.Executable()
+	plan, err := makePlan(ctx, ".", args[1], args[2])
 	if err != nil {
 		return err
 	}
-	// Run the embedded, trusted driver even after Git checks out a candidate.
-	cmd := exec.CommandContext(ctx, "python3", "-I", "-", binary)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(recordingScript), stdout, stderr
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	return cmd.Run()
+	config, err := renovateConfig(plan, map[string]string{
+		"GITHUB_REPOSITORY":           os.Getenv("GITHUB_REPOSITORY"),
+		"E2E_UPDATE_BASE_BRANCH":      args[2],
+		"E2E_UPDATE_RUN_URL":          os.Getenv("E2E_UPDATE_RUN_URL"),
+		"E2E_OPERATOR_TRACKING_ISSUE": os.Getenv("E2E_OPERATOR_TRACKING_ISSUE"),
+	})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(map[string]any{"plan": plan, "config": config})
 }
 
 func parseArgs(args []string) (options, error) {

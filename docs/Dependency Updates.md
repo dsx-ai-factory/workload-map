@@ -97,13 +97,13 @@ Kubeflow/MPI update together. Trainer v2 needs an API migration. Tool, Ray runti
 and Gateway API pins are outside this workflow. Kueue, Argo Rollouts, OpenKruise
 and Volcano have update checks and still need manual recordings.
 
-Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`. In the
-same job, the workflow checks the PR diff, installs the candidate in a fresh kind
-cluster and verifies installed versions. Ginkgo discovers the expected flows, then checks that each one
-ran and produced its YAML file. Replay checks the recorded states against the
-Karta catalog. A cert-manager change exercises KServe
-and the cert-manager webhook. Fake GPU Operator exercises Grove. KAI exercises
-Grove and Dynamo.
+Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`.
+The workflow runs `hack/operator-updates/record.py` to check the diff, install
+the candidate in a fresh kind cluster, and verify the installed versions.
+The recording audit compares both Ginkgo reports and checks that each selected
+flow ran and wrote its YAML file. Replay checks the states against the catalog.
+A cert-manager change exercises KServe and the cert-manager webhook. Fake GPU
+Operator exercises Grove. KAI exercises Grove and Dynamo.
 
 GitHub signs the recording commit with the bot's DCO sign-off. The workflow
 runs `make check` on that SHA and marks it successful before updating the draft
@@ -124,9 +124,9 @@ to create pull requests. Use a manual or reusable workflow call with
 `base-branch` for fork testing. Scheduled runs and the `main` restriction apply
 to upstream.
 
-To add a group, update `hack/operator-updates/config.go` and register its
-recorded kinds in `test/e2e/flows/recording_audit_test.go`. With Python 3.10 or newer,
-run `make test-e2e-updates` and `make check`, then test the update in a fork.
+To add a group, update `config.go` and `recording_audit_test.go` under
+`hack/operator-updates`. Run `make test-e2e-updates` and `make check` with
+Python 3.10 or newer, then test the update in a fork.
 
 ## Testing a configuration change
 

@@ -86,9 +86,9 @@ def service(tool, args):
         print(command, file=f)
     if command == case:
         raise SystemExit(1)
-    if tool in {"kind", "make", "kubectl", "go", "helper"}:
+    if tool in {"kind", "make", "kubectl", "go", "operator-updates"}:
         assert not any(env.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "RENOVATE_TOKEN"))
-    if tool == "helper":
+    if tool == "operator-updates":
         assert args == ["plan", "jobset", "main"]
         return {"plan": {"group": "jobset", "pins": {"JOBSET_VERSION": "example/jobset"},
                          "versionPins": {"jobset": ["JOBSET_VERSION"]}, "workloads": ["jobset"],
@@ -107,15 +107,20 @@ def service(tool, args):
         return {"serverVersion": {"gitVersion": "v1.35.0"}}
     elif command == "kubectl get":
         return {"items": []}
-    elif command in ("go test", "make record-e2e"):
-        proof = Path(env["E2E_FLOW_PROOF_DIR"])
-        assert env["E2E_VERIFY_FLOWS"] == "jobset"
-        if tool == "go":
-            if case != "missing proof":
-                write(proof / "expected.json", '["jobset/running"]\n')
-        else:
-            write(root / RECORDING, "schemaVersion: 1\n")
-            write(proof / "recorded.json", "[]" if case == "wrong proof" else '["jobset/running"]\n')
+    elif command == "go test" and "./flows" in args:
+        assert not env.get("GOFLAGS")
+        assert "-ginkgo.dry-run" in args and "-ginkgo.label-filter=jobset" in args
+        if case != "missing proof":
+            report = next(arg.split("=", 1)[1] for arg in args if arg.startswith("-ginkgo.json-report="))
+            write(Path(report), "discovered")
+    elif command == "make record-e2e":
+        reports = Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("E2E_REPORT_DIR=")))
+        write(root / RECORDING, "schemaVersion: 1\n")
+        write(reports / "actual.json", "wrong" if case == "wrong proof" else "discovered")
+    elif command == "go test":
+        assert "../../hack/operator-updates/recording_audit_test.go" in args and args[-1] == "jobset"
+        reports = Path(args[-2])
+        assert (reports / "expected.json").read_text() == (reports / "actual.json").read_text()
     elif command == "kind delete" and case == "cleanup changes recording":
         write(root / RECORDING, "changed by cleanup\n")
     elif command == "kind delete" and case == "cleanup adds file":
@@ -139,7 +144,7 @@ class Lifecycle(unittest.TestCase):
         root = work / "source"
         root.mkdir()
         bins = work / "bin"
-        shim = bins / "helper"
+        shim = bins / "operator-updates"
         write(shim, "#!/bin/sh\nexec " + shlex.join([sys.executable, str(HERE)]) + ' "$0" "$@"\n')
         shim.chmod(0o755)
         for command in ("gh", "make", "kind", "kubectl", "go", "renovate", "renovate-config-validator"):
@@ -190,7 +195,7 @@ class Lifecycle(unittest.TestCase):
                    GITHUB_RUN_ATTEMPT="1", E2E_UPDATE_BASE_BRANCH="main", E2E_UPDATE_GROUP="jobset",
                    E2E_UPDATE_RUN_URL=URL, E2E_OPERATOR_TRACKING_ISSUE="https://github.com/example/repo/issues/1",
                    RENOVATE_GIT_AUTHOR=AUTHOR, GITHUB_TOKEN="test", GH_TOKEN="test", RENOVATE_TOKEN="test",
-                   JOBSET_VERSION="caller", FLOW="caller", KIND_NODE_IMAGE="caller", E2E_FOCUS="caller", E2E_LABELS="caller")
+                   GOFLAGS="-run=none", JOBSET_VERSION="caller", FLOW="caller", KIND_NODE_IMAGE="caller", E2E_FOCUS="caller", E2E_LABELS="caller")
         env.update(dict.fromkeys(tools, "v1"))
         if case == "tool pin":
             env["HELM_VERSION"] = "wrong"
@@ -200,7 +205,7 @@ class Lifecycle(unittest.TestCase):
             env["E2E_OPERATOR_TRACKING_ISSUE"] = "https://example.org/issues/1"
         if case == "checkout artifacts":
             env["RUNNER_TEMP"] = str(root)
-        result = subprocess.run([sys.executable, HERE.with_name("record.py"), bins / "helper"],
+        result = subprocess.run([sys.executable, "-I", HERE.with_name("record.py")],
                                 cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         trace = Path(env["TRACE"])
         self.trace = trace.read_text().splitlines() if trace.exists() else []
@@ -225,7 +230,7 @@ class Lifecycle(unittest.TestCase):
                 self.assertIn("gh pr", self.trace)
                 self.assertEqual(self.statuses[0], ["pending", self.tip, self.tip])
                 self.assertEqual(self.statuses[1:], [["success", signed, self.tip]] * (2 if case == "status transient" else 1))
-                ordered = ["go test", "make record-e2e", "make verify-recordings", "kind delete", "sign", "make check"]
+                ordered = ["go test", "make record-e2e", "go test", "make verify-recordings", "kind delete", "sign", "make check"]
                 self.assertEqual([e for e in self.trace if e in ordered], ordered)
 
     def test_failures_keep_the_pin_head(self):

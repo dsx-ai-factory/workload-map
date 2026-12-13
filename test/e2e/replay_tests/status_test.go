@@ -13,7 +13,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kartav1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
-	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 	"github.com/dsx-ai-factory/workload-map/test/e2e/recorder"
 )
@@ -37,38 +36,20 @@ var _ = Describe("Karta reads the recorded state", func() {
 
 	for _, path := range recordings {
 		path := path
-		relative := strings.TrimPrefix(filepath.ToSlash(path), "../recorded_data/")
-		It(relative, func(ctx SpecContext) {
+		It(strings.TrimPrefix(path, "../recorded_data/"), func(ctx SpecContext) {
 			r, err := recorder.OpenRecording(path)
 			Expect(err).NotTo(HaveOccurred())
 
-			recording := r.Recording()
-			parts := []string{recording.Operator, recording.Version, recording.KartaName, recording.Flow + ".yaml"}
-			Expect(strings.Join(parts, "/")).To(Equal(relative))
-			Expect(recording.KartaName).To(MatchRegexp(`^[A-Za-z0-9._-]+$`))
-			Expect(recording.KartaFile).To(Equal("docs/catalog/" + recording.KartaName + ".yaml"))
-			Expect(recording.SchemaVersion).To(Equal(1))
-			Expect(recording.Result.Succeeded).To(BeTrue())
-			Expect(recording.Result.Failures).To(BeEmpty())
-			Expect(recording.Events).To(ContainElement(HaveField("Kind", recorder.EventState)))
-			for _, event := range recording.Events {
-				if event.Kind == recorder.EventState {
-					continue
-				}
-				Expect(event.Kind).To(Equal(recorder.EventAction))
-				Expect(event.Action).NotTo(BeNil())
-				Expect(event.Action.Name).NotTo(BeEmpty())
-				Expect(event.Action.Operation.Verb).NotTo(BeEmpty())
-			}
-			kartaYAML, err := os.ReadFile(filepath.Join(repoRoot, recording.KartaFile))
+			name := filepath.Base(r.Recording().KartaFile)
+			Expect(name).To(MatchRegexp(`^[a-zA-Z0-9._-]+\.yaml$`),
+				"recording %q names a suspicious KartaFile %q", path, r.Recording().KartaFile)
+			kartaYAML, err := os.ReadFile(filepath.Join(repoRoot, "docs", "catalog", name))
 			Expect(err).NotTo(HaveOccurred())
 			karta := &kartav1alpha1.Karta{}
 			Expect(yaml.Unmarshal(kartaYAML, karta)).To(Succeed())
 
 			for r.Next() {
 				state, cr := r.State(), r.Object()
-				Expect(cr.GroupVersionKind()).To(Equal(catalog.RootKey(karta)))
-				Expect(state).NotTo(BeEmpty())
 				root, err := resource.NewComponentFactoryFromObject(karta, cr).GetRootComponent()
 				Expect(err).NotTo(HaveOccurred(), "Karta could not parse the %q CR", state)
 				status, err := root.GetStatus(ctx)

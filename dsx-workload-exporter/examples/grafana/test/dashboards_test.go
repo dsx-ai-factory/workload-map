@@ -5,6 +5,7 @@ package grafana_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,9 +13,23 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"sigs.k8s.io/yaml"
 )
 
-const dashboardDirectory = ".."
+type ruleFileDocument struct {
+	Groups []struct {
+		Rules []struct {
+			Record string `json:"record"`
+		} `json:"rules"`
+	} `json:"groups"`
+}
+
+const (
+	dashboardDirectory = ".."
+	kaiSharedGPURowID  = 400
+)
+
+var kaiRuleMetricPattern = regexp.MustCompile(`\bdsx:[A-Za-z0-9_:]+\b`)
 
 // Grafana v12.2.1 registers these in public/app/features/transformers/standardTransformers.ts.
 // Internal helpers such as "order" belong under their public transformation ("organize").
@@ -120,21 +135,127 @@ var _ = Describe("Dashboard portability", func() {
 			})
 
 			It("queries raw metrics through the selected datasource", func() {
-				visitJSON(dashboard, func(value any) {
-					item, ok := value.(map[string]any)
-					if !ok {
-						return
+				for key, section := range dashboard {
+					if key == "panels" {
+						continue
 					}
-					if expression, ok := item["expr"].(string); ok && expression != "" {
-						Expect(expression).NotTo(ContainSubstring("dsx:"), "query %v", item["refId"])
-						Expect(expression).NotTo(ContainSubstring("workload_gpu_observer_"), "query %v", item["refId"])
-						Expect(expression).NotTo(MatchRegexp(`==\s*(?:7|9)\b`),
-							"query %v: phase availability must not assume an exporter version", item["refId"])
+					visitJSON(section, func(value any) {
+						item, ok := value.(map[string]any)
+						if !ok {
+							return
+						}
+						for _, field := range []string{"expr", "query", "definition"} {
+							if expression, ok := item[field].(string); ok && expression != "" {
+								Expect(expression).NotTo(ContainSubstring("dsx:"), "field %s in %s", field, key)
+							}
+						}
+					})
+				}
+				for _, entry := range dashboard["panels"].([]any) {
+					topPanel := entry.(map[string]any)
+					panelID, _ := topPanel["id"].(float64)
+					isKAIRow := int(panelID) == kaiSharedGPURowID
+					visitJSON(topPanel, func(value any) {
+						item, ok := value.(map[string]any)
+						if !ok {
+							return
+						}
+						if expression, ok := item["expr"].(string); ok && expression != "" {
+							if !isKAIRow {
+								Expect(expression).NotTo(ContainSubstring("dsx:"), "query %v", item["refId"])
+							}
+							Expect(expression).NotTo(ContainSubstring("workload_gpu_observer_"), "query %v", item["refId"])
+							Expect(expression).NotTo(MatchRegexp(`==\s*(?:7|9)\b`),
+								"query %v: phase availability must not assume an exporter version", item["refId"])
+						}
+						if source, ok := item["datasource"].(map[string]any); ok && source["type"] == "prometheus" {
+							Expect(source["uid"]).To(BeElementOf("$datasource", "${datasource}"), "datasource %v", source)
+						}
+					})
+				}
+			})
+
+			It("isolates optional KAI shared-GPU recording rules inside collapsed row 400", func() {
+				allowedRecords := readKAIRecordedSeries("shared-gpu-rules.yaml")
+				Expect(readKAIRecordedSeries("shared-gpu-rules.cluster.yaml")).To(Equal(allowedRecords))
+				for record := range allowedRecords {
+					Expect(record).To(MatchRegexp(`^(?:dsx:shared_gpu_[a-z_]+:[a-z_]+|dsx:pod_attribution:unique)$`))
+				}
+
+				var kaiRow map[string]any
+				for _, entry := range dashboard["panels"].([]any) {
+					panel := entry.(map[string]any)
+					if id, _ := panel["id"].(float64); int(id) == kaiSharedGPURowID {
+						Expect(kaiRow).To(BeNil(), "duplicate row %d", kaiSharedGPURowID)
+						kaiRow = panel
 					}
-					if source, ok := item["datasource"].(map[string]any); ok && source["type"] == "prometheus" {
-						Expect(source["uid"]).To(BeElementOf("$datasource", "${datasource}"), "datasource %v", source)
+				}
+				Expect(kaiRow).NotTo(BeNil(), "missing row %d", kaiSharedGPURowID)
+				Expect(kaiRow["type"]).To(Equal("row"))
+				Expect(kaiRow["collapsed"]).To(Equal(true))
+
+				expectedIDs := []int{401, 402, 403, 404, 405, 406}
+				if example.name == "workload-overview.json" {
+					expectedIDs = []int{401, 402, 403, 404, 405, 406, 407, 408}
+				}
+				children := kaiRow["panels"].([]any)
+				actualIDs := make([]int, 0, len(children))
+				var overviewTable map[string]any
+				for _, entry := range children {
+					child := entry.(map[string]any)
+					id := int(child["id"].(float64))
+					actualIDs = append(actualIDs, id)
+					if example.name == "workload-overview.json" && id == 405 {
+						overviewTable = child
 					}
-				})
+					defaults := child["fieldConfig"].(map[string]any)["defaults"].(map[string]any)
+					Expect(defaults["noValue"]).To(Equal("Unavailable"), "panel %d noValue", id)
+					if child["type"] == "timeseries" {
+						custom := defaults["custom"].(map[string]any)
+						Expect(custom["spanNulls"]).To(Equal(false), "panel %d spanNulls", id)
+					}
+					if child["type"] == "table" {
+						verifyKAITablePipeline(example.name, id, child)
+					}
+					targets := child["targets"].([]any)
+					Expect(targets).NotTo(BeEmpty(), "panel %d targets", id)
+					for _, rawTarget := range targets {
+						target := rawTarget.(map[string]any)
+						expr, _ := target["expr"].(string)
+						Expect(expr).NotTo(BeEmpty(), "panel %d target %v", id, target["refId"])
+						matches := kaiRuleMetricPattern.FindAllString(expr, -1)
+						Expect(matches).NotTo(BeEmpty(), "panel %d target %v must use KAI recorded series", id, target["refId"])
+						for _, metric := range matches {
+							Expect(allowedRecords).To(HaveKey(metric), "panel %d target %v references unknown dsx series %s", id, target["refId"], metric)
+						}
+					}
+				}
+				Expect(actualIDs).To(Equal(expectedIDs))
+
+				if example.name == "workload-overview.json" {
+					Expect(overviewTable).NotTo(BeNil())
+					var workloadLink string
+					for _, rawOverride := range overviewTable["fieldConfig"].(map[string]any)["overrides"].([]any) {
+						override := rawOverride.(map[string]any)
+						matcher := override["matcher"].(map[string]any)
+						if matcher["id"] != "byName" || matcher["options"] != "Workload" {
+							continue
+						}
+						for _, rawProp := range override["properties"].([]any) {
+							prop := rawProp.(map[string]any)
+							if prop["id"] == "links" {
+								links := prop["value"].([]any)
+								Expect(links).To(HaveLen(1))
+								workloadLink = links[0].(map[string]any)["url"].(string)
+							}
+						}
+					}
+					Expect(workloadLink).To(HavePrefix("d/dsx-example-structure/workload-structure?"))
+					Expect(workloadLink).To(ContainSubstring("${datasource:queryparam}"))
+					Expect(workloadLink).To(ContainSubstring("${cluster:queryparam}"))
+					Expect(workloadLink).To(ContainSubstring("${namespace:queryparam}"))
+					Expect(workloadLink).To(ContainSubstring("var-workload_uid="))
+				}
 			})
 
 			It("resolves every template reference", func() {
@@ -200,6 +321,114 @@ func readDashboard(name string) map[string]any {
 	var dashboard map[string]any
 	Expect(json.Unmarshal(data, &dashboard)).To(Succeed(), name)
 	return dashboard
+}
+
+func readKAIRecordedSeries(name string) map[string]bool {
+	GinkgoHelper()
+	data, err := os.ReadFile(filepath.Join(dashboardDirectory, "kai", name))
+	Expect(err).NotTo(HaveOccurred(), name)
+	var document ruleFileDocument
+	Expect(yaml.Unmarshal(data, &document)).To(Succeed(), name)
+	records := make(map[string]bool)
+	for _, group := range document.Groups {
+		for _, rule := range group.Rules {
+			if rule.Record != "" {
+				records[rule.Record] = true
+			}
+		}
+	}
+	Expect(records).NotTo(BeEmpty(), name)
+	return records
+}
+
+func verifyKAITablePipeline(dashboardName string, panelID int, panel map[string]any) {
+	GinkgoHelper()
+	key := fmt.Sprintf("%s/%d", dashboardName, panelID)
+	expectedColumns := map[string][]string{
+		"workload-overview.json/405": {
+			"Workload", "Kind", "Physical GPU", "Consumer Pods",
+			"Shared device utilization", "Estimated equal share", "Status", "Workload UID",
+		},
+		"workload-overview.json/408": {
+			"Diagnostic", "Physical GPU", "Sharing group", "Node", "Affected count",
+		},
+		"workload-structure.json/404": {
+			"Pod", "Namespace", "Component", "Node", "Sharing group", "Physical GPU",
+			"Group consumers", "Shared device utilization", "Estimated equal share", "Status",
+		},
+	}[key]
+	Expect(expectedColumns).NotTo(BeEmpty(), "unexpected KAI table %s", key)
+
+	refIDs := make(map[string]bool)
+	for _, rawTarget := range panel["targets"].([]any) {
+		target := rawTarget.(map[string]any)
+		refIDs[target["refId"].(string)] = true
+	}
+
+	var keptAfterJoin []string
+	var indexByName, renameByName map[string]any
+	var joinCount, joinsBeforeFinalFilter int
+	for _, rawTransform := range panel["transformations"].([]any) {
+		transform := rawTransform.(map[string]any)
+		if filter, ok := transform["filter"].(map[string]any); ok && filter["id"] == "byRefId" {
+			Expect(refIDs).To(HaveKey(filter["options"].(string)), "table %s filter refId", key)
+		}
+		switch transform["id"] {
+		case "filterFieldsByName":
+			if transform["filter"] == nil {
+				joinsBeforeFinalFilter = joinCount
+				names := transform["options"].(map[string]any)["include"].(map[string]any)["names"].([]any)
+				keptAfterJoin = make([]string, len(names))
+				for i, name := range names {
+					keptAfterJoin[i] = name.(string)
+				}
+			}
+		case "joinByField":
+			joinCount++
+			Expect(transform["disabled"]).NotTo(Equal(true), "table %s join must be enabled", key)
+			Expect(transform["filter"]).To(BeNil(), "table %s join must include all query results", key)
+			options := transform["options"].(map[string]any)
+			Expect(options["mode"]).To(Equal("outerTabular"), "table %s join mode", key)
+			Expect(options["byField"]).To(Equal("row_key"), "table %s join field", key)
+		case "organize":
+			options := transform["options"].(map[string]any)
+			indexByName, _ = options["indexByName"].(map[string]any)
+			renameByName, _ = options["renameByName"].(map[string]any)
+		}
+	}
+	// The diagnostics table displays one query directly.
+	if key != "workload-overview.json/408" {
+		Expect(joinCount).To(Equal(1), "table %s must join its query results exactly once", key)
+		Expect(joinsBeforeFinalFilter).To(Equal(1), "table %s must join its query results before the final field filter", key)
+	}
+	Expect(keptAfterJoin).To(HaveLen(len(expectedColumns)), "table %s kept fields", key)
+	ordered := make([]string, len(expectedColumns))
+	columnSet := make(map[string]bool, len(expectedColumns))
+	for _, field := range keptAfterJoin {
+		idxFloat, ok := indexByName[field].(float64)
+		Expect(ok).To(BeTrue(), "table %s missing indexByName for %s", key, field)
+		display := field
+		if renamed, ok := renameByName[field].(string); ok {
+			display = renamed
+		}
+		ordered[int(idxFloat)] = display
+		columnSet[display] = true
+	}
+	Expect(ordered).To(Equal(expectedColumns), "table %s display columns", key)
+
+	for _, rawOverride := range panel["fieldConfig"].(map[string]any)["overrides"].([]any) {
+		override := rawOverride.(map[string]any)
+		matcher := override["matcher"].(map[string]any)
+		if matcher["id"] == "byName" {
+			Expect(columnSet).To(HaveKey(matcher["options"].(string)), "table %s override column", key)
+		}
+	}
+	if sortBy, ok := panel["options"].(map[string]any)["sortBy"].([]any); ok {
+		for _, rawSort := range sortBy {
+			sortSpec := rawSort.(map[string]any)
+			Expect(columnSet).To(HaveKey(sortSpec["displayName"].(string)), "table %s sortBy column", key)
+		}
+	}
 }
 
 func visitJSON(value any, visit func(any)) {

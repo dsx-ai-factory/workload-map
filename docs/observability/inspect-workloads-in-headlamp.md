@@ -57,7 +57,9 @@ The Status column shows the normalized statuses that match the workload. A workl
 
 When you sort the table by status, the sort uses the most severe status of each row.
 
-If the plugin cannot compute the status of a workload, the row shows an `Unavailable` chip, and the reason appears when you point at it. If the engine fails to load, the page shows a warning with a **Retry** button above the table. The table keeps its rows, but the status of each workload is unavailable.
+If the plugin cannot compute the status of a workload, the row shows an `Unavailable` chip, and the reason appears when you point at it.
+
+If the engine fails to load, the Workloads page, the Definitions page, and the workload view show an error in place of their content. The error says that the engine failed to load, shows the underlying message, and has a **Retry** button that loads the engine again.
 
 The page also shows a warning when it cannot read a cluster or a type, or when it has partial results for a cluster. The other rows stay in the table.
 

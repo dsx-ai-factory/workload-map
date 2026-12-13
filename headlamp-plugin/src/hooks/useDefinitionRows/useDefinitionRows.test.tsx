@@ -19,8 +19,10 @@ interface Plan {
   silent?: boolean;
 }
 
-const { clustersRef, plans, mounts } = vi.hoisted(() => ({
+const { clustersRef, plans, mounts, engine } = vi.hoisted(() => ({
   clustersRef: { current: ['a'] as string[] },
+  // The engine fails to load until this many attempts have been made.
+  engine: { failsUntil: 0 },
   // No prototype, so a cluster named constructor or __proto__ is an ordinary key
   // here as well.
   plans: Object.create(null) as Record<string, Plan>,
@@ -28,6 +30,13 @@ const { clustersRef, plans, mounts } = vi.hoisted(() => ({
 }));
 
 vi.mock('../useClusters/useClusters', () => ({ useClusters: () => clustersRef.current }));
+vi.mock('../useKartaWasm/useKartaWasm', () => ({
+  useKartaWasm: (attempt = 0) => ({
+    karta: null,
+    error: attempt < engine.failsUntil ? new Error('wasm load failed') : null,
+    loading: false,
+  }),
+}));
 
 // Stands in for one cluster's definitions and discovery, which the fetcher
 // owns. Each test declares what a cluster reports.
@@ -90,6 +99,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  engine.failsUntil = 0;
   clustersRef.current = ['a'];
   for (const key of Object.keys(mounts)) {
     delete mounts[key];
@@ -248,6 +258,36 @@ describe('useDefinitionRows', () => {
     const out = mount();
     await act(async () => {});
     expect(out.current.rows?.map(row => row.status)).toEqual(['pending']);
+  });
+
+  describe('when the engine fails to load', () => {
+    it('reports the engine failure', () => {
+      engine.failsUntil = 1;
+      plans.a = { names: ['Pod'] };
+
+      const out = mount();
+
+      expect(out.current.engineError?.message).toBe('wasm load failed');
+    });
+
+    // The fetchers are unmounted while the failure shows, so what they reported
+    // stays in the hook, engine message included. Without a reset it surfaces as
+    // a cluster failure the moment the engine error clears.
+    it('forgets what the fetchers reported when the engine is loaded again', async () => {
+      engine.failsUntil = 1;
+      plans.a = { names: ['Pod'], error: new Error('wasm load failed') };
+      const out = mount();
+      await act(async () => {});
+      expect(out.current.failures).toHaveLength(1);
+
+      await act(async () => out.current.retryEngine());
+
+      expect(out.current.engineError).toBeNull();
+      expect(out.current.failures).toEqual([]);
+      expect(out.current.loading).toBe(true);
+      // The first-load state, not an empty list: the clusters had answered once.
+      expect(out.current.rows).toBeNull();
+    });
   });
 
   it('restarts only the failed cluster fetchers on retry', async () => {

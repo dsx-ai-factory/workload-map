@@ -32,6 +32,13 @@ groups:
             )
           ) == 1)
 
+      # Keep the consumer Pod identity even if its GPU mapping or DCGM reading is missing.
+      # Exclude the configured reservation namespace because a new reservation Pod
+      # can have a sharing group before it has a GPU UUID.
+      - record: dsx:shared_gpu_consumer:info
+        expr: |
+          dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
+
       # Every valid reservation row whose annotation is a device UUID, keyed by the DCGM
       # UUID label and the (gpu_group, node) sharing group. Annotation values of another
       # shape (a device index, a MIG id) are left out, so their groups stay unmapped.
@@ -64,24 +71,22 @@ groups:
           unless on (UUID, gpu_group, node)
             dsx:shared_gpu_device:group
 
-      # Consumers observed in each sharing group right now. Exclude the reservation
-      # namespace (kai-resource-reservation by default, replace when configured
-      # differently) so an unannotated reservation Pod during a swap is not counted as a
-      # consumer. This selector and the fan-out selector below must stay identical, or
-      # device time leaks from the shares.
+      # Active consumer Pods in each sharing group on each node.
       - record: dsx:shared_gpu_group:consumers
         expr: |
-          count by (gpu_group, node) (
-            dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
-          )
+          count by (gpu_group, node) (dsx:shared_gpu_consumer:info)
 
-      # Utilization of each mapped shared device. One series per device, with its
-      # sharing group.
-      - record: dsx:shared_gpu_util:device
+      # Keep the DCGM scrape job so dashboards can select its device reading.
+      - record: dsx:shared_gpu_util:device_by_job
         expr: |
-          max by (UUID) (DCGM_FI_DEV_GPU_UTIL)
+          max by (job, UUID) (DCGM_FI_DEV_GPU_UTIL)
           * on (UUID) group_left (gpu_group, node)
             dsx:shared_gpu_device:group
+
+      # Utilization of each mapped shared device across all DCGM jobs.
+      - record: dsx:shared_gpu_util:device
+        expr: |
+          max without (job) (dsx:shared_gpu_util:device_by_job)
 
       # Device utilization copied onto every consumer of that device. Rows with
       # component="<unknown>" stay: the Pod belongs to a verified workload root and only
@@ -90,7 +95,7 @@ groups:
         expr: |
           dsx:shared_gpu_util:device
           * on (gpu_group, node) group_right (UUID)
-            dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
+            dsx:shared_gpu_consumer:info
 
       # Equal split of the device value across the consumers present.
       - record: dsx:shared_gpu_util:equal_share

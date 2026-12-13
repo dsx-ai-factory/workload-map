@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import type { StatusItem } from './statusItem';
+import type { DefinitionRef, PhaseColor, StatusItem } from './statusItem';
 
 // The 9 normalized Karta phases, worst first, each with the StatusLabel bucket
-// it maps onto. One table drives the order, the buckets and the filter options,
-// so a phase cannot be added to one of them and missed in the others.
+// that decides its alert icon and the hue of its chip. One table drives the
+// order, the buckets, the hues and the filter options, so a phase cannot be
+// added to one of them and missed in the others.
 const PHASES = [
-  ['Failed', 'error'],
-  ['Degraded', 'warning'],
-  ['Suspending', 'warning'],
-  ['Resuming', ''],
-  ['Suspended', ''],
-  ['Initializing', ''],
-  ['Running', 'success'],
-  ['Completed', ''],
-  ['Undefined', ''],
-] as const satisfies readonly (readonly [string, StatusItem['status']])[];
+  ['Failed', 'error', 'red'],
+  ['Degraded', 'warning', 'orange'],
+  ['Suspending', 'warning', 'amber'],
+  ['Resuming', '', 'cyan'],
+  ['Suspended', '', 'deepPurple'],
+  ['Initializing', '', 'indigo'],
+  ['Running', 'success', 'green'],
+  ['Completed', '', 'blueGrey'],
+  ['Undefined', '', 'grey'],
+] as const satisfies readonly (readonly [string, StatusItem['status'], PhaseColor])[];
 
 type KartaPhase = (typeof PHASES)[number][0];
+
+const UNDEFINED_PHASE: KartaPhase = 'Undefined';
 
 // A workload in one of these phases has ended: it has nothing running to
 // measure. Typed against the table, so a name that is not a phase does not
@@ -45,6 +48,10 @@ export function isRunning(phases: readonly string[]): boolean {
 export function isSuspended(phases: readonly string[]): boolean {
   return phases.some(phase => (SUSPENDED_PHASES as readonly string[]).includes(phase));
 }
+
+// What Undefined means: Karta returns it whenever no status mapping of the
+// definition matched the workload.
+export const UNDEFINED_PHASE_TOOLTIP = 'No status mapping matched';
 
 // Shown in place of the phases when they could not be evaluated.
 export const STATUS_UNAVAILABLE_LABEL = 'Unavailable';
@@ -75,16 +82,33 @@ export function statusSeverity(phases: readonly string[], statusError?: string):
 // What a workload's status shows: its phases, or Unavailable alone when they
 // could not be evaluated. The cell and the filter both read this, so what a
 // filter matches is what the cell displays.
-export function statusItems(phases: readonly string[], statusError?: string): StatusItem[] {
+export function statusItems(
+  phases: readonly string[],
+  statusError?: string,
+  definition?: DefinitionRef
+): StatusItem[] {
   return statusError === undefined
-    ? phaseItems(phases)
+    ? phaseItems(phases, definition)
     : [{ label: STATUS_UNAVAILABLE_LABEL, status: 'error', tooltip: statusError }];
 }
 
 // A workload can match several phases at once, such as Running and Degraded.
-// Each shows once, however often the engine repeats it.
-export function phaseItems(phases: readonly string[]): StatusItem[] {
+// Each shows once, however often the engine repeats it. Undefined explains
+// itself and points at the definition that had no mapping for it, when the
+// caller knows one that can be opened.
+export function phaseItems(phases: readonly string[], definition?: DefinitionRef): StatusItem[] {
   return [...new Set(phases)]
     .sort((a, b) => phaseSeverity(a) - phaseSeverity(b))
-    .map(phase => ({ label: phase, status: PHASES.find(([name]) => name === phase)?.[1] ?? '' }));
+    .map((phase): StatusItem => {
+      const known = PHASES.find(([name]) => name === phase);
+      const item: StatusItem = {
+        label: phase,
+        status: known?.[1] ?? '',
+        color: known?.[2] ?? 'grey',
+      };
+      if (phase !== UNDEFINED_PHASE) {
+        return item;
+      }
+      return { ...item, tooltip: UNDEFINED_PHASE_TOOLTIP, ...(definition && { definition }) };
+    });
 }

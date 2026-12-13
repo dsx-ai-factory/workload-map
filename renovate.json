@@ -84,6 +84,16 @@
   ],
   "packageRules": [
     {
+      "description": "Keep Go toolchain patches available on main when a newer minor release also exists.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "separateMinorPatch": true
+    },
+    {
       "description": "Keep patch candidates available on release branches when a newer minor release also exists.",
       "matchBaseBranches": [
         "/^(v|release-)\\d+\\.\\d+$/"
@@ -480,7 +490,7 @@
       "commitMessageTopic": "golang.org/x security fixes"
     },
     {
-      "description": "Group routine Go toolchain and build tool updates on main.",
+      "description": "Group routine Go toolchain minor updates with build tools on main.",
       "matchBaseBranches": [
         "main"
       ],
@@ -488,13 +498,30 @@
         "$not(isVulnerabilityAlert = true)"
       ],
       "matchUpdateTypes": [
-        "patch",
         "minor"
       ],
       "matchDatasources": [
         "golang-version"
       ],
       "groupName": "build tools"
+    },
+    {
+      "description": "Use the existing Go toolchain branch for routine patches on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "group": {
+        "branchTopic": "go-toolchain"
+      }
     },
     {
       "description": "Group routine Helm version updates with build tools on main.",

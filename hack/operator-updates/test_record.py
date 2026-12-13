@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ PINS = Path("hack/e2e/global.env")
 DIRECTORY = Path("test/e2e/recorded_data/jobset/v2/jobset")
 RECORDING = DIRECTORY / "running.yaml"
 RETIRED = DIRECTORY / "retired.yaml"
-AUTHOR = "Recorder[bot] <123+recorder[bot]@users.noreply.github.com>"
+AUTHOR = "github-actions[bot] <123+github-actions[bot]@users.noreply.github.com>"
 URL = "https://github.com/example/repo/actions/runs/42"
 
 
@@ -34,6 +35,10 @@ def github(args, root, case):
     if args[0] != "api":
         return
     endpoint = args[1]
+    if endpoint == "users/github-actions[bot]":
+        assert args[2:] == ["--jq", ".id"]
+        print("123")
+        return
     if endpoint == "graphql":
         if "pullRequests" not in " ".join(args):
             resource = {"state": "CLOSED" if case == "closed issue" else "OPEN",
@@ -60,7 +65,7 @@ def github(args, root, case):
         assert request["base_tree"] == git(root, "rev-parse", "HEAD^{tree}").strip()
         entries = {item["path"]: item for item in request["tree"]}
         assert set(entries) == {str(RECORDING), str(RETIRED)}
-        assert entries[str(RECORDING)]["content"] == (root / RECORDING).read_text()
+        assert entries[str(RECORDING)]["content"] == git(root, "show", f":{RECORDING}")
         assert entries[str(RETIRED)]["sha"] is None
         assert all(e["mode"] == "100644" and e["type"] == "blob" for e in entries.values())
         return {"sha": git(root, "write-tree").strip()}
@@ -97,6 +102,12 @@ def service(tool, args):
         assert env.get("GH_TOKEN") and not env.get("GITHUB_TOKEN") and not env.get("RENOVATE_TOKEN")
         assert Path.cwd().resolve() != root.resolve()
         return github(args, root, case)
+    if tool == "docker":
+        assert args[0] == "run" and "dummy" in args
+        if "renovate-config-validator" in args:
+            assert not env.get("RENOVATE_TOKEN") and args[args.index("--network") + 1] == "none"
+        else:
+            assert args[-1] == "renovate" and env["RENOVATE_TOKEN"] and env["RENOVATE_GIT_AUTHOR"] == AUTHOR
     if command == "kind get" and case == "cluster exists":
         print(env["CLUSTER_NAME"])
     elif command == "make e2e-up":
@@ -127,7 +138,7 @@ def service(tool, args):
         write(root / "unexpected.go", "unverified file\n")
     elif command == "make check":
         sha = git(root, "rev-parse", "HEAD").strip()
-        write(Path(env["RUNNER_TEMP"]) / "tested", sha)
+        write(root.parent / "tested", sha)
         if case == "lease":
             git(root.parent / "remote", "update-ref", REF, env["BASE"])
         if case == "dirty":
@@ -140,14 +151,14 @@ class Lifecycle(unittest.TestCase):
     def invoke(self, case="", state=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        work = Path(temp.name)
+        work = Path(temp.name).resolve()
         root = work / "source"
         root.mkdir()
         bins = work / "bin"
         shim = bins / "operator-updates"
         write(shim, "#!/bin/sh\nexec " + shlex.join([sys.executable, str(HERE)]) + ' "$0" "$@"\n')
         shim.chmod(0o755)
-        for command in ("gh", "make", "kind", "kubectl", "go", "renovate", "renovate-config-validator"):
+        for command in ("gh", "make", "kind", "kubectl", "go", "docker"):
             (bins / command).symlink_to(shim)
         git(root, "init", "--object-format=sha1", "-qb", "main")
         git(root, "config", "user.name", AUTHOR.split(" <")[0])
@@ -168,7 +179,9 @@ class Lifecycle(unittest.TestCase):
         git(root, "commit", "-qm", "workflow checkout")
         checkout = git(root, "rev-parse", "HEAD").strip()
         write(root / "README", "the base advanced before Renovate ran\n")
-        git(root, "add", "README")
+        if case == "policy changed":
+            write(root / "hack/e2e/operators/jobset/check-updates.sh", "# revised release policy\n")
+        git(root, "add", ".")
         git(root, "commit", "-qm", "advance base")
         base = git(root, "rev-parse", "HEAD").strip()
         git(root, "push", "-q", "origin", "main")
@@ -184,17 +197,13 @@ class Lifecycle(unittest.TestCase):
             git(root, "commit", "-qam", "adjust another recording")
         tip = git(root, "rev-parse", "HEAD").strip()
         git(root, "push", "-q", "origin", "HEAD:" + REF)
-        git(root, "checkout", "-q", "--detach", checkout)
-        hook = root / ".git/hooks/pre-push"
-        write(hook, "#!/bin/sh\nexit 1\n")  # Authenticated publication must bypass checkout hooks.
-        hook.chmod(0o755)
-        env = dict(PATH=str(bins) + os.pathsep + os.environ["PATH"], HOME=str(work),
+        env = dict(PATH=str(bins) + os.pathsep + os.environ["PATH"],
                    TRACE=str(work / "trace"), STATUSES=str(work / "statuses"), SCENARIO=case,
-                   SOURCE=str(root), BASE=base, TIP=tip, RUNNER_TEMP=str(work), PR_STATE=state or "",
+                   BASE=base, TIP=tip, PR_STATE=state or "",
                    GITHUB_ACTIONS="true", GITHUB_REPOSITORY="example/repo", GITHUB_RUN_ID="42",
                    GITHUB_RUN_ATTEMPT="1", E2E_UPDATE_BASE_BRANCH="main", E2E_UPDATE_GROUP="jobset",
                    E2E_UPDATE_RUN_URL=URL, E2E_OPERATOR_TRACKING_ISSUE="https://github.com/example/repo/issues/1",
-                   RENOVATE_GIT_AUTHOR=AUTHOR, GITHUB_TOKEN="test", GH_TOKEN="test", RENOVATE_TOKEN="test",
+                   RENOVATE_IMAGE="dummy",
                    GOFLAGS="-run=none", JOBSET_VERSION="caller", FLOW="caller", KIND_NODE_IMAGE="caller", E2E_FOCUS="caller", E2E_LABELS="caller")
         env.update(dict.fromkeys(tools, "v1"))
         if case == "tool pin":
@@ -203,17 +212,61 @@ class Lifecycle(unittest.TestCase):
             env["GITHUB_RUN_ID"] = "abc"
         if case == "invalid issue URL":
             env["E2E_OPERATOR_TRACKING_ISSUE"] = "https://example.org/issues/1"
-        if case == "checkout artifacts":
-            env["RUNNER_TEMP"] = str(root)
-        result = subprocess.run([sys.executable, "-I", HERE.with_name("record.py")],
-                                cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        def run_stage(stage):
+            repo, runner = work / stage, work / (stage + "-temp")
+            runner.mkdir()
+            if stage == "prepare" and case == "checkout artifacts":
+                runner = repo
+            git(work, "clone", "-qn", "--no-local", str(work / "remote"), str(repo))
+            git(repo, "checkout", "-q", "--detach", checkout)
+            git(repo, "config", "user.name", AUTHOR.split(" <")[0])
+            git(repo, "config", "user.email", AUTHOR.split(" <")[1][:-1])
+            git(repo, "config", "commit.gpgsign", "false")
+            hook = repo / ".git/hooks/pre-push"
+            write(hook, "#!/bin/sh\nexit 1\n")  # Authenticated publication must bypass checkout hooks.
+            hook.chmod(0o755)
+            inputs = {"sign": ("record", "recordings.patch"), "check": ("sign", "recordings.bundle"),
+                      "publish": ("sign", "recordings.bundle")}
+            if stage in inputs and env.get("E2E_CHECK_RESULT") != "failure":
+                producer, filename = inputs[stage]
+                (runner / "transfer").mkdir()
+                shutil.copy(work / (producer + "-temp") / "transfer" / filename, runner / "transfer" / filename)
+            output = work / (stage + "-output")
+            job = dict(env, RUNNER_TEMP=str(runner), SOURCE=str(repo), HOME=str(runner), GITHUB_OUTPUT=str(output))
+            if stage in ("prepare", "sign", "publish"):
+                job["GH_TOKEN"] = "test"
+            result = subprocess.run([sys.executable, "-I", HERE.with_name("record.py"), stage],
+                                    cwd=repo, env=job, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if output.exists():
+                for line in output.read_text().splitlines():
+                    key, value = line.split("=", 1)
+                    env["E2E_" + key.upper()] = value
+            if stage == "record" and case == "unrelated patch" and not result.returncode:
+                # A matching tree digest must still reject changes outside the recording paths.
+                git(repo, "read-tree", env["E2E_TREE"])
+                write(repo / "README", "unrelated edit\n")
+                git(repo, "add", "README")
+                env["E2E_TREE"] = git(repo, "write-tree").strip()
+                write(runner / "transfer/recordings.patch", git(repo, "diff", "--cached", "--binary", tip))
+            return result
+
+        result = run_stage("prepare")
+        if env.get("E2E_HEAD"):
+            for stage in ("record", "sign", "check"):
+                if result.returncode:
+                    break
+                result = run_stage(stage)
+            env["E2E_CHECK_RESULT"] = "failure" if result.returncode else "success"
+            publish = run_stage("publish")
+            if not result.returncode:
+                result = publish
         trace = Path(env["TRACE"])
         self.trace = trace.read_text().splitlines() if trace.exists() else []
         statuses = Path(env["STATUSES"])
         self.statuses = [line.split() for line in statuses.read_text().splitlines()] if statuses.exists() else []
-        self.root, self.tip, self.base, self.work = root, tip, base, work
+        self.root, self.tip, self.base, self.work = work / "remote", tip, base, work
         self.actual = git(work / "remote", "rev-parse", REF).strip()
-        self.assertFalse(any(work.glob("*kubeconfig*")))
+        self.assertFalse(any(work.glob("*-temp/*kubeconfig*")))
         return result
 
     def test_publication(self):
@@ -234,9 +287,9 @@ class Lifecycle(unittest.TestCase):
                 self.assertEqual([e for e in self.trace if e in ordered], ordered)
 
     def test_failures_keep_the_pin_head(self):
-        for case in ("gh pr", "tool pin", "cluster exists", "make e2e-up", "go test", "make record-e2e",
+        for case in ("gh pr", "policy changed", "tool pin", "cluster exists", "make e2e-up", "go test", "make record-e2e",
                      "missing proof", "wrong proof", "make verify-recordings", "kind delete",
-                     "cleanup changes recording", "cleanup adds file", "unsigned", "wrong signed SHA", "make check",
+                     "cleanup changes recording", "cleanup adds file", "unrelated patch", "unsigned", "wrong signed SHA", "make check",
                      "dirty", "sibling", "status unavailable", "lease"):
             with self.subTest(case=case):
                 result = self.invoke(case)
@@ -255,16 +308,21 @@ class Lifecycle(unittest.TestCase):
                     self.assertIn("make check", self.trace)
                 if case in ("cleanup changes recording", "cleanup adds file"):
                     self.assertNotIn("make check", self.trace)
+                if case == "unrelated patch":
+                    self.assertIn("unexpected staged recording", result.stdout)
+                    self.assertNotIn("sign", self.trace)
                 if case == "cluster exists":
                     self.assertNotIn("kind delete", self.trace)
+                if case == "policy changed":
+                    self.assertIn("operator policy changed", result.stdout)
+                    self.assertNotIn("kind get", self.trace)
 
-    def test_diagnostics_timeout_leaves_full_deletion_timeout(self):
+    def test_failures_and_cancellation_leave_full_deletion_timeout(self):
         from unittest.mock import patch
         import record
-        calls = []
         def command(*args, timeout=None, **kwargs):
             if args[:2] == ("make", "e2e-up"):
-                raise RuntimeError("install failed")
+                raise failure
             if args[:2] in (("kind", "export"), ("kind", "delete")):
                 calls.append((args[1], timeout))
                 if args[1] == "export":
@@ -275,13 +333,16 @@ class Lifecycle(unittest.TestCase):
             run = record.Run.__new__(record.Run)
             run.root = run.evidence = Path(directory)
             run.cluster, run.kubeconfig = "test", run.root / "kubeconfig"
-            run.kubeconfig.touch()
             run.env = dict.fromkeys(("KIND_VERSION", "HELM_VERSION", "KUBECTL_VERSION"), "v1")
-            with self.assertRaisesRegex(RuntimeError, "install failed"):
-                run.record_cluster({"workloads": ["jobset"], "webhookMode": "auto"},
-                                   {"base": "base", "defaults": run.env, "directories": []})
-            self.assertEqual(calls, [("export", 120), ("delete", 120)])
-            self.assertFalse(run.kubeconfig.exists())
+            for failure, expected in ((RuntimeError("install failed"), [("export", 120), ("delete", 120)]),
+                                      (record.Cancelled("deadline"), [("delete", 120)])):
+                calls = []
+                run.kubeconfig.touch()
+                with self.subTest(failure=failure), self.assertRaisesRegex(type(failure), str(failure)):
+                    run.record_cluster({"workloads": ["jobset"], "webhookMode": "auto"},
+                                       {"base": "base", "defaults": run.env, "directories": []})
+                self.assertEqual(calls, expected)
+                self.assertFalse(run.kubeconfig.exists())
 
     def test_discovery(self):
         for case, state, expected in (("closed issue", "", 1), ("private issue", "", 1),

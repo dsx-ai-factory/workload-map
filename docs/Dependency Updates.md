@@ -90,27 +90,29 @@ digest updates within these limits.
 
 ## Operator Updates and Recordings
 
-Every Sunday at 04:00 UTC, the `Renovate operators` workflow checks 14 groups on
-`main`, two at a time. Dispatch it with an `operator` name to retry one group.
+Every Sunday at 04:00 UTC, the `Renovate operators` workflow checks the configured
+operator groups on `main`, two at a time. Dispatch it with an `operator` name
+to retry one group.
 Each group's `check-updates.sh` supplies its release policy. Knative/Kourier and
 Kubeflow/MPI update together. Trainer v2 needs an API migration. Tool, Ray runtime
 and Gateway API pins are outside this workflow. Kueue, Argo Rollouts, OpenKruise
 and Volcano have update checks and still need manual recordings.
 
 Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`.
-The workflow runs `hack/operator-updates/record.py` to check the diff, install
-the candidate in a fresh kind cluster, and verify the installed versions.
-The recording audit compares both Ginkgo reports and checks that each selected
-flow ran and wrote its YAML file. Replay checks the states against the catalog.
+A read-only job checks the diff, installs the candidate in a fresh kind cluster,
+and verifies the installed versions. The recording audit compares Ginkgo's
+discovery and recording reports. Each selected flow must run and write its
+YAML file. Replay checks the states against the catalog.
 A cert-manager change exercises KServe and the cert-manager webhook. Fake GPU
 Operator exercises Grove. KAI exercises Grove and Dynamo.
 
-GitHub signs the recording commit with the bot's DCO sign-off. The workflow
-runs `make check` on that SHA and marks it successful before updating the draft
-branch. A concurrent change to the draft prevents the push. A retry skips a
-head with successful recordings. On failure, the draft and diagnostics stay
-available for retry. Actions retains logs, reports, installed versions and image
-references for 14 days.
+A fresh runner checks the draft head, recording paths, and Git tree before
+GitHub signs the commit with the bot's DCO sign-off. A read-only job runs
+`make check` on that commit. The publish job verifies the signed SHA, marks
+it successful, and pushes only if the draft head still matches. A retry skips
+heads with successful recordings. On failure, the draft stays available for
+retry. Actions retains logs, reports, installed versions, and image references
+for 14 days.
 
 Set `E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
 repository, such as `https://github.com/OWNER/REPO/issues/123`.
@@ -120,9 +122,10 @@ to issues. Before enabling the schedule, allow the App to create branches under
 `renovate-operators/`.
 
 Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions
-to create pull requests. Use a manual or reusable workflow call with
-`base-branch` for fork testing. Scheduled runs and the `main` restriction apply
-to upstream.
+to create pull requests. Set `base-branch` when dispatching or calling the
+workflow. A reusable workflow caller must grant `contents: write`,
+`pull-requests: write`, `issues: read`, and `statuses: write`. Scheduled runs
+and the `main` restriction apply to upstream.
 
 To add a group, update `config.go` and `recording_audit_test.go` under
 `hack/operator-updates`. Run `make test-e2e-updates` and `make check` with

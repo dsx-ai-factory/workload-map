@@ -52,7 +52,8 @@
     "labels": [
       "renovate",
       "security"
-    ]
+    ],
+    "branchTopic": "{{#if (equals groupSlug 'golang-x-security')}}{{{groupSlug}}}{{else}}{{{datasource}}}-{{{depNameSanitized}}}-vulnerability{{/if}}"
   },
   "osvVulnerabilityAlerts": true,
   "customManagers": [
@@ -174,6 +175,29 @@
         "sigs.k8s.io/**"
       ],
       "groupName": "Kubernetes"
+    },
+    {
+      "description": "Group Kubernetes patches and digests on release branches. Keep separate lookup buckets so newer minors cannot hide patches.",
+      "matchBaseBranches": [
+        "/^(v|release-)\\d+\\.\\d+$/"
+      ],
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "k8s.io/**",
+        "sigs.k8s.io/**"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "digest"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "group": {
+        "branchTopic": "kubernetes"
+      }
     },
     {
       "description": "Skip kustomize, kube-openapi and structured-merge-diff updates. Their new releases often require the next Kubernetes minor before it is stable. Kubernetes libraries require them, so go mod tidy raises them when the Kubernetes group moves to a new minor. Security fixes still pass.",
@@ -440,6 +464,60 @@
         "$not(isVulnerabilityAlert = true)"
       ],
       "enabled": false
+    },
+    {
+      "description": "Use one security branch for golang.org/x modules that share transitive dependencies.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "golang.org/x/**"
+      ],
+      "matchJsonata": [
+        "isVulnerabilityAlert = true"
+      ],
+      "groupSlug": "golang-x-security",
+      "commitMessageTopic": "golang.org/x security fixes"
+    },
+    {
+      "description": "Group routine Go toolchain and build tool updates on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "groupName": "build tools"
+    },
+    {
+      "description": "Group routine Helm version updates with build tools on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchDepNames": [
+        "helm"
+      ],
+      "groupName": "build tools"
     }
   ]
 }

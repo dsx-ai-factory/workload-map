@@ -132,21 +132,26 @@ describe('experimental workload definitions', () => {
     await waitFor(() => expect(latest.rows?.map(row => row.name)).toEqual(['stable']));
     expect([...mounted]).toEqual(['stable']);
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/apis', '/apis/apps/v1']);
-    expect(latest.errorsByKind).toEqual({});
+    expect(latest.kindFailures).toEqual([]);
 
     setExperimental(true);
     await waitFor(() => expect(latest.rows?.map(row => row.name)).toEqual(['stable', 'preview']));
     expect(mounted).toEqual(new Set(['stable', 'preview', 'broken-preview']));
-    expect(request).toHaveBeenCalledWith('/apis/preview.example/v1', expect.anything(), false, true);
-    expect(request).toHaveBeenCalledWith('/apis/broken.example/v1', expect.anything(), false, true);
-    expect(latest.errorsByKind['cluster-a/broken.example/v1, Kind=broken-preview']?.message).toBe(
-      'forbidden'
+    expect(request).toHaveBeenCalledWith(
+      '/apis/preview.example/v1',
+      expect.anything(),
+      false,
+      true
     );
+    expect(request).toHaveBeenCalledWith('/apis/broken.example/v1', expect.anything(), false, true);
+    expect(latest.kindFailures.map(failure => [failure.key, failure.message])).toEqual([
+      ['cluster-a/broken.example/v1, Kind=broken-preview', 'forbidden'],
+    ]);
 
     setExperimental(false);
     await waitFor(() => expect(latest.rows?.map(row => row.name)).toEqual(['stable']));
     expect([...mounted]).toEqual(['stable']);
-    expect(latest.errorsByKind).toEqual({});
+    expect(latest.kindFailures).toEqual([]);
 
     pending.add('preview');
     pending.add('broken-preview');
@@ -154,6 +159,6 @@ describe('experimental workload definitions', () => {
     await waitFor(() => expect(mounted.size).toBe(3));
     expect(latest.loading).toBe(true);
     expect(latest.rows).toBeNull();
-    expect(latest.errorsByKind).toEqual({});
+    expect(latest.kindFailures).toEqual([]);
   });
 });

@@ -8,8 +8,8 @@ require (
 	github.com/onsi/gomega v1.43.1
 	github.com/samber/lo v1.53.0
 	go.uber.org/mock v0.6.0
-	k8s.io/api v0.37.3
-	k8s.io/apimachinery v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/yaml v1.6.0
 )

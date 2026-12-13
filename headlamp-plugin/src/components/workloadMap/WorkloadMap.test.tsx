@@ -190,11 +190,11 @@ describe('WorkloadMap', () => {
     ).toEqual(['workload', 'component', 'instance']);
   });
 
-  it('colours the root with the status chip buckets', () => {
+  it('shows each phase of the root as a phase chip', () => {
     render(<WorkloadMap tree={tree} root={root} />);
 
-    expect(screen.getByText('Running').getAttribute('data-status')).toBe('success');
-    expect(screen.getByText('Degraded').getAttribute('data-status')).toBe('warning');
+    expect(screen.getByText('Running').closest('[data-phase="Running"]')).not.toBeNull();
+    expect(screen.getByText('Degraded').closest('[data-phase="Degraded"]')).not.toBeNull();
   });
 
   it('shows the status of the root as unavailable when it could not be evaluated', () => {

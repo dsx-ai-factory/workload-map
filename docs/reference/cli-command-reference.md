@@ -81,6 +81,8 @@ The type match is lenient, as for `kli get`. `kli` places a pod by its ownership
 
 With `-f`, `kli` builds the same view from a manifest alone, with no cluster and no pods. The structure and the desired scale are real, and everything live is absent. It looks up the definition in the built-in catalog and in the cluster, if it can reach one. It does not read a definition from a local file.
 
+The `GPU` column of the resources table counts whole GPUs, requested as `nvidia.com/gpu`. A MIG slice is a fraction of a GPU, so it is not added to that count. When a workload requests MIG slices, such as `nvidia.com/mig-1g.10gb`, the table gains a `MIG` column, and the tree rows gain a `mig:` cell. Both list the slices as `profile=count` pairs in name order, for example `1g.10gb=2,3g.20gb=1`. A component row of the table lists only the slices that the component requests itself, so the rows add up to the `TOTAL` row. With `-o json` or `-o yaml`, each `resources` object that counts at least one slice carries a `mig` field, a map from profile to count. The `mig:` cell of a tree row and the `mig` field of a component include its child components. They can be larger than the count in the table row of that component. A `resources` object that counts no slice has no `mig` field, even when another component of the same workload requests slices.
+
 | Option | Description |
 | --- | --- |
 | `--component-limit <n>` | The maximum number of components shown under each parent in the tree. The default shows every component. When you set it, components with an unhealthy pod, and then components with missing pods, come first. It applies to the table output only. |

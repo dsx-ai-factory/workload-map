@@ -373,9 +373,10 @@ type PodView struct {
 }
 
 type Resources struct {
-    GPUs        int64 `json:"gpus"`
-    CPUMillis   int64 `json:"cpuMillis"`
-    MemoryBytes int64 `json:"memoryBytes"`
+    GPUs        int64            `json:"gpus"`          // whole devices, nvidia.com/gpu
+    MIG         map[string]int64 `json:"mig,omitempty"` // MIG slices by profile, e.g. "1g.10gb"
+    CPUMillis   int64            `json:"cpuMillis"`
+    MemoryBytes int64            `json:"memoryBytes"`
 }
 ```
 

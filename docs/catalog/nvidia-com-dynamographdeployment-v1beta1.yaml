@@ -15,32 +15,78 @@ spec:
       statusDefinition:
         phaseDefinition:
           path: .status.state
+        conditionsDefinition:
+          path: .status.conditions
+          typeFieldName: type
+          statusFieldName: status
+          messageFieldName: message
+          reasonFieldName: reason
         statusMappings:
           initializing:
             - byPhase: initializing
             - byPhase: pending
+            - byPhase: successful
+              byExpression:
+                expression: (.status.observedGeneration // 0) != (.metadata.generation // 0)
+                expectedResult: "true"
           running:
             - byPhase: successful
+              byExpression:
+                expression: (.status.observedGeneration // 0) == (.metadata.generation // 0)
+                expectedResult: "true"
           failed:
             - byPhase: failed
+              byExpression:
+                expression: '[.status.conditions // [] | .[] | select(.type == "Ready" and .status == "False" and (((.reason // "") | IN("unsupported_workload_provider", "selected_workload_provider_unavailable", "UnsupportedComponent", "lpx_disabled", "no_multinode_orchestrator_available", "disaggregated_set_intent_unsupported")) or ((.message // "") | contains("no multinode orchestrator available"))))] | length > 0'
+                expectedResult: "true"
+          degraded:
+            - byPhase: failed
+              byExpression:
+                expression: '[.status.conditions // [] | .[] | select(.type == "Ready" and .status == "False" and (((.reason // "") | IN("unsupported_workload_provider", "selected_workload_provider_unavailable", "UnsupportedComponent", "lpx_disabled", "no_multinode_orchestrator_available", "disaggregated_set_intent_unsupported")) or ((.message // "") | contains("no multinode orchestrator available"))))] | length > 0'
+                expectedResult: "false"
     childComponents:
       - name: component
         ownerRef: dynamographdeployment
         specDefinition:
-          fragmentedPodSpecDefinition:
-            schedulerNamePath: .spec.components[] | .podTemplate.spec.schedulerName
-            labelsPath: .spec.components[] | .podTemplate.metadata.labels
-            annotationsPath: .spec.components[] | .podTemplate.metadata.annotations
-            resourceClaimsPath: .spec.components[] | .podTemplate.spec.resourceClaims
-            podAffinityPath: .spec.components[] | .podTemplate.spec.affinity.podAffinity
-            nodeAffinityPath: .spec.components[] | .podTemplate.spec.affinity.nodeAffinity
-            containerPath: .spec.components[] | .podTemplate.spec.containers[] | select(.name == "main")
-            priorityClassNamePath: .spec.components[] | .podTemplate.spec.priorityClassName
-            imagePath: .spec.components[] | .podTemplate.spec.containers[] | select(.name == "main") | .image
+          podTemplateSpecPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .podTemplate
         scaleDefinition:
-          replicasPath: .spec.components[] | (.replicas // 1) * (.multinode.nodeCount // 1)
-        instanceIdPath: .spec.components[] | .name
+          replicasPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .replicas
+          minReplicasPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .providerOverride.value.spec.minAvailable // .minAvailable
+        instanceIdPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .name
         podSelector:
+          componentTypeSelector:
+            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            value: main
+          componentInstanceSelector:
+            idPath: .metadata.labels["nvidia.com/dynamo-component"]
+      - name: leader
+        ownerRef: dynamographdeployment
+        specDefinition:
+          podTemplateSpecPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | ((.roles[]? | select(.name == "leader") | .podTemplate) // .podTemplate)
+        scaleDefinition:
+          replicasPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .replicas
+          minReplicasPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .providerOverride.value.minAvailable // .minAvailable
+        instanceIdPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .name
+        podSelector:
+          componentTypeSelector:
+            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            value: leader
+          componentInstanceSelector:
+            idPath: .metadata.labels["nvidia.com/dynamo-component"]
+          replicaSelector:
+            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"]
+      - name: worker
+        ownerRef: dynamographdeployment
+        specDefinition:
+          podTemplateSpecPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | ((.roles[]? | select(.name == "worker") | .podTemplate) // .podTemplate)
+        scaleDefinition:
+          replicasPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | (.replicas // 1) * ((.multinode.nodeCount // 2) - 1)
+          minReplicasPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | (.providerOverride.value.minAvailable // .minAvailable) as $m | if $m == null then null else $m * ((.multinode.nodeCount // 2) - 1) end
+        instanceIdPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .name
+        podSelector:
+          componentTypeSelector:
+            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            value: worker
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
           replicaSelector:
@@ -49,26 +95,51 @@ spec:
       - group: nvidia.com
         version: v1beta1
         kind: DynamoComponentDeployment
-      - group: leaderworkerset.x-k8s.io
-        version: v1
-        kind: LeaderWorkerSet
-      - group: scheduler.grove.io
+      - group: nvidia.com
         version: v1alpha1
-        kind: PodGang
-      - group: grove.io
-        version: v1alpha1
-        kind: PodClique
+        kind: DynamoGraphDeploymentScalingAdapter
       - group: grove.io
         version: v1alpha1
         kind: PodCliqueSet
       - group: grove.io
         version: v1alpha1
+        kind: PodClique
+      - group: grove.io
+        version: v1alpha1
         kind: PodCliqueScalingGroup
+      - group: scheduler.grove.io
+        version: v1alpha1
+        kind: PodGang
+      - group: apps
+        version: v1
+        kind: Deployment
+      - group: apps
+        version: v1
+        kind: ReplicaSet
+      - group: apps
+        version: v1
+        kind: StatefulSet
+      - group: leaderworkerset.x-k8s.io
+        version: v1
+        kind: LeaderWorkerSet
+      - group: disaggregatedset.x-k8s.io
+        version: v1
+        kind: DisaggregatedSet
+      - group: ""
+        version: v1
+        kind: Service
   optimizationInstructions:
     gangScheduling:
       podGroups:
-        - name: component
+        - name: multinode
           members:
-            - componentName: component
+            - componentName: leader
               groupByKeyPaths:
-                - .metadata.labels["nvidia.com/dynamo-component"] | ascii_downcase
+                - .metadata.labels["nvidia.com/dynamo-graph-deployment-name"]
+                - .metadata.labels["nvidia.com/dynamo-component"]
+                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"] // "0"
+            - componentName: worker
+              groupByKeyPaths:
+                - .metadata.labels["nvidia.com/dynamo-graph-deployment-name"]
+                - .metadata.labels["nvidia.com/dynamo-component"]
+                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"] // "0"

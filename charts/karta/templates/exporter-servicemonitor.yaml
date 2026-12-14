@@ -29,6 +29,9 @@ spec:
       scrapeTimeout: {{ . | quote }}
       {{- end }}
       {{- if include "karta.exporter.tlsSecret" . }}
+      {{- if dig "insecureSkipVerify" false ($monitor.tlsConfig | default dict) }}
+      {{- fail "exporter.serviceMonitor.tlsConfig.insecureSkipVerify is not supported: the exporter reports ready only while Prometheus can verify its certificate. Remove it, or leave existingSecret empty to serve plain HTTP" }}
+      {{- end }}
       scheme: https
       {{- with $monitor.tlsConfig }}
       tlsConfig:

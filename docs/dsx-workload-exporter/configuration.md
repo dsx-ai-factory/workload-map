@@ -145,7 +145,7 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
-| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Set only one of `ca.configMap` and `ca.secret`. `insecureSkipVerify` is rejected, because the exporter reports ready only while Prometheus can verify its certificate. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |

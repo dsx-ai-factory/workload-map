@@ -127,6 +127,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
 {{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
 {{- $ca := dig "ca" dict ($monitor.tlsConfig | default dict) -}}
+{{- if and $ca.configMap $ca.secret -}}
+{{- fail "exporter.serviceMonitor.tlsConfig.ca sets both configMap and secret: choose one. When upgrading with --reuse-values, set the other to null" -}}
+{{- end -}}
 {{- range $kind := list "configMap" "secret" -}}
 {{- with index $ca $kind -}}
 {{- if not (and .name .key) -}}

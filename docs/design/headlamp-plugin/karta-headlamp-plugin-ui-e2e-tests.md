@@ -23,10 +23,11 @@ Goals:
 - Cover the Workloads and Definitions views for one cluster and for several clusters, and the error states of the Workload Details view.
 - Cover a cluster with Karta installed and a cluster without it.
 - Check the status the WASM engine computes for every phase, quickly and without a cluster, so a change to the Go code can be checked on every change.
-- Cover failures a real cluster cannot produce on demand: a forbidden kind, an unreachable cluster, a stalled cluster, a missing engine.
+- Cover failures a real cluster cannot produce on demand: a forbidden kind, an unreachable cluster, a stalled cluster.
 - Cover the filters, the columns, the statuses, and the empty states.
 - In the cluster-backed flow, create the clusters at the start and delete them at the end, and delete nothing the tool did not create.
 - Keep cluster names, fixtures and scenario data in files, not hard-coded in a test.
+- Check the tool's own code with type check, lint and format check from the first version.
 
 Non-goals for this version:
 
@@ -115,7 +116,7 @@ The tool creates three kind clusters, named `<prefix>-<member>`. Each has one co
 
 | Cluster | Karta | Workloads | Purpose |
 |---|---|---|---|
-| `karta-ui-karta` | installed, with one Karta CR | 4 JobSets, 2 LeaderWorkerSets, 1 RayCluster, 1 Deployment | The Karta path: Origin and Ready columns, cluster-installed definitions. |
+| `karta-ui-karta` | installed, with one Karta CR | 4 JobSets, 2 LeaderWorkerSets, 1 RayCluster | The Karta path: Origin and Ready columns, cluster-installed definitions. |
 | `karta-ui-plain` | not installed | 3 JobSets, 2 RayClusters | The embedded-catalog path, and a second cluster for the multi-cluster cases. |
 | `karta-ui-empty` | not installed | none | The empty states. |
 
@@ -142,12 +143,12 @@ Fixtures live in `packages/shared/src/fixtures/`, one directory per member plus 
 ```
 fixtures/
   base/     crds/{jobset,leaderworkerset,raycluster}.yaml
-  karta/    namespaces, JobSets, LeaderWorkerSets, RayCluster, Deployment
+  karta/    namespaces, JobSets, LeaderWorkerSets, RayCluster
   plain/    namespaces, JobSets, RayClusters
   empty/    one namespace
 ```
 
-The workloads are chosen to produce every status the views must show. Each name belongs to exactly one cluster, so the karta cluster has 8 workloads and the plain cluster has 5:
+The workloads are chosen to produce every status the views must show. Each name belongs to exactly one cluster, so the karta cluster has 7 workloads and the plain cluster has 5:
 
 | Workload | Kind | Cluster | Status it must show |
 |---|---|---|---|
@@ -158,16 +159,15 @@ The workloads are chosen to produce every status the views must show. Each name 
 | serve-available | LeaderWorkerSet | karta | Running |
 | serve-progressing | LeaderWorkerSet | karta | Initializing |
 | ray-main | RayCluster | karta | Running |
-| web | Deployment | karta | Running |
 | batch-running | JobSet | plain | Running |
 | batch-failed | JobSet | plain | Failed |
 | batch-unavailable | JobSet | plain | Unavailable (its status cannot be evaluated) |
 | ray-ready | RayCluster | plain | Running |
 | ray-broken | RayCluster | plain | Failed |
 
-The empty cluster has no workloads. The table gives these Instances counts: JobSet 4 on karta and 3 on plain, LeaderWorkerSet 2 on karta, RayCluster 1 on karta and 2 on plain, Deployment 1 on karta.
+The empty cluster has no workloads. The table gives these Instances counts: JobSet 4 on karta and 3 on plain, LeaderWorkerSet 2 on karta, RayCluster 1 on karta and 2 on plain.
 
-Only an object without a controller owner reference is a row in the Workloads table, so no fixture has one. Fixtures are applied with server-side apply, and the status is applied separately through the status subresource. The Deployment is the one built-in workload: kind runs the real controllers, so its status is computed by the Deployment controller and not applied, and the expected status of `web` has to follow from that. Image names are placeholders under `ghcr.io/example`.
+Only an object without a controller owner reference is a row in the Workloads table, so no fixture has one. Fixtures are applied with server-side apply, and the status is applied separately through the status subresource. Image names are placeholders under `ghcr.io/example`.
 
 ### 5.4 Headlamp
 
@@ -199,14 +199,14 @@ A request the stub does not know is logged and answered with 404, so a missing e
 
 ### 5.6 Scenarios
 
-A scenario is a data file. It says which clusters exist, which kinds each serves, which objects each list returns, and how each kind behaves: normal, 403, 500, delayed, or absent. The objects come from the shared fixtures (5.3), from the recorded states in `test/e2e/recorded_data`, and from per-scenario overrides. The recordings are YAML files with a list of `STATE` events, each holding a real object with its status, saved from real workloads on kind. A test loads a scenario into the running stub through a control endpoint before it opens Headlamp. The statuses are plain data, so adding a case to the status matrix means adding a row.
+A scenario is a data file. It says which clusters exist, which kinds each serves, which objects each list returns, and how each kind behaves: normal, 403, 500, delayed, or absent. The objects come from the shared fixtures (5.3) plus per-scenario overrides. A test loads a scenario into the running stub through a control endpoint before it opens Headlamp. The statuses are plain data, so adding a case to the status matrix means adding a row.
 
 ## 6. Tool layout
 
 ```
 headlamp-plugin/e2e/
   README.md
-  package.json                  private npm workspace; scripts: test:independent, test:backed, tsc, format, format:check
+  package.json                  private npm workspace; scripts: test:independent, test:backed, tsc, lint, format, format:check
   tsconfig.base.json
   packages/
     shared/                     @karta-e2e/shared: no tests, no CLI
@@ -234,7 +234,7 @@ headlamp-plugin/e2e/
       .artifacts/               generated and gitignored: state, env, kubeconfigs, image context
 ```
 
-Each flow's package has its own `up`, `down` and `test` scripts. The root scripts `test:independent` and `test:backed` run one flow. The packages depend on `shared` and never on each other.
+Each flow's package has its own `up`, `down` and `test` scripts. The root scripts `test:independent` and `test:backed` run one flow. The root `tsc`, `lint` and `format:check` scripts check every package. The packages depend on `shared` and never on each other.
 
 ### 6.1 config.yaml (cluster-backed)
 
@@ -303,8 +303,6 @@ Cluster-independent flow. The tag says when the test must run (8.5).
 |---|---|
 | engine | A status matrix: one scripted object per phase (all nine phases) shows the expected chip. Adding a case is adding a data row. |
 | engine | A workload that matches several phases shows several chips in severity order. A workload with no mapping shows Undefined, with or without the definition link. |
-| engine | Every catalog definition, given the recorded states of its flows, yields a row of its kind with a phase chip. |
-| engine | The WASM engine failing to load shows the full-page error with a retry. |
 | ui | A kind that returns 403 or 500 and a kind with zero instances look different. An unreachable cluster keeps the rows of the other cluster. The operator hint shows only for a definition that is not Ready. |
 | ui | The filters, the pagination and the Cluster column work with a scripted 200 workloads across three clusters, including cluster names that contain a `/`. |
 
@@ -334,7 +332,6 @@ Cluster-backed flow.
 | One fixture per main status shows its expected chip. This is a smoke check, because the full matrix is in the cluster-independent flow. |
 | A cluster with the Karta CRD shows Origin and Ready for its definition. A cluster without it shows the catalog banner. |
 | The Instances count of each definition equals the real number of workloads of its kind. |
-| Applying, patching and deleting a workload with `kubectl` while the page is open updates its row without a reload. |
 | A user whose RBAC cannot list one kind gets the same error alert as the cluster-independent failure test, which keeps the stub honest. |
 
 ### 8.3 Where expected values come from
@@ -379,6 +376,7 @@ The jobs themselves are defined later. This section fixes the rule they implemen
 | Language | TypeScript | 7.x | Same language as the plugin, so contributors need nothing new. |
 | Test runner | Playwright Test | 1.65 | See 9.1. |
 | CLI runner | tsx | 4.x | Runs the TypeScript CLI without a build step. |
+| Lint | ESLint, with the plugin's config | as the plugin | The same rules as the plugin, run with `--max-warnings 0`, so the tool's code is held to the same standard. |
 | YAML | yaml | 2.x | Reads config and fixtures. |
 | Clusters | kind | `KIND_VERSION` in `hack/e2e/global.env` | See 5.2. |
 | Kubernetes | `kindest/node` image | `KIND_NODE_IMAGE` in `hack/e2e/global.env` | Reproducible runs, and the same pins as the repository's other e2e. |
@@ -402,7 +400,7 @@ Projects cloned locally were compared:
 - Headlamp's own e2e tests use Playwright with page objects, mock the API with route interception, and poll with `expect.poll` and `toPass`. They never press the Try Again button in normal tests. This tool adopts the page objects and polling, and caps the Try Again presses.
 - A plugin example in a sibling repository starts a cluster and Headlamp from a script and deletes by fixed name, including anything with the same name that existed before. This tool uses a state file and refuses to start over an existing name instead.
 - The repository's own e2e shell scripts clean up through traps and exit 130 or 143 on a signal. The tool follows the same exit codes.
-- The repository's own e2e records real workloads on kind (`make record-e2e`) and replays them offline (`make test-replay`). This tool follows its kind pins, its `kind create cluster` shape and its CI practice, and the stub serves the recorded states.
+- The repository's own e2e records real workloads on kind (`make record-e2e`) and replays them offline (`make test-replay`). This tool follows its kind pins, its `kind create cluster` shape and its CI practice.
 
 Two public projects were read on GitHub for the split into flows:
 
@@ -444,8 +442,7 @@ No comparable project keeps a teardown state file, so that part of the design ha
 
 1. Run the remaining tests per view (more filters, sorting, search, the refresh interval).
 2. Add pods to the fixtures (13.1), and test the workload details page.
-3. Add the make targets and a CI job for each flow, with the rules of 8.5 and the Playwright report as an artifact.
-4. Add lint to the plugin checks for `e2e/`, or its own lint job.
+3. Add the make targets and a CI job for each flow, with the rules of 8.5 and the Playwright report as an artifact. The jobs also run the `tsc`, `lint` and `format:check` scripts of the tool.
 
 ### 13.1 Adding pods to the fixtures
 
@@ -456,15 +453,4 @@ Pods change the setup more than the tests. The steps:
 3. Images: the placeholder images under `ghcr.io/example` cannot be pulled. Pod fixtures need small real images, loaded into kind before the run so it needs no network. The helpers `preload_image` and `build_and_load_image` in `hack/e2e/operators/_common.sh` do this.
 4. Waiting: `up` waits until every fixture pod reaches its target state, so a test never sees a transitional state. The wait is in the fixture step, not in each test.
 5. Expected statuses: workloads that now have pods can show different phases, so the typed expectations in the cluster-backed specs are revisited.
-6. Cluster-independent flow: pods are more scripted objects, taken from the recorded states or from scenario data, and the engine tests gain cases.
-
-The `web` Deployment in the fixtures already meets steps 2 to 4, because the Deployment controller creates a real pod from its image.
-
-## 14. Open questions
-
-| Question | Owner | Decision |
-|---|---|---|
-| The catalog test serves the recorded states of `test/e2e/recorded_data` through the stub. Where does the expected phase of each state come from? The recordings hold states, and the flows declare their expectations in Go. Reuse those, or review the engine output once and keep it as data? | Reviewers | Open |
-| In the cluster-backed fixtures, kind runs the real controllers, so the status of the `web` Deployment is computed. Which image and replicas does it use, and what status is expected? | Reviewers | Open |
-| How does the stub serve a missing or broken WASM asset for the engine-load test: a scenario switch, or a separate Headlamp image? | Reviewers | Open |
-| The cluster-backed live-update test changes objects with `kubectl` while a test runs. Is that allowed in the first version? | Reviewers | Open |
+6. Cluster-independent flow: pods are more scripted objects, taken from scenario data, and the engine tests gain cases.

@@ -127,7 +127,8 @@ exporter:
     scrapeTimeout: ""
     # Verification for the HTTPS scrape, such as ca and serverName. The exporter
     # judges its certificate with the same ca, which the chart mounts when it
-    # names a ConfigMap or Secret, and serverName. Requires
+    # names a ConfigMap or Secret, and serverName. Set only one of
+    # ca.configMap and ca.secret. insecureSkipVerify is rejected. Requires
     # metrics.delivery.prometheus.tls.existingSecret.
     tlsConfig: {}
 

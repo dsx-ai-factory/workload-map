@@ -145,7 +145,7 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
-| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Set only one of `ca.configMap` and `ca.secret`. `insecureSkipVerify` is rejected, because the exporter reports ready only while Prometheus can verify its certificate. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `metrics.delivery.mode` | `prometheus` | `prometheus` serves `/metrics`. `otlp` pushes to a receiver instead; refer to [OTLP Push](#otlp-push). |
@@ -302,7 +302,8 @@ authentication in their extended key usage, name constraints, the name
 Prometheus verifies, and the other restrictions they carry. A renewal that is
 not valid yet is served after it becomes valid. One that can never pass is never served,
 for example one that has expired, is for client authentication only, names a
-host its issuer is not allowed to sign for, or names no host at all. The working
+host its issuer is not allowed to sign for, names no host at all, or has a key
+that TLS cannot sign with, such as a P-224 key. The working
 certificate is kept meanwhile, and the exporter logs why.
 
 How exactly the exporter can judge depends on what it knows about Prometheus:

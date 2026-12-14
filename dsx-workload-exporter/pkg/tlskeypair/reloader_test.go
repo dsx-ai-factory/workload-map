@@ -110,6 +110,40 @@ func TestCertificateParsesContentsThatFailOnlyOnce(t *testing.T) {
 	require.Equal(t, 2, *parses)
 }
 
+func TestCertificateKeepsTheWorkingPairWhenTheRenewedKeyCannotCompleteAHandshake(t *testing.T) {
+	for name, usage := range map[string]x509.ExtKeyUsage{
+		"a server certificate": x509.ExtKeyUsageServerAuth,
+		"a client certificate": x509.ExtKeyUsageClientAuth,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePair(t, dir, 1)
+			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), Peer{Usage: usage})
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+			parses := countParses(pair)
+			served := pair.Certificate()
+
+			writePairWithKey(t, dir, 2, p224Key(t))
+			for range 3 {
+				require.Same(t, served, pair.Certificate(), "crypto/tls cannot sign with a P-224 key")
+			}
+			require.NoError(t, pair.Valid(), "the working pair is still served")
+			require.Equal(t, 1, *parses, "the pair is parsed once")
+			require.Equal(t, 1, strings.Count(logs.String(), "cannot complete a TLS handshake"), "the reason is logged once")
+			require.Contains(t, logs.String(), "P-224")
+		})
+	}
+}
+
+func TestNewRejectsAKeyThatCannotCompleteAHandshake(t *testing.T) {
+	dir := t.TempDir()
+	writePairWithKey(t, dir, 1, p224Key(t))
+	_, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), Peer{Usage: x509.ExtKeyUsageServerAuth})
+	require.ErrorContains(t, err, "cannot complete a TLS handshake")
+}
+
 func TestCertificateServesARenewedCertificateOnceItIsValid(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
@@ -795,6 +829,26 @@ func writePairValid(t *testing.T, dir string, serial int64, notBefore, notAfter 
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
+	writePairValidWithKey(t, dir, serial, notBefore, notAfter, key)
+}
+
+// writePairWithKey is writePair for key.
+func writePairWithKey(t *testing.T, dir string, serial int64, key *ecdsa.PrivateKey) {
+	t.Helper()
+	writePairValidWithKey(t, dir, serial, time.Now().Add(-time.Minute), time.Now().Add(time.Hour), key)
+}
+
+// p224Key returns a key that x509 parses and crypto/tls cannot sign with.
+func p224Key(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	require.NoError(t, err)
+	return key
+}
+
+// writePairValidWithKey is writePairValid for key.
+func writePairValidWithKey(t *testing.T, dir string, serial int64, notBefore, notAfter time.Time, key *ecdsa.PrivateKey) {
+	t.Helper()
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(serial),
 		Subject:      pkix.Name{CommonName: "tlskeypair test"},

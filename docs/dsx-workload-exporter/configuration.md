@@ -295,7 +295,8 @@ authentication in their extended key usage, name constraints, the name
 Prometheus verifies, and the other restrictions they carry. A renewal that is
 not valid yet is served after it becomes valid. One that can never pass is never served,
 for example one that has expired, is for client authentication only, names a
-host its issuer is not allowed to sign for, or names no host at all. The working
+host its issuer is not allowed to sign for, names no host at all, or has a key
+that TLS cannot sign with, such as a P-224 key. The working
 certificate is kept meanwhile, and the exporter logs why.
 
 How exactly the exporter can judge depends on what it knows about Prometheus:

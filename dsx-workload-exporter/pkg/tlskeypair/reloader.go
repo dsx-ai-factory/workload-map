@@ -8,6 +8,9 @@ package tlskeypair
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"slices"
 	"sync"
@@ -216,6 +221,11 @@ func (r *Reloader) reload() error {
 		r.failedSums = sums
 		return r.failed
 	}
+	if err := handshake(&cert, r.peer.Usage); err != nil {
+		r.failed = fmt.Errorf("key pair %s and %s cannot complete a TLS handshake: %w", r.certFile, r.keyFile, err)
+		r.failedSums = sums
+		return r.failed
+	}
 	if r.cert == nil {
 		r.cert, r.certUse, r.sums = &cert, use, sums
 		return nil
@@ -280,6 +290,76 @@ func parseCertificates(contents []byte) []*x509.Certificate {
 			certs = append(certs, c)
 		}
 	}
+}
+
+// handshakeTimeout bounds the in-memory handshake that tries a pair.
+const handshakeTimeout = 5 * time.Second
+
+// handshake completes a TLS handshake in memory with cert on the side that
+// usage says it is used on, as a server for server authentication and as a
+// client otherwise. crypto/tls cannot sign with every key that parses, such as
+// a P-224 key, and a peer cannot use a pair the handshake fails with. The
+// other side skips verification, which chainUsability judges.
+func handshake(cert *tls.Certificate, usage x509.ExtKeyUsage) error {
+	serverConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	clientConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} //nolint:gosec // the chain is judged separately
+	own := func(c, s error) error { return c }
+	if usage == x509.ExtKeyUsageServerAuth {
+		serverConfig.Certificates = []tls.Certificate{*cert}
+		own = func(c, s error) error { return s }
+	} else {
+		other, err := throwawayCertificate()
+		if err != nil {
+			return err
+		}
+		serverConfig.Certificates = []tls.Certificate{other}
+		serverConfig.ClientAuth = tls.RequireAnyClientCert
+		// As a client that serves the pair through GetClientCertificate
+		// does, send it even when it cannot be used.
+		clientConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }
+	}
+	serverEnd, clientEnd := net.Pipe()
+	deadline := time.Now().Add(handshakeTimeout)
+	_ = serverEnd.SetDeadline(deadline)
+	_ = clientEnd.SetDeadline(deadline)
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- tls.Server(serverEnd, serverConfig).Handshake()
+		_ = serverEnd.Close()
+	}()
+	clientErr := tls.Client(clientEnd, clientConfig).Handshake()
+	_ = clientEnd.Close()
+	sErr := <-serverErr
+	if err := own(clientErr, sErr); err != nil {
+		return err
+	}
+	return errors.Join(clientErr, sErr)
+}
+
+var (
+	throwawayOnce sync.Once
+	throwaway     tls.Certificate
+	throwawayErr  error
+)
+
+// throwawayCertificate returns a self-signed server certificate that the
+// handshake for a client certificate runs against.
+func throwawayCertificate() (tls.Certificate, error) {
+	throwawayOnce.Do(func() {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			throwawayErr = err
+			return
+		}
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(100 * 365 * 24 * time.Hour)}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		if err != nil {
+			throwawayErr = err
+			return
+		}
+		throwaway = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	})
+	return throwaway, throwawayErr
 }
 
 // promoteWhenValid serves the pending pair once a peer can verify it. Until

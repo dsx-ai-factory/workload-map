@@ -82,6 +82,44 @@ func TestApplicationServesTLSWithRenewedCertificate(t *testing.T) {
 	require.EqualValues(t, 3, resp.TLS.PeerCertificates[0].SerialNumber.Int64(), "a new connection must use the renewed certificate")
 }
 
+func TestApplicationKeepsServingWhenTheRenewedKeyCannotCompleteAHandshake(t *testing.T) {
+	ca := newTestCA(t)
+	dir := t.TempDir()
+	certFile, keyFile := ca.writeServingPair(t, dir, 2)
+	tlsConfig, tlsValid, err := ServerTLSConfig(certFile, keyFile, Scrape{})
+	require.NoError(t, err)
+	address := startTLSApplication(t, tlsConfig, tlsValid)
+
+	key, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(3),
+		Subject:      pkix.Name{CommonName: "dsx-workload-exporter"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
+
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: ca.pool, MinVersion: tls.VersionTLS12}, DisableKeepAlives: true,
+	}}
+	for _, path := range []string{"/healthz", "/readyz"} {
+		resp, err := client.Get("https://" + address + path)
+		require.NoError(t, err, "the working certificate is still served for %s", path)
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+		require.EqualValues(t, 2, resp.TLS.PeerCertificates[0].SerialNumber.Int64(), path)
+		require.NoError(t, resp.Body.Close())
+	}
+}
+
 func TestReadinessRequiresAValidServingCertificate(t *testing.T) {
 	ca := newTestCA(t)
 	dir := t.TempDir()

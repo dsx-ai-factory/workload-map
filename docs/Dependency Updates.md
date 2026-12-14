@@ -51,6 +51,16 @@ generation command. CI regenerates these files again and rejects stale contents.
 Each run targets `main` and the three newest release branches. Branches named
 `vX.Y` and `release-X.Y` are sorted together by version.
 
+On each release branch, Renovate puts Kubernetes patch and digest updates in one PR.
+It still looks up patches separately, so a newer minor release cannot hide a patch.
+
+Renovate groups security fixes for `golang.org/x/*` modules into one PR per target branch.
+These modules often update the same indirect dependencies.
+
+On `main`, Renovate groups routine Go toolchain minor updates with Helm and other
+build tool updates. It opens a separate PR for Go patches even when a newer Go
+minor release is available.
+
 On `main`, minor and patch updates are grouped into one PR per ecosystem.
 Routine major updates on `main` run on January 1, April 1, July 1, and October 1, in UTC.
 Indirect Go dependencies stay on the security-only policy during this window.

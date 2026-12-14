@@ -25,11 +25,12 @@ const { mergeChildConfig } = await loadRuntime('config/utils');
 const { applyPackageRules } = await loadRuntime('util/package-rules/index');
 const { groupReleasesIntoBuckets } = await loadRuntime('workers/repository/process/lookup/bucket');
 const { filterInternalChecks } = await loadRuntime('workers/repository/process/lookup/filter-checks');
+const { applyUpdateConfig } = await loadRuntime('workers/repository/updates/flatten');
 const { generateUpdate } = await loadRuntime('workers/repository/process/lookup/generate');
 const { isScheduledNow } = await loadRuntime('workers/repository/update/branch/schedule');
 const { extractPackageFile } = await loadRuntime('modules/manager/gomod/extract');
 const { applyConstraintsFiltering } = await loadRuntime('modules/datasource/common');
-const { api: goVersioning } = await loadRuntime('modules/versioning/gomod/index');
+const { get: getVersioning } = await loadRuntime('modules/versioning/index');
 const { checkMinimumReleaseAge } = await loadRuntime('util/minimum-release-age');
 // Renovate imports the ESM build; the CommonJS build has a separate clock.
 const { Settings } = await import(pathToFileURL(path.join(
@@ -65,13 +66,14 @@ function release(version, ageHours = 72) {
 
 async function selectedUpdates(input, releases) {
   const dependency = await dependencyConfig(input);
-  const buckets = groupReleasesIntoBuckets(dependency, dependency.currentVersion, structuredClone(releases), goVersioning);
+  const versioning = getVersioning(dependency.versioning);
+  const buckets = groupReleasesIntoBuckets(dependency, dependency.currentVersion, structuredClone(releases), versioning);
   const updates = [];
   for (const [bucket, candidates] of Object.entries(buckets)) {
-    candidates.sort((a, b) => goVersioning.sortVersions(a.version, b.version));
-    const result = await filterInternalChecks(dependency, goVersioning, bucket, candidates);
+    candidates.sort((a, b) => versioning.sortVersions(a.version, b.version));
+    const result = await filterInternalChecks(dependency, versioning, bucket, candidates);
     if (!result.release) continue;
-    const update = await generateUpdate(dependency, dependency.currentValue, goVersioning, 'replace',
+    const update = await generateUpdate(dependency, dependency.currentValue, versioning, 'replace',
       dependency.currentVersion, bucket, result.release, new Set(releases.map((entry) => entry.version)));
     const effective = await applyPackageRules(mergeChildConfig(dependency, update), 'test-update');
     updates.push({ ...effective, pendingChecks: result.pendingChecks });
@@ -82,6 +84,27 @@ async function selectedUpdates(input, releases) {
 test('the test runtime matches the Renovate runner version', () => {
   const installed = JSON.parse(readFileSync(path.join(runtime, 'package.json'), 'utf8'));
   assert.equal(installed.version, String(workflow.jobs.renovate.env.RENOVATE_VERSION));
+});
+
+test('Go x security fixes share one branch per target', async () => {
+  for (const baseBranch of ['main', 'release-0.3']) {
+    // Renovate adds the target to the prefix when it scans multiple branches.
+    const branchPrefix = `renovate/${baseBranch}-`;
+    async function branch(depName, overrides = {}) {
+      return applyUpdateConfig(await dependencyConfig({
+        baseBranch, branchPrefix, depName, packageName: depName, updateType: 'minor',
+        isVulnerabilityAlert: true, ...overrides,
+      })).branchName;
+    }
+    const grouped = `${branchPrefix}golang-x-security`;
+    for (const depName of ['golang.org/x/mod', 'golang.org/x/text', 'golang.org/x/net']) {
+      assert.equal(await branch(depName), grouped);
+    }
+    assert.notEqual(await branch('golang.org/x/text', { isVulnerabilityAlert: false }), grouped);
+    assert.equal(await branch('example.org/library'), `${branchPrefix}go-example.org-library-vulnerability`);
+    assert.equal(await branch('golang.org/x/text', { manager: 'npm', datasource: 'npm' }),
+      `${branchPrefix}npm-golang.org-x-text-vulnerability`);
+  }
 });
 
 test('release branches preserve patches when newer minors exist', async (t) => {
@@ -97,6 +120,75 @@ test('release branches preserve patches when newer minors exist', async (t) => {
   }
   const main = await selectedUpdates({}, [release('v1.2.4'), release('v1.3.0')]);
   assert.deepEqual(main.map((update) => update.newVersion), ['v1.3.0']);
+});
+
+test('release Kubernetes patches and digests share one branch', async () => {
+  for (const baseBranch of ['v0.2', 'release-0.3']) {
+    const branchPrefix = `renovate/${baseBranch}-`;
+    const input = { baseBranch, branchPrefix };
+    const depName = 'k8s.io/apimachinery';
+    const [patch] = await selectedUpdates({ ...input, depName, packageName: depName },
+      [release('v1.2.4'), release('v1.3.0')]);
+    assert.equal(patch.newVersion, 'v1.2.4');
+    const grouped = `${branchPrefix}kubernetes`;
+    assert.equal(applyUpdateConfig(patch).branchName, grouped);
+
+    for (const depName of ['k8s.io/utils', 'sigs.k8s.io/json']) {
+      const digest = await dependencyConfig({ ...input, depName, packageName: depName, updateType: 'digest' });
+      assert.equal(applyUpdateConfig(digest).branchName, grouped);
+    }
+
+    const security = await dependencyConfig({
+      ...input, depName, packageName: depName, updateType: 'patch', isVulnerabilityAlert: true,
+    });
+    assert.equal(applyUpdateConfig(security).branchName,
+      `${branchPrefix}go-k8s.io-apimachinery-vulnerability`);
+
+    const other = await dependencyConfig({ ...input, updateType: 'patch' });
+    assert.equal(applyUpdateConfig(other).branchName, `${branchPrefix}patch-go-modules`);
+  }
+});
+
+test('Go versions keep a separate patch when a newer minor exists', async () => {
+  const releases = [release('1.27.5'), release('1.28.0')];
+  for (const manager of ['gomod', 'regex']) {
+    const go = {
+      manager, datasource: 'golang-version', versioning: 'semver',
+      depType: manager === 'gomod' ? 'golang' : undefined,
+      depName: 'go', packageName: 'go', currentValue: '1.27.4', currentVersion: '1.27.4',
+    };
+    const main = await selectedUpdates(go, releases);
+    assert.deepEqual(Object.fromEntries(main.map((update) => [update.newVersion, applyUpdateConfig(update).branchName])), {
+      '1.27.5': 'renovate/go-toolchain',
+      '1.28.0': 'renovate/build-tools',
+    });
+
+    for (const baseBranch of ['v0.2', 'release-0.3']) {
+      const upgrades = await selectedUpdates({ ...go, baseBranch }, releases);
+      assert.deepEqual(upgrades.map((update) => update.newVersion), ['1.27.5']);
+      assert.equal(applyUpdateConfig(upgrades[0]).branchName, 'renovate/patch-go-toolchain');
+    }
+  }
+
+  const tool = { manager: 'regex', datasource: 'github-releases', depName: 'golangci-lint', packageName: 'golangci-lint' };
+  assert.equal(applyUpdateConfig(await dependencyConfig({ ...tool, updateType: 'patch' })).branchName, 'renovate/build-tools');
+  assert.notEqual(applyUpdateConfig(await dependencyConfig({ ...tool, updateType: 'major' })).branchName, 'renovate/build-tools');
+});
+
+test('Helm version updates share the build tools branch on main', async () => {
+  const helm = { manager: 'github-actions', datasource: 'github-releases', depName: 'helm',
+    packageName: 'helm/helm', updateType: 'patch' };
+  const main = await dependencyConfig(helm);
+  assert.equal(applyUpdateConfig(main).branchName, 'renovate/build-tools');
+  assert(main.postUpgradeTasks.commands.includes('make generate-licenses'));
+
+  const action = await dependencyConfig({
+    ...helm, datasource: 'github-tags', depName: 'azure/setup-helm', packageName: 'azure/setup-helm',
+  });
+  assert.equal(applyUpdateConfig(action).branchName, 'renovate/github-actions');
+
+  const release = await dependencyConfig({ ...helm, baseBranch: 'v0.3' });
+  assert.equal(applyUpdateConfig(release).branchName, 'renovate/patch-github-actions');
 });
 
 test('indirect lookups remain enabled while routine updates stay disabled', async (t) => {
@@ -209,8 +301,6 @@ test('Go toolchain and other ecosystems do not inherit the Go module wait', asyn
       assert.equal(checkMinimumReleaseAge(dependency, release('v1.2.4', 0).releaseTimestamp).isPending, false);
     });
   }
-  const toolchain = await dependencyConfig({ datasource: 'golang-version', depName: 'go', packageName: 'go', updateType: 'minor' });
-  assert.equal(toolchain.groupName, 'Go toolchain');
 });
 
 test('quarterly major windows and the security major restriction remain effective', async () => {

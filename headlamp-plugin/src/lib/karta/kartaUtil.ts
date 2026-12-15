@@ -32,12 +32,55 @@ export async function evaluatePhases(definition: Karta, workload: Workload): Pro
 
 type LabelExpression = { key: string; operator: string; values?: string[] };
 type LabelSelector = { matchLabels?: Record<string, string>; matchExpressions?: LabelExpression[] };
+type Labels = Record<string, string>;
+
+// Own properties only: an inherited name such as "constructor" is not a label.
+function hasLabel(labels: Labels, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(labels, key);
+}
+
+// Whether the pod has the label and its value is one of the listed ones.
+function hasLabelValueIn(labels: Labels, key: string, values: string[] = []): boolean {
+  return hasLabel(labels, key) && values.includes(labels[key]);
+}
+
+function matchesExpression(labels: Labels, { key, operator, values }: LabelExpression): boolean {
+  switch (operator) {
+    case 'In':
+      return hasLabelValueIn(labels, key, values);
+    case 'NotIn':
+      return !hasLabelValueIn(labels, key, values);
+    case 'Exists':
+      return hasLabel(labels, key);
+    case 'DoesNotExist':
+      return !hasLabel(labels, key);
+    default:
+      return false;
+  }
+}
+
+// A flat selector, as a ReplicationController has, is a map of match labels.
+function matchesSelector(labels: Labels, selector: LabelSelector | Labels): boolean {
+  const { matchLabels, matchExpressions } =
+    'matchLabels' in selector || 'matchExpressions' in selector
+      ? (selector as LabelSelector)
+      : { matchLabels: selector as Labels, matchExpressions: undefined };
+
+  const labelsMatch = Object.entries(matchLabels ?? {}).every(
+    ([key, value]) => hasLabel(labels, key) && labels[key] === value
+  );
+  const expressionsMatch = (matchExpressions ?? []).every(expression =>
+    matchesExpression(labels, expression)
+  );
+  return labelsMatch && expressionsMatch;
+}
 
 // Whether a pod belongs to the workload. The engine gives every pod to the
 // single pod-owning component of a definition that has no pod selector, so a
 // pod of another workload would be counted. The workload's own spec.selector
-// decides when it has one (Deployment, StatefulSet, Job). Otherwise a pod must
-// name the workload as an owner. A workload with neither is not filtered.
+// decides when it has one. Otherwise a pod must name the workload as an owner.
+// A workload with neither selector nor uid has no membership evidence, so no
+// pod belongs to it.
 function belongsToWorkload(workload: Workload, pod: Pod): boolean {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
@@ -47,36 +90,13 @@ function belongsToWorkload(workload: Workload, pod: Pod): boolean {
     return false;
   }
 
-  const selector = (workload.spec as { selector?: LabelSelector } | undefined)?.selector;
+  const selector = (workload.spec as { selector?: LabelSelector | Labels } | undefined)?.selector;
   if (selector !== undefined) {
-    const labels = pod.metadata.labels ?? {};
-    const matchesLabels = Object.entries(selector.matchLabels ?? {}).every(
-      ([key, value]) => labels[key] === value
-    );
-    const matchesExpressions = (selector.matchExpressions ?? []).every(
-      ({ key, operator, values }) => {
-        switch (operator) {
-          case 'In':
-            return key in labels && (values ?? []).includes(labels[key]);
-          case 'NotIn':
-            return !(key in labels) || !(values ?? []).includes(labels[key]);
-          case 'Exists':
-            return key in labels;
-          case 'DoesNotExist':
-            return !(key in labels);
-          default:
-            return false;
-        }
-      }
-    );
-    return matchesLabels && matchesExpressions;
+    return matchesSelector(pod.metadata.labels ?? {}, selector);
   }
 
-  if (uid === undefined) {
-    return true;
-  }
   const owners = (pod.metadata.ownerReferences ?? []) as { uid?: string }[];
-  return owners.some(owner => owner.uid === uid);
+  return uid !== undefined && owners.some(owner => owner.uid === uid);
 }
 
 // pods is plain pod JSON. For Headlamp pods, pass pods.map(pod => pod.jsonData).

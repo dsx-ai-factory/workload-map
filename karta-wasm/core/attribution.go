@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
@@ -54,8 +55,10 @@ type ComponentRollup struct {
 	// Ready and Total cover the pods of the component and of all its descendants.
 	Ready int
 	Total int
-	// Instances counts the pods of each instance. A pod names the instance of its
-	// own component. For a component above it, the pod counts toward an instance
+	// Instances counts the pods of each instance, summed across the parent
+	// instances: a component under several parent instances has one entry per
+	// instance key, not one per tree node. A pod names the instance of its own
+	// component. For a component above it, the pod counts toward an instance
 	// only when that component declares an instance selector that matches the pod.
 	Instances []InstanceRollup
 }
@@ -71,7 +74,8 @@ type InstanceRollup struct {
 // AttributePods matches each pod to a component, and to an instance when the
 // component has several, using the pod selectors of the definition. The tree
 // supplies the component hierarchy and the known instance keys. A pod that
-// matches nothing is reported as unattributed instead of failing the call.
+// matches no component selector, or no instance, is reported as unattributed
+// instead of failing the call, so the caller may pass pods of other workloads.
 func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON string) (*PodAttribution, error) {
 	definition, err := DecodeDefinition(definitionJSON)
 	if err != nil {
@@ -94,12 +98,16 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 		return nil, fmt.Errorf("failed to unmarshal pods: %w", err)
 	}
 
-	instanceSelectors := map[string]*v1alpha1.ComponentInstanceSelector{}
+	podSelectors := map[string]*v1alpha1.PodSelector{}
 	structure := definition.Spec.StructureDefinition
 	for _, component := range append([]v1alpha1.ComponentDefinition{structure.RootComponent}, structure.ChildComponents...) {
-		if component.PodSelector != nil {
-			instanceSelectors[component.Name] = component.PodSelector.ComponentInstanceSelector
+		podSelectors[component.Name] = component.PodSelector
+	}
+	instanceSelector := func(componentName string) *v1alpha1.ComponentInstanceSelector {
+		if selector := podSelectors[componentName]; selector != nil {
+			return selector.ComponentInstanceSelector
 		}
+		return nil
 	}
 
 	// The tree omits the root component, which owns pods when its definition has a
@@ -134,23 +142,35 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 	}
 	walk(workloadTree.Children, rootName)
 
+	// instanceKeys is nil for a component with a single unkeyed instance, and empty
+	// for a keyed component that has no instance in the tree.
+	instanceKeys := map[string][]string{}
+	for name, rollup := range rollups {
+		keys := []string{}
+		for _, instance := range rollup.Instances {
+			if instance.InstanceKey == nil {
+				keys = nil
+				break
+			}
+			keys = append(keys, *instance.InstanceKey)
+		}
+		instanceKeys[name] = keys
+	}
+
 	// matchInstance returns the key of the instance the pod belongs to, or nil
 	// when the component has a single unkeyed instance. The instance comes from the
 	// keys in the tree and the instance selector only. The replica axis is not
 	// resolved, because the tree builder does not populate ReplicaKey.
 	matchInstance := func(querier *resource.PodQuerier, componentName string) (*string, error) {
-		keys := make([]string, 0, len(rollups[componentName].Instances))
-		for _, instance := range rollups[componentName].Instances {
-			if instance.InstanceKey == nil {
-				return nil, nil
-			}
-			keys = append(keys, *instance.InstanceKey)
-		}
-		if len(keys) == 0 {
+		keys := instanceKeys[componentName]
+		if keys == nil {
 			return nil, nil
 		}
+		if len(keys) == 0 {
+			return nil, fmt.Errorf("component %q has no instance in the tree", componentName)
+		}
 
-		key, err := querier.GetMatchingInstanceId(ctx, instanceSelectors[componentName], keys)
+		key, err := querier.GetMatchingInstanceId(ctx, instanceSelector(componentName), keys)
 		if err != nil {
 			return nil, err
 		}
@@ -167,14 +187,21 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 			UnattributedPod{Name: name, Namespace: namespace, Reason: reason})
 	}
 
+	deadline, hasDeadline := ctx.Deadline()
 	for _, rawPod := range rawPods {
+		// Under js/wasm a busy call never yields to the timer that cancels ctx, so
+		// the deadline is compared directly as well.
+		if hasDeadline && time.Now().After(deadline) {
+			return nil, fmt.Errorf("attribution stopped: %w", context.DeadlineExceeded)
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("attribution stopped: %w", err)
 		}
 
 		var pod corev1.Pod
 		if err := json.Unmarshal(rawPod, &pod); err != nil {
-			// A partial decode still fills the metadata that sits before the bad field.
+			// The input is valid JSON, so this is a type error. The other fields, the
+			// metadata included, are still decoded.
 			skip(pod.Name, pod.Namespace, fmt.Sprintf("failed to decode pod: %v", err))
 			continue
 		}
@@ -184,6 +211,19 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 		if err != nil {
 			skip(pod.Name, pod.Namespace, err.Error())
 			continue
+		}
+		// InferPodComponent returns the only pod-owning component without reading
+		// its selector, so the selector is checked here for every pod.
+		if selector := podSelectors[componentName]; selector != nil && selector.ComponentTypeSelector != nil {
+			matches, err := querier.MatchesComponentType(ctx, selector.ComponentTypeSelector)
+			if err != nil {
+				skip(pod.Name, pod.Namespace, err.Error())
+				continue
+			}
+			if !matches {
+				skip(pod.Name, pod.Namespace, fmt.Sprintf("pod does not match the selector of component %q", componentName))
+				continue
+			}
 		}
 		if _, ok := rollups[componentName]; !ok {
 			skip(pod.Name, pod.Namespace, fmt.Sprintf("component %q is not in the tree", componentName))
@@ -206,22 +246,22 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 
 			// An ancestor instance is known only when its own selector matches the
 			// pod. Otherwise the ancestor still counts the pod, but no instance does.
-			key := instanceKey
-			if name != componentName {
-				var matchErr error
-				if key, matchErr = matchInstance(querier, name); matchErr != nil {
-					key = nil
-				}
+			var key *string
+			switch {
+			case name == componentName:
+				key = instanceKey
+			case instanceSelector(name) != nil:
+				key, _ = matchInstance(querier, name)
 			}
-			for i := range rollup.Instances {
-				instance := &rollup.Instances[i]
-				if !ptr.Equal(instance.InstanceKey, key) {
-					continue
-				}
-				instance.Total++
-				if ready {
-					instance.Ready++
-				}
+			i := slices.IndexFunc(rollup.Instances, func(instance InstanceRollup) bool {
+				return ptr.Equal(instance.InstanceKey, key)
+			})
+			if i < 0 {
+				continue
+			}
+			rollup.Instances[i].Total++
+			if ready {
+				rollup.Instances[i].Ready++
 			}
 		}
 		attribution.Pods = append(attribution.Pods, AttributedPod{

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,10 +55,7 @@ func reactorKartaWithJQSafeSelectors() *v1alpha1.Karta {
 
 func TestAttributePodsByInstance(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 	pods := []corev1.Pod{
 		testPod("api-0", true, map[string]string{"service-name": "api"}),
 		testPod("api-1", false, map[string]string{"service-name": "api"}),
@@ -67,7 +65,7 @@ func TestAttributePodsByInstance(t *testing.T) {
 	}
 
 	attribution, err := AttributePods(context.Background(), definitionJSON,
-		mustMarshalJSON(t, workloadTree), mustMarshalJSON(t, pods))
+		workloadTree, mustMarshalJSON(t, pods))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
 	}
@@ -104,10 +102,7 @@ func TestAttributePodsByInstance(t *testing.T) {
 
 func TestAttributePodsRollsUpToAncestors(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, types.MilvusKarta())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewMilvusObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewMilvusObject())
 	component := func(value string) map[string]string {
 		return map[string]string{"app.kubernetes.io/component": value}
 	}
@@ -117,7 +112,7 @@ func TestAttributePodsRollsUpToAncestors(t *testing.T) {
 	}
 
 	attribution, err := AttributePods(context.Background(), definitionJSON,
-		mustMarshalJSON(t, workloadTree), mustMarshalJSON(t, pods))
+		workloadTree, mustMarshalJSON(t, pods))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
 	}
@@ -140,12 +135,9 @@ func TestAttributePodsRollsUpToAncestors(t *testing.T) {
 
 func TestAttributePodsWithoutPods(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, types.ReactorKarta())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree), "[]")
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree, "[]")
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
 	}
@@ -160,9 +152,10 @@ func TestAttributePodsWithoutPods(t *testing.T) {
 func TestAttributePodsRejectsInvalidInput(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, types.ReactorKarta())
 	for name, arguments := range map[string][3]string{
-		"definition": {"not json", "{}", "[]"},
-		"tree":       {definitionJSON, "not json", "[]"},
-		"pods":       {definitionJSON, "{}", "not json"},
+		"definition":         {"not json", "{}", "[]"},
+		"tree":               {definitionJSON, "not json", "[]"},
+		"pods":               {definitionJSON, "{}", "not json"},
+		"invalid definition": {"{}", `{"Children":[]}`, "[]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := AttributePods(context.Background(), arguments[0], arguments[1], arguments[2]); err == nil {
@@ -194,6 +187,41 @@ func podSpecDefinition(path string) *v1alpha1.SpecDefinition {
 	return &v1alpha1.SpecDefinition{PodSpecPath: ptr.To(path)}
 }
 
+// testKarta returns a definition whose root owns no pods, with the given children.
+func testKarta(name, kind string, children ...v1alpha1.ComponentDefinition) *v1alpha1.Karta {
+	return &v1alpha1.Karta{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: v1alpha1.KartaSpec{StructureDefinition: v1alpha1.StructureDefinition{
+			RootComponent: v1alpha1.ComponentDefinition{
+				Name:             name,
+				Kind:             &v1alpha1.GroupVersionKind{Group: "example.com", Version: "v1", Kind: kind},
+				StatusDefinition: rootStatusDefinition(),
+			},
+			ChildComponents: children,
+		}},
+	}
+}
+
+// podChild is a component that owns pods, read from .spec.<name> and told apart by the role label.
+func podChild(name, owner string) v1alpha1.ComponentDefinition {
+	return v1alpha1.ComponentDefinition{
+		Name:           name,
+		OwnerRef:       ptr.To(owner),
+		SpecDefinition: podSpecDefinition(".spec." + name),
+		PodSelector:    roleSelector(name),
+	}
+}
+
+// buildTreeJSON builds the tree of a workload and returns it as the JSON the export takes.
+func buildTreeJSON(t *testing.T, definitionJSON string, workload any) string {
+	t.Helper()
+	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, workload))
+	if err != nil {
+		t.Fatalf("BuildTree() error = %v", err)
+	}
+	return mustMarshalJSON(t, workloadTree)
+}
+
 func nestedWorkload() map[string]any {
 	podSpec := map[string]any{"containers": []any{map[string]any{"name": "main", "image": "busybox"}}}
 	return map[string]any{
@@ -205,26 +233,11 @@ func nestedWorkload() map[string]any {
 }
 
 func TestAttributePodsRollsUpThroughIntermediateComponent(t *testing.T) {
-	definition := &v1alpha1.Karta{
-		ObjectMeta: metav1.ObjectMeta{Name: "nested"},
-		Spec: v1alpha1.KartaSpec{StructureDefinition: v1alpha1.StructureDefinition{
-			RootComponent: v1alpha1.ComponentDefinition{
-				Name:             "nested",
-				Kind:             &v1alpha1.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Nested"},
-				StatusDefinition: rootStatusDefinition(),
-			},
-			ChildComponents: []v1alpha1.ComponentDefinition{
-				{Name: "group", OwnerRef: ptr.To("nested")},
-				{Name: "leader", OwnerRef: ptr.To("group"), SpecDefinition: podSpecDefinition(".spec.leader"), PodSelector: roleSelector("leader")},
-				{Name: "worker", OwnerRef: ptr.To("group"), SpecDefinition: podSpecDefinition(".spec.worker"), PodSelector: roleSelector("worker")},
-			},
-		}},
-	}
+	definition := testKarta("nested", "Nested",
+		v1alpha1.ComponentDefinition{Name: "group", OwnerRef: ptr.To("nested")},
+		podChild("leader", "group"), podChild("worker", "group"))
 	definitionJSON := mustMarshalJSON(t, definition)
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, nestedWorkload()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, nestedWorkload())
 	pods := []corev1.Pod{
 		testPod("leader-0", true, map[string]string{"role": "leader"}),
 		testPod("worker-0", false, map[string]string{"role": "worker"}),
@@ -232,7 +245,7 @@ func TestAttributePodsRollsUpThroughIntermediateComponent(t *testing.T) {
 	}
 
 	attribution, err := AttributePods(context.Background(), definitionJSON,
-		mustMarshalJSON(t, workloadTree), mustMarshalJSON(t, pods))
+		workloadTree, mustMarshalJSON(t, pods))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
 	}
@@ -248,17 +261,8 @@ func TestAttributePodsRollsUpThroughIntermediateComponent(t *testing.T) {
 }
 
 func TestAttributePodsOfRootComponent(t *testing.T) {
-	definition := &v1alpha1.Karta{
-		ObjectMeta: metav1.ObjectMeta{Name: "solo"},
-		Spec: v1alpha1.KartaSpec{StructureDefinition: v1alpha1.StructureDefinition{
-			RootComponent: v1alpha1.ComponentDefinition{
-				Name:             "solo",
-				Kind:             &v1alpha1.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Solo"},
-				StatusDefinition: rootStatusDefinition(),
-				SpecDefinition:   podSpecDefinition(".spec"),
-			},
-		}},
-	}
+	definition := testKarta("solo", "Solo")
+	definition.Spec.StructureDefinition.RootComponent.SpecDefinition = podSpecDefinition(".spec")
 	definitionJSON := mustMarshalJSON(t, definition)
 	workload := map[string]any{
 		"apiVersion": "example.com/v1",
@@ -266,12 +270,9 @@ func TestAttributePodsOfRootComponent(t *testing.T) {
 		"metadata":   map[string]any{"name": "solo-1", "namespace": "default"},
 		"spec":       map[string]any{"containers": []any{map[string]any{"name": "main", "image": "busybox"}}},
 	}
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, workload))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, workload)
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{testPod("solo-0", true, nil)}))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -288,12 +289,9 @@ func TestAttributePodsOfRootComponent(t *testing.T) {
 
 func TestAttributePodsReportsInstanceMismatch(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{testPod("ghost-0", true, map[string]string{"service-name": "ghost"})}))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -321,21 +319,12 @@ func TestAttributePodsReportsComponentMissingFromTree(t *testing.T) {
 	}
 }
 
-func TestAttributePodsRejectsInvalidDefinition(t *testing.T) {
-	if _, err := AttributePods(context.Background(), "{}", `{"Children":[]}`, "[]"); err == nil {
-		t.Fatal("expected a validation error for an empty definition")
-	}
-}
-
 func TestAttributePodsTreatsMissingReadyConditionAsNotReady(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 	pending := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "api-0", Labels: map[string]string{"service-name": "api"}}}
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{pending}))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -394,16 +383,13 @@ func TestAttributePodsMergesInstancesAcrossParentInstances(t *testing.T) {
 
 func TestAttributePodsTreatsFinishedPodsAsNotReady(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 	finished := testPod("api-0", true, map[string]string{"service-name": "api"})
 	finished.Status.Phase = corev1.PodSucceeded
 	running := testPod("api-1", true, map[string]string{"service-name": "api"})
 	running.Status.Phase = corev1.PodRunning
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{finished, running}))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -418,14 +404,11 @@ func TestAttributePodsTreatsFinishedPodsAsNotReady(t *testing.T) {
 
 func TestAttributePodsStopsWhenContextIsDone(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err = AttributePods(ctx, definitionJSON, mustMarshalJSON(t, workloadTree),
+	_, err := AttributePods(ctx, definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{testPod("api-0", true, map[string]string{"service-name": "api"})}))
 
 	if !errors.Is(err, context.Canceled) {
@@ -437,12 +420,9 @@ func TestAttributePodsExplainsABareHyphenatedSelector(t *testing.T) {
 	// The unpatched fixture reads .metadata.labels.service-name, which jq parses
 	// as a subtraction. The pod must come back unattributed with the jq error.
 	definitionJSON := mustMarshalJSON(t, types.ReactorKarta())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		mustMarshalJSON(t, []corev1.Pod{testPod("api-0", true, map[string]string{"service-name": "api"})}))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -457,30 +437,16 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 	groupSelector := &v1alpha1.PodSelector{
 		ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `.metadata.labels["group"]`},
 	}
-	definition := &v1alpha1.Karta{
-		ObjectMeta: metav1.ObjectMeta{Name: "grouped"},
-		Spec: v1alpha1.KartaSpec{StructureDefinition: v1alpha1.StructureDefinition{
-			RootComponent: v1alpha1.ComponentDefinition{
-				Name:             "grouped",
-				Kind:             &v1alpha1.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Grouped"},
-				StatusDefinition: rootStatusDefinition(),
-			},
-			ChildComponents: []v1alpha1.ComponentDefinition{
-				{Name: "group", OwnerRef: ptr.To("grouped"), InstanceIdPath: ptr.To(".spec.groups | keys[]"), PodSelector: groupSelector},
-				{Name: "worker", OwnerRef: ptr.To("group"), SpecDefinition: podSpecDefinition(".spec.worker"), PodSelector: roleSelector("worker")},
-			},
-		}},
-	}
+	definition := testKarta("grouped", "Grouped",
+		v1alpha1.ComponentDefinition{Name: "group", OwnerRef: ptr.To("grouped"), InstanceIdPath: ptr.To(".spec.groups | keys[]"), PodSelector: groupSelector},
+		podChild("worker", "group"))
 	workload := nestedWorkload()
 	workload["spec"] = map[string]any{
 		"groups": map[string]any{"g1": map[string]any{}, "g2": map[string]any{}},
 		"worker": map[string]any{"containers": []any{map[string]any{"name": "main", "image": "busybox"}}},
 	}
 	definitionJSON := mustMarshalJSON(t, definition)
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, workload))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, workload)
 	labels := func(group string) map[string]string { return map[string]string{"role": "worker", "group": group} }
 	pods := []corev1.Pod{
 		testPod("g1-a", true, labels("g1")),
@@ -491,7 +457,7 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 	}
 
 	attribution, err := AttributePods(context.Background(), definitionJSON,
-		mustMarshalJSON(t, workloadTree), mustMarshalJSON(t, pods))
+		workloadTree, mustMarshalJSON(t, pods))
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
 	}
@@ -510,14 +476,11 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 
 func TestAttributePodsReportsUndecodablePodAndKeepsTheRest(t *testing.T) {
 	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
-	workloadTree, err := BuildTree(context.Background(), definitionJSON, mustMarshalJSON(t, types.NewReactorObject()))
-	if err != nil {
-		t.Fatalf("BuildTree() error = %v", err)
-	}
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
 	good := mustMarshalJSON(t, testPod("api-0", true, map[string]string{"service-name": "api"}))
 	broken := `{"metadata":{"name":"broken-0","namespace":"default"},"spec":{"containers":"not-a-list"}}`
 
-	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, workloadTree),
+	attribution, err := AttributePods(context.Background(), definitionJSON, workloadTree,
 		"["+broken+","+good+"]")
 	if err != nil {
 		t.Fatalf("AttributePods() error = %v", err)
@@ -530,5 +493,76 @@ func TestAttributePodsReportsUndecodablePodAndKeepsTheRest(t *testing.T) {
 		attribution.Unattributed[0].Namespace != "default" ||
 		!strings.Contains(attribution.Unattributed[0].Reason, "decode") {
 		t.Fatalf("expected broken-0 unattributed with a decode reason, got %#v", attribution.Unattributed)
+	}
+}
+
+func TestAttributePodsChecksTheSelectorOfASingleLeaf(t *testing.T) {
+	// InferPodComponent returns the only leaf without evaluating its selector,
+	// so a pod from another app would otherwise be attributed to it.
+	definition := testKarta("solo-leaf", "SoloLeaf", podChild("worker", "solo-leaf"))
+	definitionJSON := mustMarshalJSON(t, definition)
+	workloadTree := buildTreeJSON(t, definitionJSON, nestedWorkload())
+	pods := []corev1.Pod{
+		testPod("worker-0", true, map[string]string{"role": "worker"}),
+		testPod("other-0", true, map[string]string{"role": "other"}),
+		testPod("unlabelled-0", true, nil),
+	}
+
+	attribution, err := AttributePods(context.Background(), definitionJSON,
+		workloadTree, mustMarshalJSON(t, pods))
+	if err != nil {
+		t.Fatalf("AttributePods() error = %v", err)
+	}
+
+	if len(attribution.Pods) != 1 || attribution.Pods[0].Name != "worker-0" {
+		t.Fatalf("expected only worker-0 attributed, got %#v", attribution.Pods)
+	}
+	if len(attribution.Unattributed) != 2 {
+		t.Fatalf("expected the two other pods unattributed, got %#v", attribution.Unattributed)
+	}
+	if worker := rollupByName(t, attribution, "worker"); worker.Total != 1 {
+		t.Errorf("expected worker Total 1, got %d", worker.Total)
+	}
+}
+
+func TestAttributePodsReportsAKeyedComponentWithNoInstances(t *testing.T) {
+	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
+	noInstances := tree.WorkloadTree{Children: []tree.ComponentNode{{Name: "service"}}}
+
+	attribution, err := AttributePods(context.Background(), definitionJSON, mustMarshalJSON(t, noInstances),
+		mustMarshalJSON(t, []corev1.Pod{testPod("api-0", true, map[string]string{"service-name": "api"})}))
+	if err != nil {
+		t.Fatalf("AttributePods() error = %v", err)
+	}
+
+	if len(attribution.Pods) != 0 || len(attribution.Unattributed) != 1 ||
+		!strings.Contains(attribution.Unattributed[0].Reason, "no instance") {
+		t.Fatalf("expected the pod unattributed for lack of an instance, got pods %#v, unattributed %#v",
+			attribution.Pods, attribution.Unattributed)
+	}
+	if service := rollupByName(t, attribution, "service"); service.Total != 0 {
+		t.Errorf("expected service Total 0, got %d", service.Total)
+	}
+}
+
+// deadlineOnlyContext reports a deadline in the past but never sets Err, like a
+// context whose timer has not run because the goroutine never yielded.
+type deadlineOnlyContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlineOnlyContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestAttributePodsStopsWhenTheDeadlinePassedWithoutTheTimerFiring(t *testing.T) {
+	definitionJSON := mustMarshalJSON(t, reactorKartaWithJQSafeSelectors())
+	workloadTree := buildTreeJSON(t, definitionJSON, types.NewReactorObject())
+	ctx := deadlineOnlyContext{Context: context.Background(), deadline: time.Now().Add(-time.Second)}
+
+	_, err := AttributePods(ctx, definitionJSON, workloadTree,
+		mustMarshalJSON(t, []corev1.Pod{testPod("api-0", true, map[string]string{"service-name": "api"})}))
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
 	}
 }

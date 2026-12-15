@@ -103,9 +103,12 @@ export interface Pod {
     namespace?: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
+    [field: string]: unknown;
   };
   status?: {
-    conditions?: { type: string; status: string }[];
+    phase?: string;
+    conditions?: { type: string; status: string; [field: string]: unknown }[];
+    [field: string]: unknown;
   };
   [field: string]: unknown;
 }
@@ -139,9 +142,11 @@ export interface ComponentRollup {
   // Cover the component and all of its descendants.
   Ready: number;
   Total: number;
-  // A pod names the instance of its own component. It counts toward an instance
-  // of a component above it only when that component has an instance selector
-  // that matches the pod.
+  // One entry per instance key, summed across the parent instances: a component
+  // under several parent instances has no separate counts per tree node. A pod
+  // names the instance of its own component. It counts toward an instance of a
+  // component above it only when that component has an instance selector that
+  // matches the pod.
   Instances: InstanceRollup[];
 }
 

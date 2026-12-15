@@ -38,6 +38,8 @@ export async function evaluatePhases(definition: Karta, workload: Workload): Pro
 }
 
 // pods is plain pod JSON. For Headlamp pods, pass pods.map(pod => pod.jsonData).
+// Pods that match no component selector come back as unattributed, so the list
+// may hold pods of other workloads.
 export async function attributePods(
   definition: Karta,
   tree: WorkloadTree,

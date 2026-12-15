@@ -271,6 +271,24 @@ describe('attributePods', () => {
     spy.mockRestore();
   });
 
+  it('accepts pods with a phase and extra nested fields, and never counts a finished pod as ready', async () => {
+    const tree = await buildTree(definition, workload);
+    const finished: Pod = {
+      metadata: { name: 'leader-0', namespace: 'default', labels: { role: 'leader' }, uid: 'u-1' },
+      status: {
+        phase: 'Succeeded',
+        conditions: [{ type: 'Ready', status: 'True', reason: 'PodCompleted' }],
+        podIP: '10.0.0.1',
+      },
+    };
+
+    const result = await attributePods(definition, tree, [finished]);
+
+    expect(result.Pods.map(pod => [pod.Name, pod.Phase, pod.Ready])).toEqual([
+      ['leader-0', 'Succeeded', false],
+    ]);
+  });
+
   it('returns zero counts and empty arrays when there are no pods', async () => {
     const tree = await buildTree(definition, workload);
     const result = await attributePods(definition, tree, []);

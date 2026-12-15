@@ -30,6 +30,16 @@ the definition against a real custom resource and reports what came out.
 go run ./hack/karta-verify --karta ./mydef.yaml --workload ./real-cr.yaml
 ```
 
+The workload's group, version and kind must match the root component's `kind`,
+or the command stops with exit code 1 before extraction and reports the
+expected and actual values, for example:
+
+```text
+error: expected apps/v1 Deployment; got apps/v1 StatefulSet
+```
+
+A workload missing `apiVersion` or `kind` is rejected the same way.
+
 ## Predict first
 
 Run it with `--predict` and it checks the extraction against values written

@@ -112,6 +112,9 @@ func run(ctx context.Context, kartaPath, workloadPath, predictPath, dumpPath str
 		return 1, fmt.Errorf("parse workload: %w", err)
 	}
 	obj := &unstructured.Unstructured{Object: rawObj}
+	if err := checkWorkloadKind(karta, obj); err != nil {
+		return 1, err
+	}
 
 	wt, err := tree.Build(ctx, resource.NewComponentFactoryFromObject(karta, obj))
 	if err != nil {
@@ -347,4 +350,39 @@ func formatList(v []string) string {
 		return "<none>"
 	}
 	return strings.Join(v, ",")
+}
+
+// checkWorkloadKind verifies that the workload's group, version and kind match
+// the definition's root component before any extraction runs.
+func checkWorkloadKind(karta *v1alpha1.Karta, obj *unstructured.Unstructured) error {
+	want := karta.Spec.StructureDefinition.RootComponent.Kind
+	if want == nil {
+		return fmt.Errorf("Karta definition has no root component kind")
+	}
+	got := obj.GroupVersionKind()
+	if got.Group == want.Group && got.Version == want.Version && got.Kind == want.Kind {
+		return nil
+	}
+	return fmt.Errorf("expected %s; got %s",
+		formatGVK(want.Group, want.Version, want.Kind),
+		formatGVK(got.Group, got.Version, got.Kind))
+}
+
+// formatGVK renders a group/version/kind triple, naming missing fields so a
+// workload without type metadata is reported the same way as a wrong one.
+func formatGVK(group, version, kind string) string {
+	gv := version
+	if gv == "" {
+		if group == "" {
+			gv = "<missing apiVersion>"
+		} else {
+			gv = group + "/<missing version>"
+		}
+	} else if group != "" {
+		gv = group + "/" + version
+	}
+	if kind == "" {
+		kind = "<missing kind>"
+	}
+	return gv + " " + kind
 }

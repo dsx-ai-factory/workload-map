@@ -13,12 +13,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/onsi/ginkgo/v2
 - Name: github.com/onsi/ginkgo/v2
-- Version: v2.35.0
+- Version: v2.36.0
 - License: MIT
 
 ### github.com/onsi/gomega
 - Name: github.com/onsi/gomega
-- Version: v1.44.0
+- Version: v1.45.0
 - License: MIT
 
 ### github.com/samber/lo
@@ -38,17 +38,17 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/api
 - Name: k8s.io/api
-- Version: v0.37.3
+- Version: v0.37.4
 - License: Apache-2.0
 
 ### k8s.io/apimachinery
 - Name: k8s.io/apimachinery
-- Version: v0.37.3
+- Version: v0.37.4
 - License: Apache-2.0
 
 ### k8s.io/utils
 - Name: k8s.io/utils
-- Version: v0.0.0-20261203222508-229abab9d2c4
+- Version: v0.0.0-20261209134722-0fdc4ec4e9cd
 - License: Apache-2.0
 
 ### sigs.k8s.io/yaml
@@ -58,7 +58,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/Masterminds/semver/v3
 - Name: github.com/Masterminds/semver/v3
-- Version: v3.4.0
+- Version: v3.5.0
 - License: MIT
 
 ### github.com/fxamacker/cbor/v2
@@ -83,7 +83,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/google/pprof
 - Name: github.com/google/pprof
-- Version: v0.0.0-20260402051712-545e8a4df936
+- Version: v0.0.0-20261207092506-5fc685c84086
 - License: Apache-2.0
 
 ### github.com/itchyny/timefmt-go
@@ -118,12 +118,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/mod
 - Name: golang.org/x/mod
-- Version: v0.42.0
+- Version: v0.43.0
 - License: BSD-3-Clause
 
 ### golang.org/x/net
 - Name: golang.org/x/net
-- Version: v0.63.0
+- Version: v0.64.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sync
@@ -143,7 +143,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/tools
 - Name: golang.org/x/tools
-- Version: v0.52.1-0.20261106145633-d407941a339a
+- Version: v0.53.0
 - License: BSD-3-Clause
 
 ### gopkg.in/inf.v0
@@ -193,12 +193,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/cli-runtime
 - Name: k8s.io/cli-runtime
-- Version: v0.37.3
+- Version: v0.37.4
 - License: Apache-2.0
 
 ### k8s.io/client-go
 - Name: k8s.io/client-go
-- Version: v0.37.3
+- Version: v0.37.4
 - License: Apache-2.0
 
 ### github.com/Azure/go-ansiterm
@@ -243,62 +243,62 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/go-openapi/swag
 - Name: github.com/go-openapi/swag
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/cmdutils
 - Name: github.com/go-openapi/swag/cmdutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/conv
 - Name: github.com/go-openapi/swag/conv
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/fileutils
 - Name: github.com/go-openapi/swag/fileutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/jsonutils
 - Name: github.com/go-openapi/swag/jsonutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/loading
 - Name: github.com/go-openapi/swag/loading
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/mangling
 - Name: github.com/go-openapi/swag/mangling
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/netutils
 - Name: github.com/go-openapi/swag/netutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/pools
 - Name: github.com/go-openapi/swag/pools
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/stringutils
 - Name: github.com/go-openapi/swag/stringutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/typeutils
 - Name: github.com/go-openapi/swag/typeutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/yamlutils
 - Name: github.com/go-openapi/swag/yamlutils
-- Version: v0.28.0
+- Version: v0.27.1
 - License: Apache-2.0
 
 ### github.com/go-viper/mapstructure/v2

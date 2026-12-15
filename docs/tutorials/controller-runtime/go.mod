@@ -3,13 +3,13 @@
 
 module github.com/dsx-ai-factory/workload-map/docs/tutorials/controller-runtime
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/dsx-ai-factory/workload-map/karta/sdk v0.0.0
-	k8s.io/api v0.37.3
-	k8s.io/apimachinery v0.37.3
-	k8s.io/client-go v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
@@ -58,7 +58,7 @@ require (
 	go.uber.org/zap v1.27.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
@@ -72,7 +72,7 @@ require (
 	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad // indirect
-	k8s.io/utils v0.0.0-20261203222508-229abab9d2c4 // indirect
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect

@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+name: Renovate operators
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+    - cron: "0 4 1 1,4,7,10 *"
+  workflow_dispatch:
+    inputs:
+      operator:
+        description: Operator group to update, or all
+        type: string
+        default: all
+      base-branch:
+        description: Base branch for fork validation; upstream always uses main
+        type: string
+        default: main
+  workflow_call:
+    inputs:
+      operator:
+        type: string
+        default: all
+      base-branch:
+        type: string
+        default: main
+    secrets:
+      RENOVATE_APP_CLIENT_ID:
+        required: false
+      RENOVATE_APP_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Select operator groups
+    if: github.event_name != 'schedule' || github.repository == 'dsx-ai-factory/workload-map'
+    runs-on: ubuntu-latest
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      base: ${{ steps.plan.outputs.base }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - name: Validate base branch
+        env:
+          BASE: ${{ inputs.base-branch || 'main' }}
+        run: |
+          set -euo pipefail
+          git check-ref-format --branch "$BASE"
+          if [ "$GITHUB_REPOSITORY" = dsx-ai-factory/workload-map ]; then
+            test "$BASE" = main
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.repository == 'dsx-ai-factory/workload-map' && github.sha || inputs.base-branch || 'main' }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: hack/operator-updates/go.mod
+          cache: false
+
+      - name: Select groups and source commit
+        id: plan
+        env:
+          GROUP: ${{ inputs.operator || 'all' }}
+          BASE: ${{ inputs.base-branch || 'main' }}
+        run: |
+          set -euo pipefail
+          groups=$(go -C hack/operator-updates run . matrix "$GROUP")
+          {
+            echo "groups=$groups"
+            echo "base=$BASE"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  update:
+    name: Update and record ${{ matrix.operator }}
+    needs: plan
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      statuses: write
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        operator: ${{ fromJSON(needs.plan.outputs.groups) }}
+    concurrency:
+      group: renovate-operator-${{ matrix.operator }}-${{ needs.plan.outputs.base }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/renovate-operator.yaml
+    with:
+      operator: ${{ matrix.operator }}
+      base: ${{ needs.plan.outputs.base }}
+      sha: ${{ needs.plan.outputs.sha }}
+    secrets:
+      RENOVATE_APP_CLIENT_ID: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
+      RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}

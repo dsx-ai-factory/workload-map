@@ -11,10 +11,19 @@ import {
   STATUS_UNAVAILABLE_LABEL,
   statusItems,
   statusSeverity,
+  UNDEFINED_PHASE_TOOLTIP,
   worstPhaseSeverity,
 } from './phases';
 
 describe('the phase table', () => {
+  it('gives each of the nine phases a hue of its own', () => {
+    const colors = phaseItems(KARTA_PHASES).map(item => item.color);
+
+    expect(colors).toHaveLength(9);
+    expect(colors.every(color => color !== undefined)).toBe(true);
+    expect(new Set(colors).size).toBe(9);
+  });
+
   it('lists the nine phases worst first, each in its status bucket', () => {
     expect(phaseItems(KARTA_PHASES).map(item => [item.label, item.status])).toEqual([
       ['Failed', 'error'],
@@ -84,19 +93,44 @@ describe('phaseItems', () => {
     ]);
   });
 
-  it('maps phases onto status buckets', () => {
+  it('maps phases onto status buckets and hues', () => {
     expect(phaseItems(['Failed', 'Degraded', 'Running', 'Completed'])).toEqual([
-      { label: 'Failed', status: 'error' },
-      { label: 'Degraded', status: 'warning' },
-      { label: 'Running', status: 'success' },
-      { label: 'Completed', status: '' },
+      { label: 'Failed', status: 'error', color: 'red' },
+      { label: 'Degraded', status: 'warning', color: 'orange' },
+      { label: 'Running', status: 'success', color: 'green' },
+      { label: 'Completed', status: '', color: 'blueGrey' },
     ]);
   });
 
   it('keeps an unrecognized phase, last and neutral', () => {
     expect(phaseItems(['SomeFuturePhase', 'Running'])).toEqual([
-      { label: 'Running', status: 'success' },
-      { label: 'SomeFuturePhase', status: '' },
+      { label: 'Running', status: 'success', color: 'green' },
+      { label: 'SomeFuturePhase', status: '', color: 'grey' },
+    ]);
+  });
+
+  it('explains Undefined, and points it at the definition when one is given', () => {
+    const definition = { cluster: 'local', name: 'pytorchjob' };
+
+    expect(phaseItems(['Undefined'])).toEqual([
+      { label: 'Undefined', status: '', color: 'grey', tooltip: UNDEFINED_PHASE_TOOLTIP },
+    ]);
+    expect(phaseItems(['Undefined'], definition)[0]).toMatchObject({ definition });
+  });
+
+  it('gives no other phase a tooltip or a definition', () => {
+    const items = phaseItems(['Running', 'Degraded'], { cluster: 'local', name: 'pytorchjob' });
+
+    expect(items.some(item => item.tooltip !== undefined || item.definition !== undefined)).toBe(
+      false
+    );
+  });
+
+  it('keeps Undefined last among the phases it is shown with', () => {
+    expect(phaseItems(['Undefined', 'Running', 'Degraded']).map(item => item.label)).toEqual([
+      'Degraded',
+      'Running',
+      'Undefined',
     ]);
   });
 });

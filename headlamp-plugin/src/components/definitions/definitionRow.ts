@@ -6,9 +6,9 @@ import {
   type DefinitionStatus,
   type ListedDefinition,
   namedRootKind,
-} from '../../lib/karta/definitions';
+} from '../../k8s/definitions';
 import type { GroupVersionKind } from '../../lib/karta/karta.types';
-import { type ReadyCondition, readyCondition } from '../../lib/karta/readyCondition';
+import { type ReadyCondition, readyCondition } from '../../status/readyCondition';
 
 // Not a column: the Instances column reads it. Until the cluster's own
 // definitions have arrived it is not final, because a catalog definition only

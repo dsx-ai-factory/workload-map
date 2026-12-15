@@ -21,8 +21,8 @@ import {
 } from '@xyflow/react';
 import { useEffect, useMemo } from 'react';
 import type { WorkloadTree } from '../../lib/karta/karta.types';
-import { buildWorkloadMap, type WorkloadMapRoot } from '../../lib/karta/workloadMap';
-import { layoutWorkloadMap } from '../../lib/karta/workloadMapLayout';
+import { buildWorkloadMap, type WorkloadMapRoot } from '../../workloadMap/workloadMap';
+import { layoutWorkloadMap } from '../../workloadMap/workloadMapLayout';
 import { accentColor, type MapFlowNode, MapNode } from './MapNode';
 
 const MAP_HEIGHT = 480;

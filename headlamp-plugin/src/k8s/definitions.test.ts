@@ -7,9 +7,9 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   K8s: { crd: { makeCustomResourceClass: vi.fn(() => ({ useList: vi.fn() })) } },
 }));
 
+import type { Karta } from '../lib/karta/karta.types';
 import { listDefinitions, mergeDefinitions, namedRootKind } from './definitions';
 import { gvkKey } from './gvkKey';
-import type { Karta } from './karta.types';
 
 function karta(
   name: string,

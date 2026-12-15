@@ -25,12 +25,12 @@ GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate renovate-sync
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release hack/renovate \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -43,14 +43,14 @@ HELM_CHART_VERSION ?= 0.0.1
 #   make lint GOLANGCI_LINT_VERSION=v2.15.0
 # The "# renovate:" comments let Renovate bump the version on the next line.
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-GOLANGCI_LINT_VERSION       ?= v2.15.0
+GOLANGCI_LINT_VERSION       ?= v2.16.0
 # renovate: datasource=go depName=sigs.k8s.io/controller-tools
 CONTROLLER_TOOLS_VERSION    ?= v0.23.0
 # renovate: datasource=go depName=go.elastic.co/go-licence-detector
 GO_LICENCE_DETECTOR_VERSION ?= v0.11.1
 ENVTEST_VERSION             ?= release-0.23
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser/v2
-GORELEASER_VERSION          ?= v2.20.4
+GORELEASER_VERSION          ?= v2.20.6
 PROMTOOL_VERSION            ?= v3.5.0
 # Kubernetes control-plane (apiserver, etcd, kubectl) version envtest downloads.
 ENVTEST_K8S_VERSION         ?= 1.31.0
@@ -278,9 +278,7 @@ fmt-operator-updates: ## Format the operator update checker
 .PHONY: fmt-check-operator-updates
 fmt-check-operator-updates: ## Check operator update checker formatting
 	@set -e; \
-	cd hack/operator-updates; \
-	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
-	unformatted="$$(gofmt -l $$dirs)"; \
+	unformatted="$$(gofmt -l hack/operator-updates)"; \
 	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
 
 .PHONY: vet-operator-updates
@@ -301,7 +299,7 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 	cd hack/operator-updates && go mod verify
 
 .PHONY: check-operator-updates
-check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
+check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-e2e-updates ## Full operator update checker presubmit
 
 ##@ PR issue gate (nested module)
 
@@ -336,6 +334,40 @@ modules-check-pr-issue-gate: ## Verify PR issue gate module metadata
 
 .PHONY: check-pr-issue-gate
 check-pr-issue-gate: fmt-check-pr-issue-gate vet-pr-issue-gate lint-pr-issue-gate modules-check-pr-issue-gate test-pr-issue-gate ## Full PR issue gate presubmit
+
+##@ Renovate module synchronizer (nested module)
+
+.PHONY: fmt-renovate-sync
+fmt-renovate-sync: ## Format the Renovate module synchronizer tests
+	cd hack/renovate && go fmt ./...
+
+.PHONY: fmt-check-renovate-sync
+fmt-check-renovate-sync: ## Check Renovate module synchronizer formatting
+	@set -e; \
+	cd hack/renovate; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-renovate-sync
+vet-renovate-sync: ## Vet the Renovate module synchronizer tests
+	cd hack/renovate && go vet ./...
+
+.PHONY: lint-renovate-sync
+lint-renovate-sync: golangci-lint ## Lint the Renovate module synchronizer tests
+	cd hack/renovate && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-renovate-sync
+test-renovate-sync: ## Test the Renovate module synchronizer offline
+	cd hack/renovate && go test ./...
+
+.PHONY: modules-check-renovate-sync
+modules-check-renovate-sync: ## Verify Renovate module synchronizer module metadata
+	cd hack/renovate && go mod tidy -diff
+	cd hack/renovate && go mod verify
+
+.PHONY: check-renovate-sync
+check-renovate-sync: fmt-check-renovate-sync vet-renovate-sync lint-renovate-sync modules-check-renovate-sync test-renovate-sync ## Full Renovate module synchronizer presubmit
 
 ##@ CLI
 
@@ -804,6 +836,8 @@ E2E_KUBECONFIG := KUBECONFIG=$(HOME)/.kube/kind-$(CLUSTER_NAME).kubeconfig
 endif
 # Overall go-test timeout for the online suite; override for a quick subset, e.g. E2E_TIMEOUT=10m.
 E2E_TIMEOUT ?= 30m
+# Ginkgo writes both reports for automated operator updates.
+E2E_REPORT_DIR ?=
 
 # Select cases by operator with the same WORKLOADS list as e2e-up: record-e2e WORKLOADS="batch-job"
 # records just the batch-job case (a comma is OR in ginkgo label filters). E2E_LABELS overrides it
@@ -873,7 +907,10 @@ build-operator-updates: $(LOCALBIN) ## Build the operator update checker into bi
 	cd hack/operator-updates && go build -o "$(abspath $(LOCALBIN))/operator-updates" .
 
 .PHONY: test-e2e-updates
-test-e2e-updates: test-operator-updates ## Test operator update detection offline (also covered by make check)
+test-e2e-updates: test-operator-updates ## Test operator updates and recording automation offline
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Operator update tests require Python 3.10 or newer." >&2; exit 1; }
+	cd test/e2e && go test -count=1 ../../hack/operator-updates/recording_audit_test.go
+	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 
 .PHONY: e2e-down
 e2e-down: ## Tear down the e2e cluster (set CLUSTER_NAME for a named one)
@@ -886,7 +923,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS),-args $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_REPORT_DIR),-args $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)

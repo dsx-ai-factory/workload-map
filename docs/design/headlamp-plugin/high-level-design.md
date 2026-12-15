@@ -235,7 +235,7 @@ N/A — the plugin reads only Kubernetes resource metadata through the user's ow
 
 | Failure scenario                      | Behavior                                                                 |
 | ------------------------------------- | ------------------------------------------------------------------------ |
-| WASM engine fails to load             | Tree views show an error state; workload table phases show "unavailable" |
+| WASM engine fails to load             | Pages show a full-page engine error with the cause and a Retry button    |
 | `metrics.k8s.io` absent               | Vitals usage tiles show "n/a" — never 0                                  |
 | Workload CRD not installed in cluster | Instances column shows an info icon with tooltip                         |
 | RBAC blocks a workload kind           | A dash with a tooltip (informational), distinct from zero                |

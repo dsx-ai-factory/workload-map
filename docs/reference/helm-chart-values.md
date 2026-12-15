@@ -13,8 +13,9 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | Value | Default | Description |
 | --- | --- | --- |
 | `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode: `off`, `on`, or `only`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
-| `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. The operator and the job use it only when `affinity` is empty. The exporter uses it only when `exporter.affinity` is empty. A parent chart that embeds this chart can set it once for all of its components. |
-| `global.tolerations` | `[]` | The tolerations for the same pods. The operator and the job use them only when `tolerations` is empty. The exporter uses them only when `exporter.tolerations` is empty. |
+| `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use it when `affinity` is empty, and the exporter uses it when `exporter.affinity` is empty. |
+| `global.tolerations` | `[]` | The tolerations for the same pods. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use them when `tolerations` is empty, and the exporter uses them when `exporter.tolerations` is empty. |
+| `inheritGlobalScheduling` | `false` | Set it to `true` to use `global.affinity` and `global.tolerations`. A parent chart that embeds this chart can then set them once for all of its components. |
 | `operator.enabled` | `true` | Set it to `false` to skip the Karta Operator workload. The webhook resources also depend on it. |
 | `fullnameOverride` | `""` | Overrides the names of the resources. You rarely need it. |
 | `replicaCount` | `1` | The number of Karta Operator replicas. Keep it at `1` unless `leaderElection.enabled` is `true`. Without leader election, multiple replicas would reconcile concurrently, and the chart fails to render if you set a value above `1` without leader election. |
@@ -45,8 +46,8 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | `securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and `drop: [ALL]` capabilities | The security context of the Karta Operator container. |
 | `resources` | Requests of `50m` CPU and `64Mi` memory. Limits of `200m` CPU and `2Gi` memory. | The resource requests and limits of the Karta Operator container. |
 | `nodeSelector` | `{}` | The node selector of the pod. |
-| `tolerations` | `[]` | The tolerations of the pod and of the CRD upgrader job. When empty, they use `global.tolerations`. |
-| `affinity` | `{}` | The affinity rules of the pod and of the CRD upgrader job. When empty, they use `global.affinity`. |
+| `tolerations` | `[]` | The tolerations of the pod and of the CRD upgrader job. When empty and `inheritGlobalScheduling` is `true`, they use `global.tolerations`. |
+| `affinity` | `{}` | The affinity rules of the pod and of the CRD upgrader job. When empty and `inheritGlobalScheduling` is `true`, they use `global.affinity`. |
 
 ## Webhook
 

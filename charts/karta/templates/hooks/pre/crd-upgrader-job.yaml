@@ -66,11 +66,11 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity | default (.Values.global).affinity }}
+      {{- with .Values.affinity | default (and .Values.inheritGlobalScheduling (.Values.global).affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations | default (.Values.global).tolerations }}
+      {{- with .Values.tolerations | default (and .Values.inheritGlobalScheduling (.Values.global).tolerations) }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}

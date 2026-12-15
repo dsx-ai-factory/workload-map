@@ -82,7 +82,7 @@ func chartPodSpecs(t *testing.T, values []byte, extra ...string) map[string]core
 	return specs
 }
 
-func TestChartSchedulingFallsBackToGlobalValues(t *testing.T) {
+func TestChartSchedulingInheritsGlobalValuesOnOptIn(t *testing.T) {
 	system := schedulingPools{tolerations: "system", affinity: "system"}
 	operatorPool := schedulingPools{tolerations: "operator", affinity: "operator"}
 	exporterPool := schedulingPools{tolerations: "exporter", affinity: "exporter"}
@@ -91,6 +91,7 @@ func TestChartSchedulingFallsBackToGlobalValues(t *testing.T) {
 	for _, tc := range []struct {
 		name                       string
 		global, operator, exporter schedulingPools
+		inherit                    bool
 		extra                      []string
 		want                       map[string]schedulingPools
 	}{
@@ -99,12 +100,14 @@ func TestChartSchedulingFallsBackToGlobalValues(t *testing.T) {
 			want: map[string]schedulingPools{"operator": none, "exporter": none, "crd-upgrader": none},
 		},
 		{
-			name:   "global values reach the operator, the exporter, and the hook",
-			global: system,
-			want:   map[string]schedulingPools{"operator": system, "exporter": system, "crd-upgrader": system},
+			name:    "global values reach the operator, the exporter, and the hook",
+			inherit: true,
+			global:  system,
+			want:    map[string]schedulingPools{"operator": system, "exporter": system, "crd-upgrader": system},
 		},
 		{
 			name:     "local values win over global",
+			inherit:  true,
 			global:   system,
 			operator: operatorPool,
 			exporter: exporterPool,
@@ -112,12 +115,14 @@ func TestChartSchedulingFallsBackToGlobalValues(t *testing.T) {
 		},
 		{
 			name:     "a workload without a local value falls back on its own",
+			inherit:  true,
 			global:   system,
 			exporter: exporterPool,
 			want:     map[string]schedulingPools{"operator": system, "exporter": exporterPool, "crd-upgrader": system},
 		},
 		{
 			name:     "tolerations and affinity fall back independently",
+			inherit:  true,
 			global:   schedulingPools{tolerations: "system"},
 			operator: schedulingPools{affinity: "operator"},
 			want: map[string]schedulingPools{
@@ -127,20 +132,35 @@ func TestChartSchedulingFallsBackToGlobalValues(t *testing.T) {
 			},
 		},
 		{
+			name:   "global values are ignored without the opt-in",
+			global: system,
+			want:   map[string]schedulingPools{"operator": none, "exporter": none, "crd-upgrader": none},
+		},
+		{
+			name:     "local values apply without the opt-in",
+			global:   system,
+			exporter: exporterPool,
+			want:     map[string]schedulingPools{"operator": none, "exporter": exporterPool, "crd-upgrader": none},
+		},
+		{
 			name:     "operator values do not reach the exporter",
 			operator: operatorPool,
 			want:     map[string]schedulingPools{"operator": operatorPool, "exporter": none, "crd-upgrader": operatorPool},
 		},
 		{
-			name:   "the hook falls back when the operator is disabled",
-			global: system,
-			extra:  []string{"--set", "operator.enabled=false"},
-			want:   map[string]schedulingPools{"exporter": system, "crd-upgrader": system},
+			name:    "the hook falls back when the operator is disabled",
+			inherit: true,
+			global:  system,
+			extra:   []string{"--set", "operator.enabled=false"},
+			want:    map[string]schedulingPools{"exporter": system, "crd-upgrader": system},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := tc.operator.values()
 			values["global"] = tc.global.values()
+			if tc.inherit {
+				values["inheritGlobalScheduling"] = true
+			}
 			values["exporter"] = tc.exporter.values()
 			raw, err := sigsyaml.Marshal(values)
 			if err != nil {

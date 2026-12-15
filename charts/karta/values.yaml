@@ -8,10 +8,14 @@ global:
   # Go FIPS 140-3 runtime mode: off, on, or only. See docs/configuration/karta-operator/run-in-fips-mode.md.
   fipsMode: "off"
   # Scheduling shared by the operator, the CRD upgrader hook, and the exporter.
-  # Each workload uses it only when its own tolerations or affinity are empty,
-  # so a parent chart can set these once for all of its components.
+  # Ignored unless inheritGlobalScheduling is true.
   affinity: {}
   tolerations: []
+
+# Set true to let the operator, the CRD upgrader hook, and the exporter use
+# global.affinity and global.tolerations when their own values are empty. It is
+# off by default because a parent chart may set those for other components.
+inheritGlobalScheduling: false
 
 # Set false to skip the operator workload.
 operator:

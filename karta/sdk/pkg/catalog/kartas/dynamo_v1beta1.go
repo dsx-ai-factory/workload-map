@@ -25,7 +25,11 @@ const (
 		`else "main" end`
 
 	dynamoV1beta1ComponentID = `.metadata.labels["nvidia.com/dynamo-component"]`
-	dynamoV1beta1ReplicaKey  = `.metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"]`
+
+	// A DisaggregatedSet rollout runs one LeaderWorkerSet per revision side by side, and each
+	// numbers its groups from 0, so group-index repeats across revisions. LeaderWorkerSet
+	// sets group-key to a hash unique to each group.
+	dynamoV1beta1ReplicaKey = `.metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"]`
 
 	// The controller writes state=failed for any reconcile error and clears it on the next
 	// good reconcile, so failed reads Degraded. These Ready reasons mark a stored

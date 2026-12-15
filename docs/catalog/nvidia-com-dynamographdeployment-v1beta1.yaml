@@ -74,7 +74,7 @@ spec:
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
           replicaSelector:
-            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"]
+            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"]
       - name: worker
         ownerRef: dynamographdeployment
         specDefinition:
@@ -90,7 +90,7 @@ spec:
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
           replicaSelector:
-            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"]
+            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"]
     additionalChildKinds:
       - group: nvidia.com
         version: v1beta1
@@ -137,9 +137,9 @@ spec:
               groupByKeyPaths:
                 - .metadata.labels["nvidia.com/dynamo-graph-deployment-name"]
                 - .metadata.labels["nvidia.com/dynamo-component"]
-                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"] // "0"
+                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"] // "0"
             - componentName: worker
               groupByKeyPaths:
                 - .metadata.labels["nvidia.com/dynamo-graph-deployment-name"]
                 - .metadata.labels["nvidia.com/dynamo-component"]
-                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-index"] // "0"
+                - .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"] // "0"

@@ -91,3 +91,64 @@ export interface WorkloadTree {
   Status: WorkloadStatus | null;
   Children: ComponentNode[];
 }
+
+// The part of a pod the engine reads. Selectors are jq paths evaluated against
+// the whole object, so any other field may matter and is kept. This is the plain
+// Kubernetes JSON. A Headlamp KubeObject is not: pass its jsonData.
+export interface Pod {
+  apiVersion?: string;
+  kind?: string;
+  metadata: {
+    name: string;
+    namespace?: string;
+    labels?: Record<string, string>;
+    annotations?: Record<string, string>;
+  };
+  status?: {
+    conditions?: { type: string; status: string }[];
+  };
+  [field: string]: unknown;
+}
+
+export interface AttributedPod {
+  Name: string;
+  Namespace: string;
+  Component: string;
+  // Null for a component with a single instance.
+  InstanceKey: string | null;
+  Phase: string;
+  // False for a Succeeded or Failed pod, whose Ready condition can be stale.
+  Ready: boolean;
+}
+
+export interface UnattributedPod {
+  Name: string;
+  Namespace: string;
+  Reason: string;
+}
+
+// Pods attributed directly to one instance of a component.
+export interface InstanceRollup {
+  InstanceKey: string | null;
+  Ready: number;
+  Total: number;
+}
+
+export interface ComponentRollup {
+  Name: string;
+  // Cover the component and all of its descendants.
+  Ready: number;
+  Total: number;
+  // A pod names the instance of its own component. It counts toward an instance
+  // of a component above it only when that component has an instance selector
+  // that matches the pod.
+  Instances: InstanceRollup[];
+}
+
+export interface PodAttribution {
+  Pods: AttributedPod[];
+  Unattributed: UnattributedPod[];
+  // The root component first, then one entry per tree component in tree order,
+  // including components with no pods. The root counts every pod.
+  Components: ComponentRollup[];
+}

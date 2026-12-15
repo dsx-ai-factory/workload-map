@@ -4,14 +4,20 @@
 export { getKartaWasm } from './karta';
 export type { Envelope, KartaWasm } from './karta';
 
-export { buildTree, evaluatePhases, listCatalog } from './kartaUtil';
+export { attributePods, buildTree, evaluatePhases, listCatalog } from './kartaUtil';
 
 export type {
+  AttributedPod,
   ComponentNode,
+  ComponentRollup,
   GroupVersionKind,
   InstanceNode,
+  InstanceRollup,
   Karta,
+  Pod,
+  PodAttribution,
   Scale,
+  UnattributedPod,
   Workload,
   WorkloadStatus,
   WorkloadTree,

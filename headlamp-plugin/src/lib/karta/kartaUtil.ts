@@ -2,7 +2,14 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Envelope, getKartaWasm } from './karta';
-import { Karta, Workload, WorkloadTree } from './karta.types';
+import {
+  ComponentNode,
+  Karta,
+  Pod,
+  PodAttribution,
+  Workload,
+  WorkloadTree,
+} from './karta.types';
 
 function unwrap<T>(envelope: Envelope, fallback: T): T {
   if (envelope.error !== null) {
@@ -28,6 +35,35 @@ export async function buildTree(definition: Karta, workload: Workload): Promise<
 export async function evaluatePhases(definition: Karta, workload: Workload): Promise<string[]> {
   const tree = await buildTree(definition, workload);
   return tree.Status?.Phases ?? [];
+}
+
+// pods is plain pod JSON. For Headlamp pods, pass pods.map(pod => pod.jsonData).
+export async function attributePods(
+  definition: Karta,
+  tree: WorkloadTree,
+  pods: Pod[]
+): Promise<PodAttribution> {
+  const karta = await getKartaWasm();
+
+  // The engine reads only component names, instance keys and the hierarchy.
+  // The extracted pod specs would be serialized and parsed again on every pod update.
+  const slim = (nodes: ComponentNode[]): unknown[] =>
+    nodes.map(node => ({
+      Name: node.Name,
+      Instances: node.Instances.map(instance => ({
+        InstanceKey: instance.InstanceKey,
+        Children: slim(instance.Children),
+      })),
+    }));
+
+  return unwrap(
+    karta.attributePods(
+      JSON.stringify(definition),
+      JSON.stringify({ Children: slim(tree.Children) }),
+      JSON.stringify(pods)
+    ),
+    { Pods: [], Unattributed: [], Components: [] }
+  );
 }
 
 export async function listCatalog(): Promise<Karta[]> {

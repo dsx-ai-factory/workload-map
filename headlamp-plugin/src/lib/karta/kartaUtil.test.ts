@@ -14,8 +14,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 const { getKartaWasm } = vi.hoisted(() => ({ getKartaWasm: vi.fn() }));
 vi.mock('./karta', () => ({ getKartaWasm }));
 
-import type { Karta, Workload } from './karta.types';
-import { buildTree, evaluatePhases, listCatalog } from './kartaUtil';
+import type { Karta, Pod, Workload } from './karta.types';
+import { attributePods, buildTree, evaluatePhases, listCatalog } from './kartaUtil';
 
 const KARTA_WASM_DIR = path.resolve(__dirname, '../../../../karta-wasm');
 const WASM_PATH = path.join(KARTA_WASM_DIR, 'karta.wasm');
@@ -43,6 +43,15 @@ beforeAll(async () => {
   const go = new GoRuntime();
   const { instance } = await WebAssembly.instantiate(readFileSync(WASM_PATH), go.importObject);
   go.run(instance);
+
+  const exported = globals.karta as Record<string, unknown> | undefined;
+  for (const name of ['buildTree', 'attributePods', 'listCatalog']) {
+    if (typeof exported?.[name] !== 'function') {
+      throw new Error(
+        `${WASM_PATH} does not export ${name}. It is stale. Run "make karta-wasm" from the repo root.`,
+      );
+    }
+  }
 
   getKartaWasm.mockResolvedValue(globals.karta);
 }, 20_000);
@@ -103,5 +112,181 @@ describe('against the built-in Pod definition', () => {
     it('rejects with the real Go error for an invalid definition', async () => {
       await expect(evaluatePhases({} as Karta, podFixture('Running'))).rejects.toThrow();
     });
+  });
+});
+
+describe('attributePods', () => {
+  function podNamed(name: string, ready: boolean, labels: Record<string, string>): Pod {
+    return {
+      metadata: { name, namespace: 'default', labels },
+      status: { conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] },
+    };
+  }
+
+  // Two components told apart by a pod label, so no instance selector is needed.
+  const definition = {
+    apiVersion: 'run.ai/v1alpha1',
+    kind: 'Karta',
+    metadata: { name: 'duo' },
+    spec: {
+      structureDefinition: {
+        rootComponent: {
+          name: 'duo',
+          kind: { group: 'example.com', version: 'v1', kind: 'Duo' },
+          statusDefinition: {
+            phaseDefinition: { path: '.status.phase' },
+            statusMappings: { running: [{ byPhase: 'running' }] },
+          },
+        },
+        childComponents: [
+          {
+            name: 'leader',
+            ownerRef: 'duo',
+            specDefinition: { podSpecPath: '.spec.leader' },
+            podSelector: {
+              componentTypeSelector: { keyPath: '.metadata.labels["role"]', value: 'leader' },
+            },
+          },
+          {
+            name: 'worker',
+            ownerRef: 'duo',
+            specDefinition: { podSpecPath: '.spec.worker' },
+            podSelector: {
+              componentTypeSelector: { keyPath: '.metadata.labels["role"]', value: 'worker' },
+            },
+          },
+        ],
+      },
+    },
+  } as unknown as Karta;
+
+  const workload: Workload = {
+    apiVersion: 'example.com/v1',
+    kind: 'Duo',
+    metadata: { name: 'duo-1', namespace: 'default' },
+    spec: {
+      leader: { containers: [{ name: 'main', image: 'busybox' }] },
+      worker: { containers: [{ name: 'main', image: 'busybox' }] },
+    },
+  };
+
+  it('maps pods to components and counts the ready ones', async () => {
+    const tree = await buildTree(definition, workload);
+    const result = await attributePods(definition, tree, [
+      podNamed('leader-0', true, { role: 'leader' }),
+      podNamed('worker-0', true, { role: 'worker' }),
+      podNamed('worker-1', false, { role: 'worker' }),
+      podNamed('stray', true, { role: 'sidecar' }),
+    ]);
+
+    expect(result.Pods.map(pod => [pod.Name, pod.Component, pod.InstanceKey, pod.Ready])).toEqual([
+      ['leader-0', 'leader', null, true],
+      ['worker-0', 'worker', null, true],
+      ['worker-1', 'worker', null, false],
+    ]);
+    expect(result.Unattributed.map(pod => pod.Name)).toEqual(['stray']);
+    expect(result.Unattributed[0].Reason).not.toBe('');
+    expect(result.Components.map(c => [c.Name, c.Ready, c.Total])).toEqual([
+      ['duo', 2, 3],
+      ['leader', 1, 1],
+      ['worker', 1, 2],
+    ]);
+    expect(result.Components[2].Instances).toEqual([{ InstanceKey: null, Ready: 1, Total: 2 }]);
+  });
+
+  it('carries string instance keys across the boundary', async () => {
+    const keyed = {
+      apiVersion: 'run.ai/v1alpha1',
+      kind: 'Karta',
+      metadata: { name: 'keyed' },
+      spec: {
+        structureDefinition: {
+          rootComponent: {
+            name: 'keyed',
+            kind: { group: 'example.com', version: 'v1', kind: 'Keyed' },
+            statusDefinition: {
+              phaseDefinition: { path: '.status.phase' },
+              statusMappings: { running: [{ byPhase: 'running' }] },
+            },
+          },
+          childComponents: [
+            {
+              name: 'service',
+              ownerRef: 'keyed',
+              instanceIdPath: '.spec.services | to_entries[] | .key',
+              specDefinition: { podSpecPath: '.spec.services | .[] | .podSpec' },
+              podSelector: {
+                componentTypeSelector: { keyPath: '.metadata.labels["svc"]' },
+                componentInstanceSelector: { idPath: '.metadata.labels["svc"]' },
+              },
+            },
+          ],
+        },
+      },
+    } as unknown as Karta;
+    const podSpec = { containers: [{ name: 'main', image: 'busybox' }] };
+    const keyedWorkload: Workload = {
+      apiVersion: 'example.com/v1',
+      kind: 'Keyed',
+      metadata: { name: 'keyed-1', namespace: 'default' },
+      spec: { services: { api: { podSpec }, worker: { podSpec } } },
+    };
+
+    const tree = await buildTree(keyed, keyedWorkload);
+    const result = await attributePods(keyed, tree, [
+      podNamed('api-0', true, { svc: 'api' }),
+      podNamed('worker-0', false, { svc: 'worker' }),
+      podNamed('other-0', true, { svc: 'other' }),
+    ]);
+
+    expect(result.Pods.map(pod => [pod.Name, pod.InstanceKey, pod.Ready])).toEqual([
+      ['api-0', 'api', true],
+      ['worker-0', 'worker', false],
+    ]);
+    expect(result.Unattributed.map(pod => pod.Name)).toEqual(['other-0']);
+    const service = result.Components.find(c => c.Name === 'service');
+    expect(service?.Instances).toEqual([
+      { InstanceKey: 'api', Ready: 1, Total: 1 },
+      { InstanceKey: 'worker', Ready: 0, Total: 1 },
+    ]);
+  });
+
+  it('sends only the parts of the tree the engine reads, not the extracted pod specs', async () => {
+    const tree = await buildTree(definition, workload);
+    expect(JSON.stringify(tree)).toContain('ExtractedInstance');
+    const karta = (globalThis as unknown as { karta: { attributePods: (...args: string[]) => unknown } })
+      .karta;
+    const spy = vi.spyOn(karta, 'attributePods');
+
+    const result = await attributePods(definition, tree, [podNamed('leader-0', true, { role: 'leader' })]);
+
+    const sentTree = spy.mock.calls[0][1] as string;
+    expect(sentTree).not.toContain('ExtractedInstance');
+    expect(sentTree).toContain('"Name":"leader"');
+    expect(result.Components.map(c => [c.Name, c.Total])).toEqual([
+      ['duo', 1],
+      ['leader', 1],
+      ['worker', 0],
+    ]);
+    spy.mockRestore();
+  });
+
+  it('returns zero counts and empty arrays when there are no pods', async () => {
+    const tree = await buildTree(definition, workload);
+    const result = await attributePods(definition, tree, []);
+
+    expect(result.Pods).toEqual([]);
+    expect(result.Unattributed).toEqual([]);
+    expect(result.Components.map(c => [c.Name, c.Ready, c.Total])).toEqual([
+      ['duo', 0, 0],
+      ['leader', 0, 0],
+      ['worker', 0, 0],
+    ]);
+  });
+
+  it('rejects with the real Go error for an invalid definition', async () => {
+    await expect(
+      attributePods({} as Karta, { Status: null, Children: [] }, [])
+    ).rejects.toThrow(/invalid karta/);
   });
 });

@@ -80,9 +80,12 @@ type InstanceRollup struct {
 // component has several, using the pod selectors of the definition. The tree
 // supplies the component hierarchy and the known instance keys. A pod that
 // matches no component selector, or no instance, is reported as unattributed
-// instead of failing the call. The caller must pass only the pods of the
-// workload: a definition without a pod selector gives every pod to its single
-// pod-owning component, so a pod of another workload is counted.
+// instead of failing the call. The engine does not decide which workload a pod
+// belongs to, so the caller must pass only the pods of the workload: a
+// definition without a pod selector gives every pod to its single pod-owning
+// component, so a pod of another workload is counted. The TypeScript
+// attributePods narrows the pods first, by climbing each pod's controller
+// owner chain to the workload, as the CLI does.
 func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON string) (*PodAttribution, error) {
 	definition, err := DecodeDefinition(definitionJSON)
 	if err != nil {

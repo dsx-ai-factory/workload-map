@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 const { getKartaWasm } = vi.hoisted(() => ({ getKartaWasm: vi.fn() }));
 vi.mock('./karta', () => ({ getKartaWasm }));
 
-import type { Karta, Pod, Workload, WorkloadTree } from './karta.types';
+import type { Karta, Owner, Pod, Workload, WorkloadTree } from './karta.types';
 import { attributePods, buildTree, evaluatePhases, listCatalog } from './kartaUtil';
 
 const KARTA_WASM_DIR = path.resolve(__dirname, '../../../../karta-wasm');
@@ -183,7 +183,8 @@ describe('attributePods', () => {
         podNamed('worker-1', false, { role: 'worker' }),
         podNamed('stray', true, { role: 'sidecar' }),
       ],
-      workload
+      workload,
+      []
     );
 
     expect(result.Pods.map(pod => [pod.Name, pod.Component, pod.InstanceKey, pod.Ready])).toEqual([
@@ -249,7 +250,8 @@ describe('attributePods', () => {
         podNamed('worker-0', false, { svc: 'worker' }),
         podNamed('other-0', true, { svc: 'other' }),
       ],
-      keyedWorkload
+      keyedWorkload,
+      []
     );
 
     expect(result.Pods.map(pod => [pod.Name, pod.InstanceKey, pod.Ready])).toEqual([
@@ -276,7 +278,8 @@ describe('attributePods', () => {
       definition,
       tree,
       [podNamed('leader-0', true, { role: 'leader' })],
-      workload
+      workload,
+      []
     );
 
     const sentTree = spy.mock.calls[0][1] as string;
@@ -300,7 +303,7 @@ describe('attributePods', () => {
       ],
     } as unknown as WorkloadTree;
 
-    await expect(attributePods(definition, nulls, [], workload)).resolves.toMatchObject({
+    await expect(attributePods(definition, nulls, [], workload, [])).resolves.toMatchObject({
       Pods: [],
     });
     await expect(
@@ -308,7 +311,8 @@ describe('attributePods', () => {
         definition,
         { Status: null, Children: null } as unknown as WorkloadTree,
         [],
-        workload
+        workload,
+        []
       )
     ).resolves.toMatchObject({ Pods: [] });
   });
@@ -330,7 +334,7 @@ describe('attributePods', () => {
       },
     };
 
-    const result = await attributePods(definition, tree, [finished], workload);
+    const result = await attributePods(definition, tree, [finished], workload, []);
 
     expect(result.Pods.map(pod => [pod.Name, pod.Phase, pod.Ready])).toEqual([
       ['leader-0', 'Succeeded', false],
@@ -339,7 +343,7 @@ describe('attributePods', () => {
 
   it('returns zero counts and empty arrays when there are no pods', async () => {
     const tree = await buildTree(definition, workload);
-    const result = await attributePods(definition, tree, [], workload);
+    const result = await attributePods(definition, tree, [], workload, []);
 
     expect(result.Pods).toEqual([]);
     expect(result.Unattributed).toEqual([]);
@@ -367,137 +371,244 @@ describe('attributePods', () => {
               statusMappings: { running: [{ byPhase: 'running' }] },
             },
           },
+          // The kind the workload creates below itself, as a Deployment declares its ReplicaSet.
+          childComponents: [
+            {
+              name: 'replicaset',
+              ownerRef: 'bare',
+              kind: { group: 'apps', version: 'v1', kind: 'ReplicaSet' },
+            },
+          ],
         },
       },
     } as unknown as Karta;
 
-    function bareWorkload(
-      extra: Record<string, unknown>,
-      metadata: Record<string, unknown> = {}
-    ): Workload {
-      return {
-        apiVersion: 'example.com/v1',
-        kind: 'Bare',
-        metadata: { name: 'a', namespace: 'default', ...metadata },
-        spec: {
-          template: { spec: { containers: [{ name: 'main', image: 'busybox' }] } },
-          ...extra,
-        },
-      };
-    }
+    const bareWorkload: Workload = {
+      apiVersion: 'example.com/v1',
+      kind: 'Bare',
+      metadata: { name: 'a', namespace: 'default', uid: 'uid-a' },
+      spec: { template: { spec: { containers: [{ name: 'main', image: 'busybox' }] } } },
+    };
 
-    async function attributedNames(
-      workload: Workload,
-      pods: Pod[],
-      ownerUids: string[] = []
-    ): Promise<string[]> {
-      const tree = await buildTree(bare, workload);
-      const result = await attributePods(bare, tree, pods, workload, ownerUids);
+    async function attributedNames(pods: Pod[], owners: Owner[] = []): Promise<string[]> {
+      const tree = await buildTree(bare, bareWorkload);
+      const result = await attributePods(bare, tree, pods, bareWorkload, owners);
       return result.Pods.map(pod => pod.Name);
     }
 
-    it('keeps only the pods the workload selector matches', async () => {
-      const workload = bareWorkload({ selector: { matchLabels: { app: 'a' } } });
+    async function warningsFor(pods: Pod[], owners: Owner[] = []): Promise<string[]> {
+      const tree = await buildTree(bare, bareWorkload);
+      const result = await attributePods(bare, tree, pods, bareWorkload, owners);
+      return result.Warnings;
+    }
 
-      expect(
-        await attributedNames(workload, [
-          podNamed('a-1', true, { app: 'a' }),
-          podNamed('a-2', true, { app: 'a', extra: 'x' }),
-          podNamed('b-1', true, { app: 'b' }),
-          podNamed('none', true, {}),
-        ])
-      ).toEqual(['a-1', 'a-2']);
+    // refs are [uid, controller] pairs.
+    function ownedBy(name: string, ...refs: [string, boolean][]): Pod {
+      const pod = podNamed(name, true, {});
+      pod.metadata.ownerReferences = refs.map(([uid, controller]) => ({ uid, controller }));
+      return pod;
+    }
+
+    function owner(uid: string, ...refs: [string, boolean][]): Owner {
+      return {
+        metadata: { uid, ownerReferences: refs.map(([u, controller]) => ({ uid: u, controller })) },
+      };
+    }
+
+    it('keeps the pods the workload owns directly and drops the rest', async () => {
+      const loose = podNamed('loose', true, {});
+      loose.metadata.ownerReferences = undefined;
+      const pods = [ownedBy('mine', ['uid-a', true]), ownedBy('theirs', ['uid-b', true]), loose];
+
+      expect(await attributedNames(pods)).toEqual(['mine']);
     });
 
-    it('also keeps a pod owned by a listed uid when the selector does not match it', async () => {
-      const workload = bareWorkload({ selector: { matchLabels: { app: 'a' } } }, { uid: 'uid-a' });
-      const viaChild = podNamed('via-child', true, { app: 'other' });
-      viaChild.metadata.ownerReferences = [{ uid: 'uid-child' }];
-      const direct = podNamed('direct', true, { app: 'other' });
-      direct.metadata.ownerReferences = [{ uid: 'uid-a' }];
-      const foreign = podNamed('foreign', true, { app: 'other' });
-      foreign.metadata.ownerReferences = [{ uid: 'uid-foreign' }];
-      const pods = [viaChild, direct, foreign, podNamed('a-1', true, { app: 'a' })];
+    it('keeps a pod the workload owns without controlling it, whatever its labels', async () => {
+      const shared = ownedBy('shared', ['uid-a', false], ['uid-x', true]);
+      shared.metadata.labels = { app: 'other' };
 
-      expect(await attributedNames(workload, pods, ['uid-child'])).toEqual([
-        'via-child',
-        'direct',
-        'a-1',
+      expect(await attributedNames([shared])).toEqual(['shared']);
+    });
+
+    it('follows the controller chain through the owners it is given', async () => {
+      const pods = [ownedBy('a-1', ['uid-rs-a', true]), ownedBy('b-1', ['uid-rs-b', true])];
+      const owners = [owner('uid-rs-a', ['uid-a', true]), owner('uid-rs-b', ['uid-b', true])];
+
+      expect(await attributedNames(pods, owners)).toEqual(['a-1']);
+    });
+
+    it('follows only the controller reference up the chain', async () => {
+      const pod = ownedBy('p', ['uid-side', false], ['uid-main', true]);
+      const owners = [owner('uid-side', ['uid-a', true]), owner('uid-main', ['uid-other', true])];
+
+      expect(await attributedNames([pod], owners)).toEqual([]);
+    });
+
+    it('drops a pod whose owner is not among the given owners', async () => {
+      expect(await attributedNames([ownedBy('a-1', ['uid-rs-a', true])])).toEqual([]);
+    });
+
+    // A pod controlled by a ReplicaSet, the kind the bare definition declares.
+    function replicaSetPod(name: string, uid: string, rsName?: string): Pod {
+      const pod = podNamed(name, true, {});
+      pod.metadata.ownerReferences = [
+        { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: rsName, uid, controller: true },
+      ];
+      return pod;
+    }
+
+    const warning = (count: number, cause: string, names: string): string =>
+      `could not tell whether ${count} pod(s) belong to this workload, ` +
+      `so pod counts may be low: ${cause} is not among the given owners: ${names}`;
+
+    it('warns about a pod whose declared owner kind is not among the given owners', async () => {
+      expect(await warningsFor([replicaSetPod('a-1', 'uid-rs-a', 'rs-a')])).toEqual([
+        warning(1, 'ReplicaSet rs-a', 'a-1'),
       ]);
-      expect(await attributedNames(workload, pods)).toEqual(['direct', 'a-1']);
     });
 
-    it('honors match expressions in the selector', async () => {
-      const workload = bareWorkload({
-        selector: {
-          matchExpressions: [
-            { key: 'tier', operator: 'In', values: ['web', 'api'] },
-            { key: 'canary', operator: 'DoesNotExist' },
+    it('names the owner by uid when the reference has no name', async () => {
+      expect(await warningsFor([replicaSetPod('a-1', 'uid-rs-a')])).toEqual([
+        warning(1, 'ReplicaSet uid-rs-a', 'a-1'),
+      ]);
+    });
+
+    it('groups the pods of one missing owner into one warning and lists only the first three', async () => {
+      const pods = ['p-1', 'p-2', 'p-3', 'p-4', 'p-5'].map(name =>
+        replicaSetPod(name, 'uid-rs-a', 'rs-a')
+      );
+
+      expect(await warningsFor(pods)).toEqual([
+        warning(5, 'ReplicaSet rs-a', 'p-1, p-2, p-3 and 2 more'),
+      ]);
+    });
+
+    it('gives each cause its own warning', async () => {
+      const pods = [
+        replicaSetPod('a-1', 'uid-rs-a', 'rs-a'),
+        replicaSetPod('b-1', 'uid-rs-b', 'rs-b'),
+      ];
+
+      expect(await warningsFor(pods)).toEqual([
+        warning(1, 'ReplicaSet rs-a', 'a-1'),
+        warning(1, 'ReplicaSet rs-b', 'b-1'),
+      ]);
+    });
+
+    it('does not warn about an owner kind the definition does not declare', async () => {
+      const other = podNamed('other-1', true, {});
+      other.metadata.ownerReferences = [
+        { apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'db', uid: 'uid-db', controller: true },
+      ];
+      const noKind = ownedBy('plain-1', ['uid-mystery', true]);
+      // Same kind name in another group is a different kind.
+      const otherGroup = podNamed('crd-1', true, {});
+      otherGroup.metadata.ownerReferences = [
+        { apiVersion: 'example.com/v1', kind: 'ReplicaSet', uid: 'uid-x', controller: true },
+      ];
+
+      expect(await warningsFor([other, noKind, otherGroup])).toEqual([]);
+    });
+
+    it('does not warn when the missing link is the top of another workload', async () => {
+      // rs-b is given, but the Deployment above it is another workload and is not.
+      const foreign = replicaSetPod('b-1', 'uid-rs-b', 'rs-b');
+      const rsB: Owner = {
+        metadata: {
+          uid: 'uid-rs-b',
+          ownerReferences: [
+            { apiVersion: 'apps/v1', kind: 'Deployment', uid: 'uid-deploy-b', controller: true },
           ],
         },
-      });
+      };
 
-      expect(
-        await attributedNames(workload, [
-          podNamed('web', true, { tier: 'web' }),
-          podNamed('db', true, { tier: 'db' }),
-          podNamed('web-canary', true, { tier: 'web', canary: 'true' }),
-        ])
-      ).toEqual(['web']);
+      expect(await warningsFor([foreign], [rsB])).toEqual([]);
     });
 
-    it('reads a flat selector as match labels', async () => {
-      const workload = bareWorkload({ selector: { app: 'a' } });
+    it('warns about a chain that runs past the depth limit, including a cycle', async () => {
+      const loop = ownedBy('loop', ['uid-x', true]);
+      const cycle = [owner('uid-x', ['uid-y', true]), owner('uid-y', ['uid-x', true])];
 
-      expect(
-        await attributedNames(workload, [
-          podNamed('a-1', true, { app: 'a' }),
-          podNamed('b-1', true, { app: 'b' }),
-          podNamed('none', true, {}),
-        ])
-      ).toEqual(['a-1']);
+      expect(await warningsFor([loop], cycle)).toEqual([
+        'could not tell whether 1 pod(s) belong to this workload, so pod counts may be low: ' +
+          'owner chain longer than 10 links: loop',
+      ]);
     });
 
-    it('does not read inherited object properties as labels', async () => {
-      const exists = bareWorkload({
-        selector: { matchExpressions: [{ key: 'constructor', operator: 'Exists' }] },
-      });
-      const absent = bareWorkload({
-        selector: { matchExpressions: [{ key: 'constructor', operator: 'DoesNotExist' }] },
-      });
-      const pods = [podNamed('without', true, {}), podNamed('with', true, { constructor: 'x' })];
+    it('does not warn when the chain is settled, whichever way it settles', async () => {
+      const elsewhere = ownedBy('elsewhere', ['uid-a', true]);
+      elsewhere.metadata.namespace = 'other';
+      const loose = podNamed('loose', true, {});
+      loose.metadata.ownerReferences = undefined;
+      const pods = [
+        ownedBy('mine', ['uid-a', true]),
+        ownedBy('via-rs', ['uid-rs-a', true]),
+        ownedBy('foreign', ['uid-rs-b', true]),
+        ownedBy('side', ['uid-a', false], ['uid-x', true]),
+        ownedBy('uncontrolled', ['uid-z', false]),
+        loose,
+        elsewhere,
+      ];
+      const owners = [owner('uid-rs-a', ['uid-a', true]), owner('uid-rs-b', ['uid-b', true])];
 
-      expect(await attributedNames(exists, pods)).toEqual(['with']);
-      expect(await attributedNames(absent, pods)).toEqual(['without']);
+      expect(await warningsFor(pods, owners)).toEqual([]);
     });
 
-    it('drops every pod when the workload has neither a selector nor a uid', async () => {
-      const workload = bareWorkload({});
+    it('drops a pod run by another controller even when its labels match the workload', async () => {
+      const hook = ownedBy('web-migrate-x', ['uid-job', true]);
+      hook.metadata.labels = { app: 'web' };
 
-      expect(await attributedNames(workload, [podNamed('p', true, {})])).toEqual([]);
+      expect(await attributedNames([hook], [owner('uid-job', ['uid-other', true])])).toEqual([]);
+    });
+
+    it('climbs through a leader pod that is itself one of the pods', async () => {
+      // LeaderWorkerSet: worker pod, worker StatefulSet, leader pod, leader StatefulSet, workload.
+      const leader = ownedBy('leader-0', ['uid-sts-leader', true]);
+      leader.metadata.uid = 'uid-leader-0';
+      const worker = ownedBy('leader-0-1', ['uid-sts-worker', true]);
+      const owners = [
+        owner('uid-sts-leader', ['uid-a', true]),
+        owner('uid-sts-worker', ['uid-leader-0', true]),
+      ];
+
+      expect(await attributedNames([leader, worker], owners)).toEqual(['leader-0', 'leader-0-1']);
+    });
+
+    it('stops climbing after ten links and on a cycle', async () => {
+      const chain = (links: number): Owner[] =>
+        Array.from({ length: links }, (_, i) =>
+          owner(`uid-o${i + 1}`, [i + 1 === links ? 'uid-a' : `uid-o${i + 2}`, true])
+        );
+      const deep = ownedBy('deep', ['uid-o1', true]);
+      const loop = ownedBy('loop', ['uid-x', true]);
+      const cycle = [owner('uid-x', ['uid-y', true]), owner('uid-y', ['uid-x', true])];
+
+      expect(await attributedNames([deep], chain(10))).toEqual(['deep']);
+      expect(await attributedNames([deep], chain(11))).toEqual([]);
+      expect(await attributedNames([loop], cycle)).toEqual([]);
     });
 
     it('drops pods of other namespaces', async () => {
-      const workload = bareWorkload({ selector: { matchLabels: { app: 'a' } } });
-      const elsewhere = podNamed('a-1', true, { app: 'a' });
+      const elsewhere = ownedBy('elsewhere', ['uid-a', true]);
       elsewhere.metadata.namespace = 'other';
 
-      expect(await attributedNames(workload, [elsewhere])).toEqual([]);
+      expect(await attributedNames([elsewhere, ownedBy('here', ['uid-a', true])])).toEqual([
+        'here',
+      ]);
     });
 
-    it('uses the owner reference when the workload has no selector', async () => {
-      const workload = bareWorkload({}, { uid: 'uid-a' });
-      const owned = podNamed('owned', true, {});
-      owned.metadata.ownerReferences = [{ uid: 'uid-a' }];
-      const foreign = podNamed('foreign', true, {});
-      foreign.metadata.ownerReferences = [{ uid: 'uid-b' }];
+    it('drops every pod when the workload has no uid', async () => {
+      const noUid: Workload = { ...bareWorkload, metadata: { name: 'a', namespace: 'default' } };
+      const tree = await buildTree(bare, noUid);
+      const result = await attributePods(bare, tree, [ownedBy('p', ['uid-a', true])], noUid, []);
+      const empty = await attributePods(bare, tree, [], noUid, []);
 
-      expect(
-        await attributedNames(workload, [owned, foreign, podNamed('orphan', true, {})])
-      ).toEqual(['owned']);
+      expect(result.Pods).toEqual([]);
+      expect(result.Warnings).toEqual(['workload has no uid, so no pod could be matched to it']);
+      expect(empty.Warnings).toEqual([]);
     });
 
-    it('counts only the pods of a catalog Deployment among pods of another workload', async () => {
+    it('counts only the pods of a catalog Deployment through its ReplicaSets', async () => {
       const catalog = await listCatalog();
       const deployment = catalog.find(k => k.metadata?.name === 'apps-deployment-v1') as Karta;
       const workload: Workload = {
@@ -513,20 +624,18 @@ describe('attributePods', () => {
           },
         },
       };
-      // Pods of a Deployment are owned by its ReplicaSet, never by the Deployment itself.
-      const owned = (name: string, app: string): Pod => {
-        const pod = podNamed(name, true, { app });
-        pod.metadata.ownerReferences = [{ uid: `uid-rs-${app}`, controller: true }];
-        return pod;
-      };
       const pods = [
-        owned('a-1', 'a'),
-        owned('a-2', 'a'),
-        ...['b-1', 'b-2', 'b-3', 'b-4', 'b-5'].map(name => owned(name, 'b')),
+        ownedBy('a-1', ['uid-rs-a', true]),
+        ownedBy('a-2', ['uid-rs-a', true]),
+        ...['b-1', 'b-2', 'b-3', 'b-4', 'b-5'].map(name => ownedBy(name, ['uid-rs-b', true])),
+      ];
+      const owners = [
+        owner('uid-rs-a', ['uid-deploy-a', true]),
+        owner('uid-rs-b', ['uid-deploy-b', true]),
       ];
 
       const tree = await buildTree(deployment, workload);
-      const result = await attributePods(deployment, tree, pods, workload, ['uid-rs-a']);
+      const result = await attributePods(deployment, tree, pods, workload, owners);
 
       expect(result.Pods.map(pod => [pod.Name, pod.Component])).toEqual([
         ['a-1', 'deployment'],
@@ -539,91 +648,7 @@ describe('attributePods', () => {
       ]);
     });
 
-    it('drops a pod that matches the selector but is run by another controller', async () => {
-      const workload = bareWorkload(
-        { selector: { matchLabels: { app: 'web' } } },
-        { uid: 'uid-web' }
-      );
-      const owned = (name: string, ownerUid: string, controller: boolean): Pod => {
-        const pod = podNamed(name, true, { app: 'web' });
-        pod.metadata.ownerReferences = [{ uid: ownerUid, controller }];
-        return pod;
-      };
-      const pods = [
-        owned('web-1', 'uid-rs', true),
-        owned('hook', 'uid-job', true),
-        owned('viewer', 'uid-other', false),
-        podNamed('loose', true, { app: 'web' }),
-      ];
-
-      expect(await attributedNames(workload, pods, ['uid-rs'])).toEqual([
-        'web-1',
-        'viewer',
-        'loose',
-      ]);
-      expect(await attributedNames(workload, pods)).toEqual(['viewer', 'loose']);
-    });
-
-    it('drops a pod owned through an intermediate object unless its uid is listed', async () => {
-      const workload = bareWorkload({}, { uid: 'uid-a' });
-      const viaReplicaSet = podNamed('via-rs', true, {});
-      viaReplicaSet.metadata.ownerReferences = [{ uid: 'uid-rs' }];
-
-      expect(await attributedNames(workload, [viaReplicaSet])).toEqual([]);
-      expect(await attributedNames(workload, [viaReplicaSet], ['uid-rs'])).toEqual(['via-rs']);
-    });
-
-    it.each([
-      ['a label query string', 'app=foo'],
-      ['null', null],
-      ['an array', ['app']],
-      ['flat with a non-string value', { app: 5 }],
-      ['match labels that is a string', { matchLabels: 'app=foo' }],
-      ['match expressions that is not an array', { matchExpressions: 5 }],
-      ['an expression without a key', { matchExpressions: [{ operator: 'Exists' }] }],
-      ['empty', {}],
-      ['empty match labels', { matchLabels: {} }],
-      ['empty match expressions', { matchExpressions: [] }],
-      [
-        'an unknown operator',
-        { matchExpressions: [{ key: 'app', operator: 'Equals', values: ['foo'] }] },
-      ],
-      ['an In expression without values', { matchExpressions: [{ key: 'app', operator: 'In' }] }],
-      [
-        'an Exists expression with values',
-        { matchExpressions: [{ key: 'app', operator: 'Exists', values: ['foo'] }] },
-      ],
-      [
-        'expression values that is not an array',
-        { matchExpressions: [{ key: 'app', operator: 'In', values: 5 }] },
-      ],
-    ])('falls back to the owner check when spec.selector is %s', async (_label, selector) => {
-      const workload = bareWorkload({ selector }, { uid: 'uid-a' });
-      const owned = podNamed('owned', true, { app: 'foo' });
-      owned.metadata.ownerReferences = [{ uid: 'uid-a' }];
-
-      expect(await attributedNames(workload, [owned, podNamed('foreign', true, {})])).toEqual([
-        'owned',
-      ]);
-    });
-
-    it('reads null fields of a selector as absent', async () => {
-      const workload = bareWorkload({
-        selector: {
-          matchLabels: null,
-          matchExpressions: [{ key: 'app', operator: 'Exists', values: null }],
-        },
-      });
-
-      expect(
-        await attributedNames(workload, [
-          podNamed('a-1', true, { app: 'a' }),
-          podNamed('none', true, {}),
-        ])
-      ).toEqual(['a-1']);
-    });
-
-    it('counts the pods of a catalog CronJob through the uids of its Jobs', async () => {
+    it('counts the pods of a catalog CronJob through its Jobs', async () => {
       const catalog = await listCatalog();
       const cronjob = catalog.find(k => k.metadata?.name === 'batch-cronjob-v1') as Karta;
       const workload: Workload = {
@@ -636,28 +661,30 @@ describe('attributePods', () => {
           },
         },
       };
-      const ownedBy = (name: string, jobUid: string): Pod => {
-        const pod = podNamed(name, true, {});
-        pod.metadata.ownerReferences = [{ uid: jobUid }];
-        return pod;
-      };
-      const pods = [ownedBy('nightly-1-x', 'uid-job-1'), ownedBy('other-1-x', 'uid-job-other')];
+      const pods = [
+        ownedBy('nightly-1-x', ['uid-job-1', true]),
+        ownedBy('other-1-x', ['uid-job-other', true]),
+      ];
+      const owners = [
+        owner('uid-job-1', ['uid-cron', true]),
+        owner('uid-job-other', ['uid-x', true]),
+      ];
 
       const tree = await buildTree(cronjob, workload);
-      const without = await attributePods(cronjob, tree, pods, workload);
-      const withJobs = await attributePods(cronjob, tree, pods, workload, ['uid-job-1']);
+      const withoutJobs = await attributePods(cronjob, tree, pods, workload, []);
+      const result = await attributePods(cronjob, tree, pods, workload, owners);
 
-      expect(without.Pods).toEqual([]);
-      expect(withJobs.Pods.map(pod => [pod.Name, pod.Component])).toEqual([
+      expect(withoutJobs.Pods).toEqual([]);
+      expect(result.Pods.map(pod => [pod.Name, pod.Component])).toEqual([
         ['nightly-1-x', 'cronjob'],
       ]);
-      expect(withJobs.Components.find(c => c.Name === 'cronjob')).toMatchObject({
+      expect(result.Components.find(c => c.Name === 'cronjob')).toMatchObject({
         Ready: 1,
         Total: 1,
       });
     });
 
-    it('counts the pods of a catalog JobSet through the uids of its Jobs', async () => {
+    it('counts the pods of a catalog JobSet through its Jobs', async () => {
       const catalog = await listCatalog();
       const jobset = catalog.find(
         k => k.metadata?.name === 'jobset-x-k8s-io-jobset-v1alpha2'
@@ -681,13 +708,13 @@ describe('attributePods', () => {
           ],
         },
       };
-      const pod = podNamed('train-workers-0-0', true, {
-        'jobset.sigs.k8s.io/replicatedjob-name': 'workers',
-      });
-      pod.metadata.ownerReferences = [{ uid: 'uid-job-0' }];
+      const pod = ownedBy('train-workers-0-0', ['uid-job-0', true]);
+      pod.metadata.labels = { 'jobset.sigs.k8s.io/replicatedjob-name': 'workers' };
 
       const tree = await buildTree(jobset, workload);
-      const result = await attributePods(jobset, tree, [pod], workload, ['uid-job-0']);
+      const result = await attributePods(jobset, tree, [pod], workload, [
+        owner('uid-job-0', ['uid-jobset', true]),
+      ]);
 
       expect(result.Pods.map(p => [p.Name, p.Component, p.InstanceKey])).toEqual([
         ['train-workers-0-0', 'replicatedjob', 'workers'],
@@ -711,7 +738,8 @@ describe('attributePods', () => {
         podDefinition,
         tree,
         [pod, podNamed('sibling', true, {})],
-        workload
+        workload,
+        []
       );
 
       expect(result.Pods.map(p => p.Name)).toEqual(['contract-pod']);
@@ -720,7 +748,7 @@ describe('attributePods', () => {
 
   it('rejects with the real Go error for an invalid definition', async () => {
     await expect(
-      attributePods({} as Karta, { Status: null, Children: [] }, [], workload)
+      attributePods({} as Karta, { Status: null, Children: [] }, [], workload, [])
     ).rejects.toThrow(/invalid karta/);
   });
 });

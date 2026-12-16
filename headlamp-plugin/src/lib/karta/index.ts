@@ -14,6 +14,8 @@ export type {
   InstanceNode,
   InstanceRollup,
   Karta,
+  Owner,
+  OwnerReference,
   Pod,
   PodAttribution,
   Scale,

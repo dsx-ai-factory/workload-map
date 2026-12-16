@@ -22,7 +22,7 @@ export interface Karta {
         kind?: GroupVersionKind;
       };
       // Not a full mirror of ComponentDefinition.
-      childComponents?: { name: string }[];
+      childComponents?: { name: string; kind?: GroupVersionKind }[];
     };
   };
   // Written by the operator, so absent on catalog definitions and on a CR the
@@ -95,15 +95,25 @@ export interface WorkloadTree {
 // The part of a pod the engine reads. Selectors are jq paths evaluated against
 // the whole object, so any other field may matter and is kept. This is the plain
 // Kubernetes JSON. A Headlamp KubeObject is not: pass its jsonData.
+export interface OwnerReference {
+  apiVersion?: string;
+  kind?: string;
+  name?: string;
+  uid?: string;
+  controller?: boolean;
+  [field: string]: unknown;
+}
+
 export interface Pod {
   apiVersion?: string;
   kind?: string;
   metadata: {
     name: string;
     namespace?: string;
+    uid?: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
-    ownerReferences?: { uid?: string; controller?: boolean; [field: string]: unknown }[];
+    ownerReferences?: OwnerReference[];
     [field: string]: unknown;
   };
   status?: {
@@ -111,6 +121,13 @@ export interface Pod {
     conditions?: { type: string; status: string; [field: string]: unknown }[];
     [field: string]: unknown;
   };
+  [field: string]: unknown;
+}
+
+// An object above the pods, such as a ReplicaSet, a Job or a StatefulSet. Only
+// its uid and its owner references are read.
+export interface Owner {
+  metadata: { uid?: string; ownerReferences?: OwnerReference[]; [field: string]: unknown };
   [field: string]: unknown;
 }
 
@@ -157,8 +174,9 @@ export interface PodAttribution {
   // The root component first, then one entry per tree component in tree order,
   // including components with no pods. The root counts every pod.
   Components: ComponentRollup[];
-  // What could not be resolved without failing the call: an ancestor instance
-  // whose selector could not be evaluated for a pod. That pod still counts toward
-  // the ancestor total, but toward none of its instances.
+  // What could not be resolved without failing the call. An ancestor instance
+  // whose selector could not be evaluated for a pod: that pod still counts toward
+  // the ancestor total, but toward none of its instances. Pods left out because
+  // their owner chain stopped at an owner that was not given, or ran too long.
   Warnings: string[];
 }

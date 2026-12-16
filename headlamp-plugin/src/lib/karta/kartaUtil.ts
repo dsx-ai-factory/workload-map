@@ -2,7 +2,16 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { Envelope, getKartaWasm } from './karta';
-import { ComponentNode, Karta, Pod, PodAttribution, Workload, WorkloadTree } from './karta.types';
+import {
+  ComponentNode,
+  Karta,
+  Owner,
+  OwnerReference,
+  Pod,
+  PodAttribution,
+  Workload,
+  WorkloadTree,
+} from './karta.types';
 
 function unwrap<T>(envelope: Envelope, fallback: T): T {
   if (envelope.error !== null) {
@@ -30,136 +39,83 @@ export async function evaluatePhases(definition: Karta, workload: Workload): Pro
   return tree.Status?.Phases ?? [];
 }
 
-type LabelExpression = { key: string; operator: string; values?: string[] };
-type LabelSelector = { matchLabels?: Record<string, string>; matchExpressions?: LabelExpression[] };
-type Labels = Record<string, string>;
+// The controller chain is climbed at most this many links, which also ends a
+// cycle in malformed data. Real chains are two or three links.
+const maxOwnerDepth = 10;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+// What the climb could not settle: why a pod's owner chain ended before it
+// reached the workload or ruled it out. Pods in this state are dropped, and the
+// caller is told, so a low count has a visible cause.
+type Membership = { belongs: boolean; unresolved?: string };
 
-// A field the API server leaves out can reach us as null once it is serialized.
-function isAbsent(value: unknown): value is null | undefined {
-  return value === undefined || value === null;
-}
-
-function isLabels(value: unknown): value is Labels {
-  return isRecord(value) && Object.values(value).every(item => typeof item === 'string');
-}
-
-const expressionOperators = ['In', 'NotIn', 'Exists', 'DoesNotExist'];
-
-// The shape Kubernetes accepts: In and NotIn need values, Exists and DoesNotExist none.
-function isLabelExpression(value: unknown): value is LabelExpression {
-  if (
-    !isRecord(value) ||
-    typeof value.key !== 'string' ||
-    !expressionOperators.includes(value.operator as string)
-  ) {
-    return false;
-  }
-  const values = value.values;
-  const valueList = Array.isArray(values) && values.every(item => typeof item === 'string');
-  const needsValues = value.operator === 'In' || value.operator === 'NotIn';
-  return needsValues
-    ? valueList && values.length > 0
-    : isAbsent(values) || (valueList && values.length === 0);
-}
-
-// spec.selector comes from any CRD, so its shape is checked and not assumed. It is
-// a label selector, or a flat map of match labels as a ReplicationController has.
-// Anything else, such as a query string, is not a label selector, and neither is a
-// selector with no terms: it would match every pod, and it is no evidence of
-// membership.
-function toLabelSelector(value: unknown): LabelSelector | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-
-  let selector: LabelSelector | undefined;
-  if ('matchLabels' in value || 'matchExpressions' in value) {
-    const { matchLabels, matchExpressions } = value;
-    const validLabels = isAbsent(matchLabels) || isLabels(matchLabels);
-    const validExpressions =
-      isAbsent(matchExpressions) ||
-      (Array.isArray(matchExpressions) && matchExpressions.every(isLabelExpression));
-    selector = validLabels && validExpressions ? (value as LabelSelector) : undefined;
-  } else if (isLabels(value)) {
-    selector = { matchLabels: value };
-  }
-
-  const hasTerms =
-    Object.keys(selector?.matchLabels ?? {}).length > 0 ||
-    (selector?.matchExpressions ?? []).length > 0;
-  return hasTerms ? selector : undefined;
-}
-
-// Own properties only: an inherited name such as "constructor" is not a label.
-function hasLabel(labels: Labels, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(labels, key);
-}
-
-// Whether the pod has the label and its value is one of the listed ones.
-function hasLabelValueIn(labels: Labels, key: string, values: string[]): boolean {
-  return hasLabel(labels, key) && values.includes(labels[key]);
-}
-
-function matchesExpression(labels: Labels, { key, operator, values }: LabelExpression): boolean {
-  switch (operator) {
-    case 'In':
-      return hasLabelValueIn(labels, key, values ?? []);
-    case 'NotIn':
-      return !hasLabelValueIn(labels, key, values ?? []);
-    case 'Exists':
-      return hasLabel(labels, key);
-    case 'DoesNotExist':
-      return !hasLabel(labels, key);
-    default:
-      return false;
-  }
-}
-
-function matchesSelector(
-  labels: Labels,
-  { matchLabels, matchExpressions }: LabelSelector
-): boolean {
-  const labelsMatch = Object.entries(matchLabels ?? {}).every(
-    ([key, value]) => hasLabel(labels, key) && labels[key] === value
-  );
-  const expressionsMatch = (matchExpressions ?? []).every(expression =>
-    matchesExpression(labels, expression)
-  );
-  return labelsMatch && expressionsMatch;
-}
-
-// Whether a pod belongs to the workload. The engine gives every pod to the
-// single pod-owning component of a definition that has no pod selector, so a
-// pod of another workload would be counted. A pod belongs when the workload's
-// own spec.selector matches its labels and no other controller runs it, or when
-// it is owned by the workload or by one of ownerUids, the objects the workload
-// creates that own pods in turn (Jobs, ReplicaSets and the like). A controller
-// that is neither the workload nor listed in ownerUids claims the pod for
-// itself, as Kubernetes does before it adopts a pod. Without a selector match
-// or an owner there is no membership evidence, so the pod does not belong.
-function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): boolean {
+// Whether a pod belongs to the workload, decided the way the CLI does it: the
+// pod's controller chain is climbed through owners until a link is owned by the
+// workload. A selector is never read, because a Karta pod selector names a
+// component type and not a workload. A pod with no controller, or one that is
+// controlled by something else all the way up, does not belong. A chain that
+// runs past the depth limit is reported as unresolved. So is a chain that stops
+// at an owner missing from owners, but only when isDeclared says the
+// definition expects that kind below the workload: the missing top of another
+// workload's chain is no reason to warn.
+function belongsToWorkload(
+  workload: Workload,
+  pod: Pod,
+  owners: Map<string, Owner>,
+  isDeclared: (ref: OwnerReference) => boolean
+): Membership {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
-    return pod.metadata.name === name && pod.metadata.namespace === namespace;
+    return { belongs: pod.metadata.name === name && pod.metadata.namespace === namespace };
   }
-  if (namespace !== undefined && pod.metadata.namespace !== namespace) {
-    return false;
+  if (uid === undefined || (namespace !== undefined && pod.metadata.namespace !== namespace)) {
+    return { belongs: false };
   }
 
-  const ownedByUs = (ownerUid?: string) =>
-    ownerUid !== undefined && (ownerUid === uid || ownerUids.includes(ownerUid));
-  const owners = pod.metadata.ownerReferences ?? [];
-  const controller = owners.find(owner => owner.controller === true);
-
-  const selector = toLabelSelector((workload.spec as { selector?: unknown } | undefined)?.selector);
-  if (selector !== undefined && matchesSelector(pod.metadata.labels ?? {}, selector)) {
-    return controller === undefined || ownedByUs(controller.uid);
+  let refs = pod.metadata.ownerReferences ?? [];
+  for (let depth = 0; depth <= maxOwnerDepth; depth++) {
+    if (refs.some(ref => ref.uid === uid)) {
+      return { belongs: true };
+    }
+    const controller = refs.find(ref => ref.controller === true);
+    if (controller === undefined) {
+      return { belongs: false };
+    }
+    const owner = controller.uid === undefined ? undefined : owners.get(controller.uid);
+    if (owner === undefined) {
+      if (!isDeclared(controller)) {
+        return { belongs: false };
+      }
+      const owned = `${controller.kind ?? 'owner'} ${controller.name ?? controller.uid ?? ''}`;
+      return { belongs: false, unresolved: `${owned.trim()} is not among the given owners` };
+    }
+    refs = owner.metadata.ownerReferences ?? [];
   }
-  return owners.some(owner => ownedByUs(owner.uid));
+  return { belongs: false, unresolved: `owner chain longer than ${maxOwnerDepth} links` };
+}
+
+// Whether a reference names a kind the definition declares below its root
+// component, such as the ReplicaSet of a Deployment. The version is ignored.
+function declaresKind(definition: Karta, ref: OwnerReference): boolean {
+  const group = ref.apiVersion?.includes('/') ? ref.apiVersion.split('/')[0] : '';
+  return (definition.spec?.structureDefinition?.childComponents ?? []).some(
+    ({ kind }) =>
+      kind !== undefined &&
+      kind.kind === ref.kind &&
+      (ref.apiVersion === undefined || (kind.group ?? '') === group)
+  );
+}
+
+// One warning per cause, naming how many pods it left out and the first few.
+function unresolvedWarnings(unresolved: Map<string, string[]>): string[] {
+  const shown = 3;
+  return [...unresolved].map(([cause, names]) => {
+    const listed = names.slice(0, shown).join(', ');
+    const more = names.length > shown ? ` and ${names.length - shown} more` : '';
+    return (
+      `could not tell whether ${names.length} pod(s) belong to this workload, ` +
+      `so pod counts may be low: ${cause}: ${listed}${more}`
+    );
+  });
 }
 
 // pods is plain pod JSON. For Headlamp pods, pass pods.map(pod => pod.jsonData).
@@ -167,19 +123,29 @@ function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): b
 // them, so the list may hold any pods of the namespace. Pods of the workload
 // that match no component selector come back as unattributed.
 //
-// A pod that its selector does not match is still kept when the workload owns
-// it directly, or one of ownerUids does. A pod its selector matches is dropped
-// when another controller runs it. A caller passes the uids of the objects the
-// workload creates here: the ReplicaSets of a Deployment, the Jobs of a CronJob
-// or JobSet, and the like.
+// owners are the objects between the workload and its pods: the ReplicaSets of
+// a Deployment, the Jobs of a CronJob or JobSet, the StatefulSets of a
+// LeaderWorkerSet, and the like. A pod is kept when its controller chain
+// reaches the workload through them. Pass every object of those kinds in the
+// namespace, as the CLI reads them, and an empty list for a workload that owns
+// its pods directly. A pod in the pods list is also known as an owner, which
+// covers a leader pod that controls other objects. A pod whose chain stops at
+// an owner that is not in owners is dropped and named in Warnings, because a
+// gone owner and a missing one cannot be told apart.
 export async function attributePods(
   definition: Karta,
   tree: WorkloadTree,
   pods: Pod[],
   workload: Workload,
-  ownerUids: string[] = []
+  owners: Owner[]
 ): Promise<PodAttribution> {
   const karta = await getKartaWasm();
+  const ownersByUid = new Map<string, Owner>();
+  for (const owner of [...pods, ...owners]) {
+    if (owner.metadata.uid !== undefined) {
+      ownersByUid.set(owner.metadata.uid, owner);
+    }
+  }
 
   // The engine reads only component names, instance keys and the hierarchy.
   // The extracted pod specs would be serialized and parsed again on every pod update.
@@ -193,14 +159,37 @@ export async function attributePods(
       })),
     }));
 
-  return unwrap(
+  const members: Pod[] = [];
+  const unresolved = new Map<string, string[]>();
+  for (const pod of pods) {
+    const membership = belongsToWorkload(workload, pod, ownersByUid, ref =>
+      declaresKind(definition, ref)
+    );
+    if (membership.belongs) {
+      members.push(pod);
+    } else if (membership.unresolved !== undefined) {
+      const names = unresolved.get(membership.unresolved) ?? [];
+      names.push(pod.metadata.name);
+      unresolved.set(membership.unresolved, names);
+    }
+  }
+
+  const attribution = unwrap<PodAttribution>(
     karta.attributePods(
       JSON.stringify(definition),
       JSON.stringify({ Children: slim(tree.Children) }),
-      JSON.stringify(pods.filter(pod => belongsToWorkload(workload, pod, ownerUids)))
+      JSON.stringify(members)
     ),
     { Pods: [], Unattributed: [], Components: [], Warnings: [] }
   );
+  // A workload that has no uid yet, such as a preview before it is applied, can
+  // own no pod, so every pod is dropped. Say so, or the empty result looks like
+  // a workload without pods.
+  if (workload.kind !== 'Pod' && workload.metadata.uid === undefined && pods.length > 0) {
+    attribution.Warnings.push('workload has no uid, so no pod could be matched to it');
+  }
+  attribution.Warnings.push(...unresolvedWarnings(unresolved));
+  return attribution;
 }
 
 export async function listCatalog(): Promise<Karta[]> {

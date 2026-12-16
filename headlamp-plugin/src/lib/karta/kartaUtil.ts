@@ -134,11 +134,11 @@ function matchesSelector(
 
 // Whether a pod belongs to the workload. The engine gives every pod to the
 // single pod-owning component of a definition that has no pod selector, so a
-// pod of another workload would be counted. The workload's own spec.selector
-// decides when it is a label selector. Otherwise a pod must be owned by the
-// workload or by one of ownerUids, the objects the workload creates that own
-// pods in turn (Jobs, ReplicaSets and the like). Without either there is no
-// membership evidence, so no pod belongs to the workload.
+// pod of another workload would be counted. A pod belongs when the workload's
+// own spec.selector matches its labels, or when it is owned by the workload or
+// by one of ownerUids, the objects the workload creates that own pods in turn
+// (Jobs, ReplicaSets and the like). Without either there is no membership
+// evidence, so no pod belongs to the workload.
 function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): boolean {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
@@ -149,8 +149,8 @@ function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): b
   }
 
   const selector = toLabelSelector((workload.spec as { selector?: unknown } | undefined)?.selector);
-  if (selector !== undefined) {
-    return matchesSelector(pod.metadata.labels ?? {}, selector);
+  if (selector !== undefined && matchesSelector(pod.metadata.labels ?? {}, selector)) {
+    return true;
   }
 
   const owners = (pod.metadata.ownerReferences ?? []) as { uid?: string }[];
@@ -164,8 +164,8 @@ function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): b
 // them, so the list may hold any pods of the namespace. Pods of the workload
 // that match no component selector come back as unattributed.
 //
-// A workload without a label selector keeps only the pods it owns directly,
-// plus those owned by one of ownerUids. A caller that lists the Jobs or
+// A pod that its selector does not match is still kept when the workload owns
+// it directly, or one of ownerUids does. A caller that lists the Jobs or
 // ReplicaSets of a JobSet, CronJob or similar passes their uids here.
 export async function attributePods(
   definition: Karta,

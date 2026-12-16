@@ -409,6 +409,24 @@ describe('attributePods', () => {
       ).toEqual(['a-1', 'a-2']);
     });
 
+    it('also keeps a pod owned by a listed uid when the selector does not match it', async () => {
+      const workload = bareWorkload({ selector: { matchLabels: { app: 'a' } } }, { uid: 'uid-a' });
+      const viaChild = podNamed('via-child', true, { app: 'other' });
+      viaChild.metadata.ownerReferences = [{ uid: 'uid-child' }];
+      const direct = podNamed('direct', true, { app: 'other' });
+      direct.metadata.ownerReferences = [{ uid: 'uid-a' }];
+      const foreign = podNamed('foreign', true, { app: 'other' });
+      foreign.metadata.ownerReferences = [{ uid: 'uid-foreign' }];
+      const pods = [viaChild, direct, foreign, podNamed('a-1', true, { app: 'a' })];
+
+      expect(await attributedNames(workload, pods, ['uid-child'])).toEqual([
+        'via-child',
+        'direct',
+        'a-1',
+      ]);
+      expect(await attributedNames(workload, pods)).toEqual(['direct', 'a-1']);
+    });
+
     it('honors match expressions in the selector', async () => {
       const workload = bareWorkload({
         selector: {

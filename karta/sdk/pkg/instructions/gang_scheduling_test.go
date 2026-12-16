@@ -5,6 +5,7 @@ package instructions
 
 import (
 	"context"
+	"math"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -1191,6 +1192,163 @@ var _ = Describe("Gang Scheduling", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("instance id is empty"))
 				Expect(scale).To(Equal(int32(0)))
+			})
+		})
+
+		Context("with replica totals beyond int32", func() {
+			// parentChildKarta is the pytorch-job hierarchy above: the root scale times the worker and master sum.
+			parentChildKarta := func(withRootScale bool) *v1alpha1.Karta {
+				karta := &v1alpha1.Karta{
+					Spec: v1alpha1.KartaSpec{
+						StructureDefinition: v1alpha1.StructureDefinition{
+							RootComponent: v1alpha1.ComponentDefinition{
+								Name:           "pytorch-job",
+								SpecDefinition: &v1alpha1.SpecDefinition{},
+								ScaleDefinition: &v1alpha1.ScaleDefinition{
+									ReplicasPath: ptr.To(".spec.replicas"),
+								},
+							},
+							ChildComponents: []v1alpha1.ComponentDefinition{
+								{
+									Name:     "worker",
+									OwnerRef: ptr.To("pytorch-job"),
+									SpecDefinition: &v1alpha1.SpecDefinition{
+										PodTemplateSpecPath: ptr.To(".spec.worker.template"),
+									},
+									ScaleDefinition: &v1alpha1.ScaleDefinition{
+										ReplicasPath: ptr.To(".spec.worker.replicas"),
+									},
+								},
+								{
+									Name:     "master",
+									OwnerRef: ptr.To("pytorch-job"),
+									SpecDefinition: &v1alpha1.SpecDefinition{
+										PodTemplateSpecPath: ptr.To(".spec.master.template"),
+									},
+									ScaleDefinition: &v1alpha1.ScaleDefinition{
+										ReplicasPath: ptr.To(".spec.master.replicas"),
+									},
+								},
+							},
+						},
+					},
+				}
+				if !withRootScale {
+					karta.Spec.StructureDefinition.RootComponent.ScaleDefinition = nil
+				}
+				return karta
+			}
+
+			parentChildObject := func(root, worker, master int32) *unstructured.Unstructured {
+				return &unstructured.Unstructured{Object: map[string]any{
+					"spec": map[string]any{
+						"replicas": root,
+						"worker":   map[string]any{"replicas": worker},
+						"master":   map[string]any{"replicas": master},
+					},
+				}}
+			}
+
+			// workerArrayKarta sums the scales of both worker-array instances, then multiplies by the root scale.
+			workerArrayKarta := func() *v1alpha1.Karta {
+				return &v1alpha1.Karta{
+					Spec: v1alpha1.KartaSpec{
+						StructureDefinition: v1alpha1.StructureDefinition{
+							RootComponent: v1alpha1.ComponentDefinition{
+								Name:           "pytorch-job",
+								SpecDefinition: &v1alpha1.SpecDefinition{},
+								ScaleDefinition: &v1alpha1.ScaleDefinition{
+									ReplicasPath: ptr.To(".spec.replicas"),
+								},
+							},
+							ChildComponents: []v1alpha1.ComponentDefinition{
+								{
+									Name:           "worker-array",
+									OwnerRef:       ptr.To("pytorch-job"),
+									InstanceIdPath: ptr.To(".spec.workers[].name"),
+									SpecDefinition: &v1alpha1.SpecDefinition{
+										PodTemplateSpecPath: ptr.To(".spec.workers[].template"),
+									},
+									ScaleDefinition: &v1alpha1.ScaleDefinition{
+										ReplicasPath: ptr.To(".spec.workers[].replicas"),
+									},
+								},
+							},
+						},
+					},
+				}
+			}
+
+			workerArrayObject := func(root, first, second int32) *unstructured.Unstructured {
+				return &unstructured.Unstructured{Object: map[string]any{
+					"spec": map[string]any{
+						"replicas": root,
+						"workers": []any{
+							map[string]any{"name": "worker-1", "replicas": first},
+							map[string]any{"name": "worker-2", "replicas": second},
+						},
+					},
+				}}
+			}
+
+			calculate := func(karta *v1alpha1.Karta, obj *unstructured.Unstructured, componentName string) (int32, error) {
+				summary, err := NewStructureSummary(karta)
+				Expect(err).NotTo(HaveOccurred())
+				factory := resource.NewComponentFactoryFromObject(karta, obj)
+				return CalculateSubtreeScale(ctx, componentName, nil, factory, summary)
+			}
+
+			It("should return an error when the parent scale times the children sum exceeds int32", func() {
+				// 50000 * (49999 + 1) = 2500000000
+				scale, err := calculate(parentChildKarta(true), parentChildObject(50000, 49999, 1), "pytorch-job")
+				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(scale).To(Equal(int32(0)))
+
+				// 2 * (1073741823 + 1) = 2147483648, one above the int32 maximum
+				scale, err = calculate(parentChildKarta(true), parentChildObject(2, 1073741823, 1), "pytorch-job")
+				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(scale).To(Equal(int32(0)))
+			})
+
+			It("should return an error when the children sum exceeds int32", func() {
+				// 2147483647 + 1 = 2147483648, with no parent scale to multiply by
+				scale, err := calculate(parentChildKarta(false), parentChildObject(0, math.MaxInt32, 1), "pytorch-job")
+				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(scale).To(Equal(int32(0)))
+			})
+
+			It("should return an error when the instance sum exceeds int32", func() {
+				// worker-1 2147483647 + worker-2 1 = 2147483648
+				scale, err := calculate(workerArrayKarta(), workerArrayObject(2, math.MaxInt32, 1), "worker-array")
+				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(scale).To(Equal(int32(0)))
+
+				// The root total contains the same instance sum, so it fails as well
+				scale, err = calculate(workerArrayKarta(), workerArrayObject(2, math.MaxInt32, 1), "pytorch-job")
+				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(scale).To(Equal(int32(0)))
+			})
+
+			It("should return the largest valid totals without an error", func() {
+				// Children sum: 2147483646 + 1
+				scale, err := calculate(parentChildKarta(false), parentChildObject(0, math.MaxInt32-1, 1), "pytorch-job")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(scale).To(Equal(int32(math.MaxInt32)))
+
+				// Parent scale times children sum: 1 * (2147483646 + 1)
+				scale, err = calculate(parentChildKarta(true), parentChildObject(1, math.MaxInt32-1, 1), "pytorch-job")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(scale).To(Equal(int32(math.MaxInt32)))
+
+				// Parent scale times children sum: 2 * (1073741822 + 1), the largest product with a parent scale of 2
+				scale, err = calculate(parentChildKarta(true), parentChildObject(2, 1073741822, 1), "pytorch-job")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(scale).To(Equal(int32(2147483646)))
+
+				// Instance sum: 2147483646 + 1
+				scale, err = calculate(workerArrayKarta(), workerArrayObject(1, math.MaxInt32-1, 1), "worker-array")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(scale).To(Equal(int32(math.MaxInt32)))
 			})
 		})
 	})

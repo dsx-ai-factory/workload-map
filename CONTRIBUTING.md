@@ -85,11 +85,18 @@ For more information about the DCO, please visit: https://developercertificate.o
    The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Bots are exempt. If a maintainer reopens a closed pull request, the workflow does not check that pull request again.
 5. For major changes, please open an issue first to discuss the proposed changes
 
-An issue labeled `triage/accepted` is ready for implementation. Maintainers
-welcome a pull request that follows the agreed scope.
+### Triage Labels
 
-A maintainer adds this label only after the maintainers agree on the issue's
-scope.
+An issue labeled `triage/agenda` needs discussion among maintainers before
+they decide how to proceed. A maintainer removes the label after the
+discussion.
+
+An issue labeled `triage/accepted` is ready for implementation. A maintainer
+adds this label only after the maintainers agree on the issue's scope.
+
+To work on an accepted issue, leave a comment asking a maintainer to assign
+it to you. Wait for the assignment before you start work. Keep your changes
+within the agreed scope.
 
 ### Design Proposals
 

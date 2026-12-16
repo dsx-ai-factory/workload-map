@@ -454,6 +454,8 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 		testPod("g2-a", true, labels("g2")),
 		// An unknown group still counts for the worker, but for no group instance.
 		testPod("g3-a", true, labels("g3")),
+		// No group label, so the group selector cannot be evaluated for this pod.
+		testPod("no-group", true, map[string]string{"role": "worker"}),
 	}
 
 	attribution, err := AttributePods(context.Background(), definitionJSON,
@@ -471,6 +473,11 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 	}
 	if group := rollupByName(t, attribution, "group"); group.Total != len(pods) {
 		t.Errorf("expected the group component total to cover every worker pod, got %d", group.Total)
+	}
+	// Only the pod whose selector failed is reported. The unknown group g3 is not.
+	if len(attribution.Warnings) != 1 || !strings.Contains(attribution.Warnings[0], "default/no-group") ||
+		!strings.Contains(attribution.Warnings[0], `"group"`) {
+		t.Errorf("expected one warning for the pod without a group label, got %q", attribution.Warnings)
 	}
 }
 

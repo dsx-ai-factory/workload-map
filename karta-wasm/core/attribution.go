@@ -6,6 +6,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -27,6 +28,10 @@ type PodAttribution struct {
 	Unattributed []UnattributedPod
 	// Components holds one rollup per tree component, in tree order.
 	Components []ComponentRollup
+	// Warnings lists what could not be resolved without failing the call: an
+	// ancestor instance whose selector could not be evaluated for a pod. That pod
+	// still counts toward the ancestor total, but toward none of its instances.
+	Warnings []string
 }
 
 // AttributedPod places one pod on a node of the tree.
@@ -182,6 +187,7 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 	attribution := &PodAttribution{
 		Pods:         []AttributedPod{},
 		Unattributed: []UnattributedPod{},
+		Warnings:     []string{},
 	}
 
 	skip := func(name, namespace, reason string) {
@@ -253,7 +259,15 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 			case name == componentName:
 				key = instanceKey
 			case instanceSelector(name) != nil:
-				key, _ = matchInstance(querier, name)
+				var matchErr error
+				key, matchErr = matchInstance(querier, name)
+
+				// A pod of an instance the tree does not know is expected, and not worth a warning.
+				var notFound resource.InstanceNotFoundError
+				if matchErr != nil && !errors.As(matchErr, &notFound) {
+					attribution.Warnings = append(attribution.Warnings,
+						fmt.Sprintf("pod %s/%s: instance of component %q not resolved: %v", pod.Namespace, pod.Name, name, matchErr))
+				}
 			}
 			i := slices.IndexFunc(rollup.Instances, func(instance InstanceRollup) bool {
 				return ptr.Equal(instance.InstanceKey, key)

@@ -38,36 +38,60 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// A field the API server leaves out can reach us as null once it is serialized.
+function isAbsent(value: unknown): value is null | undefined {
+  return value === undefined || value === null;
+}
+
 function isLabels(value: unknown): value is Labels {
   return isRecord(value) && Object.values(value).every(item => typeof item === 'string');
 }
 
+const expressionOperators = ['In', 'NotIn', 'Exists', 'DoesNotExist'];
+
+// The shape Kubernetes accepts: In and NotIn need values, Exists and DoesNotExist none.
 function isLabelExpression(value: unknown): value is LabelExpression {
-  return (
-    isRecord(value) &&
-    typeof value.key === 'string' &&
-    typeof value.operator === 'string' &&
-    (value.values === undefined ||
-      (Array.isArray(value.values) && value.values.every(item => typeof item === 'string')))
-  );
+  if (
+    !isRecord(value) ||
+    typeof value.key !== 'string' ||
+    !expressionOperators.includes(value.operator as string)
+  ) {
+    return false;
+  }
+  const values = value.values;
+  const valueList = Array.isArray(values) && values.every(item => typeof item === 'string');
+  const needsValues = value.operator === 'In' || value.operator === 'NotIn';
+  return needsValues
+    ? valueList && values.length > 0
+    : isAbsent(values) || (valueList && values.length === 0);
 }
 
 // spec.selector comes from any CRD, so its shape is checked and not assumed. It is
 // a label selector, or a flat map of match labels as a ReplicationController has.
-// Anything else, such as a query string, is not a label selector.
+// Anything else, such as a query string, is not a label selector, and neither is a
+// selector with no terms: it would match every pod, and it is no evidence of
+// membership.
 function toLabelSelector(value: unknown): LabelSelector | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
+
+  let selector: LabelSelector | undefined;
   if ('matchLabels' in value || 'matchExpressions' in value) {
     const { matchLabels, matchExpressions } = value;
-    const validLabels = matchLabels === undefined || isLabels(matchLabels);
+    const validLabels = isAbsent(matchLabels) || isLabels(matchLabels);
     const validExpressions =
-      matchExpressions === undefined ||
+      isAbsent(matchExpressions) ||
       (Array.isArray(matchExpressions) && matchExpressions.every(isLabelExpression));
-    return validLabels && validExpressions ? (value as LabelSelector) : undefined;
+    selector = validLabels && validExpressions ? (value as LabelSelector) : undefined;
+  } else if (isLabels(value)) {
+    selector = { matchLabels: value };
   }
-  return isLabels(value) ? { matchLabels: value } : undefined;
+
+  const hasTerms =
+    Object.keys(selector?.matchLabels ?? {}).length > 0 ||
+    (selector?.matchExpressions ?? []).length > 0;
+  return hasTerms ? selector : undefined;
 }
 
 // Own properties only: an inherited name such as "constructor" is not a label.
@@ -76,16 +100,16 @@ function hasLabel(labels: Labels, key: string): boolean {
 }
 
 // Whether the pod has the label and its value is one of the listed ones.
-function hasLabelValueIn(labels: Labels, key: string, values: string[] = []): boolean {
+function hasLabelValueIn(labels: Labels, key: string, values: string[]): boolean {
   return hasLabel(labels, key) && values.includes(labels[key]);
 }
 
 function matchesExpression(labels: Labels, { key, operator, values }: LabelExpression): boolean {
   switch (operator) {
     case 'In':
-      return hasLabelValueIn(labels, key, values);
+      return hasLabelValueIn(labels, key, values ?? []);
     case 'NotIn':
-      return !hasLabelValueIn(labels, key, values);
+      return !hasLabelValueIn(labels, key, values ?? []);
     case 'Exists':
       return hasLabel(labels, key);
     case 'DoesNotExist':
@@ -154,10 +178,11 @@ export async function attributePods(
 
   // The engine reads only component names, instance keys and the hierarchy.
   // The extracted pod specs would be serialized and parsed again on every pod update.
-  const slim = (nodes: ComponentNode[]): unknown[] =>
-    nodes.map(node => ({
+  // A Go nil slice arrives as null, so every list is read as possibly null.
+  const slim = (nodes: ComponentNode[] | null): unknown[] =>
+    (nodes ?? []).map(node => ({
       Name: node.Name,
-      Instances: node.Instances.map(instance => ({
+      Instances: (node.Instances ?? []).map(instance => ({
         InstanceKey: instance.InstanceKey,
         Children: slim(instance.Children),
       })),
@@ -169,7 +194,7 @@ export async function attributePods(
       JSON.stringify({ Children: slim(tree.Children) }),
       JSON.stringify(pods.filter(pod => belongsToWorkload(workload, pod, ownerUids)))
     ),
-    { Pods: [], Unattributed: [], Components: [] }
+    { Pods: [], Unattributed: [], Components: [], Warnings: [] }
   );
 }
 

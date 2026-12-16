@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 const { getKartaWasm } = vi.hoisted(() => ({ getKartaWasm: vi.fn() }));
 vi.mock('./karta', () => ({ getKartaWasm }));
 
-import type { Karta, Pod, Workload } from './karta.types';
+import type { Karta, Pod, Workload, WorkloadTree } from './karta.types';
 import { attributePods, buildTree, evaluatePhases, listCatalog } from './kartaUtil';
 
 const KARTA_WASM_DIR = path.resolve(__dirname, '../../../../karta-wasm');
@@ -191,6 +191,7 @@ describe('attributePods', () => {
       ['worker-0', 'worker', null, true],
       ['worker-1', 'worker', null, false],
     ]);
+    expect(result.Warnings).toEqual([]);
     expect(result.Unattributed.map(pod => pod.Name)).toEqual(['stray']);
     expect(result.Unattributed[0].Reason).not.toBe('');
     expect(result.Components.map(c => [c.Name, c.Ready, c.Total])).toEqual([
@@ -287,6 +288,29 @@ describe('attributePods', () => {
       ['worker', 0],
     ]);
     spy.mockRestore();
+  });
+
+  it('reads null lists in the tree as empty', async () => {
+    const tree = await buildTree(definition, workload);
+    const nulls = {
+      Status: null,
+      Children: [
+        { ...tree.Children[0], Instances: null },
+        { Name: 'worker', Instances: [{ InstanceKey: null, Children: null }] },
+      ],
+    } as unknown as WorkloadTree;
+
+    await expect(attributePods(definition, nulls, [], workload)).resolves.toMatchObject({
+      Pods: [],
+    });
+    await expect(
+      attributePods(
+        definition,
+        { Status: null, Children: null } as unknown as WorkloadTree,
+        [],
+        workload
+      )
+    ).resolves.toMatchObject({ Pods: [] });
   });
 
   it('accepts pods with a phase and extra nested fields, and never counts a finished pod as ready', async () => {
@@ -514,6 +538,18 @@ describe('attributePods', () => {
       ['match labels that is a string', { matchLabels: 'app=foo' }],
       ['match expressions that is not an array', { matchExpressions: 5 }],
       ['an expression without a key', { matchExpressions: [{ operator: 'Exists' }] }],
+      ['empty', {}],
+      ['empty match labels', { matchLabels: {} }],
+      ['empty match expressions', { matchExpressions: [] }],
+      [
+        'an unknown operator',
+        { matchExpressions: [{ key: 'app', operator: 'Equals', values: ['foo'] }] },
+      ],
+      ['an In expression without values', { matchExpressions: [{ key: 'app', operator: 'In' }] }],
+      [
+        'an Exists expression with values',
+        { matchExpressions: [{ key: 'app', operator: 'Exists', values: ['foo'] }] },
+      ],
       [
         'expression values that is not an array',
         { matchExpressions: [{ key: 'app', operator: 'In', values: 5 }] },
@@ -526,6 +562,22 @@ describe('attributePods', () => {
       expect(await attributedNames(workload, [owned, podNamed('foreign', true, {})])).toEqual([
         'owned',
       ]);
+    });
+
+    it('reads null fields of a selector as absent', async () => {
+      const workload = bareWorkload({
+        selector: {
+          matchLabels: null,
+          matchExpressions: [{ key: 'app', operator: 'Exists', values: null }],
+        },
+      });
+
+      expect(
+        await attributedNames(workload, [
+          podNamed('a-1', true, { app: 'a' }),
+          podNamed('none', true, {}),
+        ])
+      ).toEqual(['a-1']);
     });
 
     it('counts the pods of a catalog CronJob through the uids of its Jobs', async () => {

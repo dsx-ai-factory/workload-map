@@ -156,4 +156,8 @@ export interface PodAttribution {
   // The root component first, then one entry per tree component in tree order,
   // including components with no pods. The root counts every pod.
   Components: ComponentRollup[];
+  // What could not be resolved without failing the call: an ancestor instance
+  // whose selector could not be evaluated for a pod. That pod still counts toward
+  // the ancestor total, but toward none of its instances.
+  Warnings: string[];
 }

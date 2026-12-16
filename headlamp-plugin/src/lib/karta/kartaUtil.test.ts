@@ -449,87 +449,58 @@ describe('attributePods', () => {
       return pod;
     }
 
-    const warning = (count: number, cause: string, names: string): string =>
+    const warning = (count: number, names: string): string =>
       `could not tell whether ${count} pod(s) belong to this workload, ` +
-      `so pod counts may be low: ${cause} is not among the given owners: ${names}`;
+      `so pod counts may be low: owner chain longer than 10 links: ${names}`;
+    const cycle = [owner('uid-x', ['uid-y', true]), owner('uid-y', ['uid-x', true])];
 
-    it('warns about a pod whose declared owner kind is not among the given owners', async () => {
-      expect(await warningsFor([replicaSetPod('a-1', 'uid-rs-a', 'rs-a')])).toEqual([
-        warning(1, 'ReplicaSet rs-a', 'a-1'),
-      ]);
-    });
-
-    it('names the owner by uid when the reference has no name', async () => {
-      expect(await warningsFor([replicaSetPod('a-1', 'uid-rs-a')])).toEqual([
-        warning(1, 'ReplicaSet uid-rs-a', 'a-1'),
-      ]);
-    });
-
-    it('groups the pods of one missing owner into one warning and lists only the first three', async () => {
-      const pods = ['p-1', 'p-2', 'p-3', 'p-4', 'p-5'].map(name =>
-        replicaSetPod(name, 'uid-rs-a', 'rs-a')
-      );
-
-      expect(await warningsFor(pods)).toEqual([
-        warning(5, 'ReplicaSet rs-a', 'p-1, p-2, p-3 and 2 more'),
-      ]);
-    });
-
-    it('gives each cause its own warning', async () => {
-      const pods = [
-        replicaSetPod('a-1', 'uid-rs-a', 'rs-a'),
-        replicaSetPod('b-1', 'uid-rs-b', 'rs-b'),
-      ];
-
-      expect(await warningsFor(pods)).toEqual([
-        warning(1, 'ReplicaSet rs-a', 'a-1'),
-        warning(1, 'ReplicaSet rs-b', 'b-1'),
-      ]);
-    });
-
-    it('warns about a missing controller of any kind, with or without a kind in the reference', async () => {
+    it('ends the chain without a warning when its controller is not among the owners', async () => {
       const statefulSetPod = podNamed('db-0', true, {});
       statefulSetPod.metadata.ownerReferences = [
         { apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'db', uid: 'uid-db', controller: true },
       ];
-      const plain = ownedBy('plain-1', ['uid-mystery', true]);
+      const pods = [
+        replicaSetPod('a-1', 'uid-rs-a', 'rs-a'),
+        replicaSetPod('a-2', 'uid-rs-a'),
+        statefulSetPod,
+        ownedBy('plain-1', ['uid-mystery', true]),
+      ];
 
-      expect(await warningsFor([statefulSetPod, plain])).toEqual([
-        warning(1, 'StatefulSet db', 'db-0'),
-        warning(1, 'owner uid-mystery', 'plain-1'),
-      ]);
+      expect(await warningsFor(pods)).toEqual([]);
+      expect(await attributedNames(pods)).toEqual([]);
     });
 
-    it('does not warn about another workload whose whole chain is present, and warns when its top is not', async () => {
-      const foreign = replicaSetPod('b-1', 'uid-rs-b', 'rs-b');
-      const rsB: Owner = {
-        metadata: {
-          uid: 'uid-rs-b',
-          ownerReferences: [
-            {
-              apiVersion: 'apps/v1',
-              kind: 'Deployment',
-              name: 'b',
-              uid: 'uid-deploy-b',
-              controller: true,
-            },
-          ],
-        },
-      };
-      const deployB: Owner = { metadata: { uid: 'uid-deploy-b' } };
+    it('stays silent for the rest of the namespace and for a mirror pod', async () => {
+      const web = ['web-1', 'web-2', 'web-3'].map(name => replicaSetPod(name, 'uid-rs-web', 'web'));
+      const mirror = podNamed('kube-proxy-node1', true, {});
+      mirror.metadata.ownerReferences = [
+        { apiVersion: 'v1', kind: 'Node', name: 'node1', uid: 'uid-node', controller: true },
+      ];
+      const mine = ownedBy('mine', ['uid-rs-a', true]);
+      const owners = [owner('uid-rs-a', ['uid-a', true])];
 
-      expect(await warningsFor([foreign], [rsB, deployB])).toEqual([]);
-      expect(await warningsFor([foreign], [rsB])).toEqual([warning(1, 'Deployment b', 'b-1')]);
+      expect(await warningsFor([mine, ...web, mirror], owners)).toEqual([]);
+      expect(await attributedNames([mine, ...web, mirror], owners)).toEqual(['mine']);
+    });
+
+    it('stays silent when another workload sits above a present owner', async () => {
+      const foreign = replicaSetPod('b-1', 'uid-rs-b', 'rs-b');
+      const rsB = owner('uid-rs-b', ['uid-deploy-b', true]);
+
+      expect(await warningsFor([foreign], [rsB])).toEqual([]);
+      expect(await attributedNames([foreign], [rsB])).toEqual([]);
     });
 
     it('warns about a chain that runs past the depth limit, including a cycle', async () => {
       const loop = ownedBy('loop', ['uid-x', true]);
-      const cycle = [owner('uid-x', ['uid-y', true]), owner('uid-y', ['uid-x', true])];
 
-      expect(await warningsFor([loop], cycle)).toEqual([
-        'could not tell whether 1 pod(s) belong to this workload, so pod counts may be low: ' +
-          'owner chain longer than 10 links: loop',
-      ]);
+      expect(await warningsFor([loop], cycle)).toEqual([warning(1, 'loop')]);
+    });
+
+    it('groups the pods of a long chain into one warning and lists only the first three', async () => {
+      const pods = ['p-1', 'p-2', 'p-3', 'p-4', 'p-5'].map(name => ownedBy(name, ['uid-x', true]));
+
+      expect(await warningsFor(pods, cycle)).toEqual([warning(5, 'p-1, p-2, p-3 and 2 more')]);
     });
 
     it('does not warn when the chain is settled, whichever way it settles', async () => {

@@ -42,20 +42,20 @@ export async function evaluatePhases(definition: Karta, workload: Workload): Pro
 // cycle in malformed data. Real chains are two or three links.
 const maxOwnerDepth = 10;
 
-// What the climb could not settle: why a pod's owner chain ended before it
-// reached the workload or ruled it out. Pods in this state are dropped, and the
-// caller is told, so a low count has a visible cause.
+// What the climb could not settle: a pod whose owner chain ran past the depth
+// limit. The pod is dropped, and the caller is told, so a low count has a
+// visible cause.
 type Membership = { belongs: boolean; unresolved?: string };
 
 // Whether a pod belongs to the workload, decided the way the CLI does it: the
 // pod's controller chain is climbed through owners until a link is owned by the
 // workload. A selector is never read, because a Karta pod selector names a
 // component type and not a workload. A pod with no controller, or one that is
-// controlled by something else all the way up, does not belong. A chain that
-// runs past the depth limit is reported as unresolved. So is a chain that stops
-// at a controller missing from owners, whatever its kind: with every owner
-// passed, as attributePods asks, the chain of another workload's pod ends at
-// that workload, which is present.
+// controlled by something else all the way up, does not belong. A controller
+// missing from owners ends the chain, as it does in the CLI: pods of other
+// workloads and pods controlled by a cluster-scoped object, such as a mirror pod
+// of a Node, end there without a warning. A chain that runs past the depth limit
+// is reported as unresolved.
 function belongsToWorkload(workload: Workload, pod: Pod, owners: Map<string, Owner>): Membership {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
@@ -76,8 +76,7 @@ function belongsToWorkload(workload: Workload, pod: Pod, owners: Map<string, Own
     }
     const owner = controller.uid === undefined ? undefined : owners.get(controller.uid);
     if (owner === undefined) {
-      const owned = `${controller.kind ?? 'owner'} ${controller.name ?? controller.uid ?? ''}`;
-      return { belongs: false, unresolved: `${owned.trim()} is not among the given owners` };
+      return { belongs: false };
     }
     refs = owner.metadata.ownerReferences ?? [];
   }
@@ -104,15 +103,14 @@ function unresolvedWarnings(unresolved: Map<string, string[]>): string[] {
 //
 // owners are the objects the pods' controller chains pass through, such as the
 // ReplicaSets of a Deployment, the Jobs of a CronJob or JobSet, the
-// StatefulSets of a LeaderWorkerSet, or the RayCluster of a RayService. Pass
-// every object of each kind that a pod's controller reference names, in the
-// pods' namespace, the way the CLI reads them. Chains then end at a present
-// object, and an empty list is enough for a workload that owns its pods
-// directly. A pod in the pods list is also known as an owner, which covers a
-// leader pod that controls other objects. A pod whose chain stops at a
-// controller that is not in owners is dropped and named in Warnings, because a
-// gone owner and a missing one cannot be told apart. The caller has to show
-// Warnings, or a missing owner reads as a workload without pods.
+// StatefulSets of a LeaderWorkerSet, or the RayCluster of a RayService. Pass the
+// objects between the workload and its pods. An empty list is enough for a
+// workload that owns its pods directly. A pod in the pods list is also known as
+// an owner, which covers a leader pod that controls other objects. A pod whose
+// chain stops at a controller that is not in owners does not belong, as in the
+// CLI, and is dropped without a warning, so a forgotten owner reads as a
+// workload with fewer pods. A chain longer than the depth limit is dropped and
+// named in Warnings, which the caller should show.
 export async function attributePods(
   definition: Karta,
   tree: WorkloadTree,

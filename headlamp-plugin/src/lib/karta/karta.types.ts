@@ -176,6 +176,6 @@ export interface PodAttribution {
   // What could not be resolved without failing the call. An ancestor instance
   // whose selector could not be evaluated for a pod: that pod still counts toward
   // the ancestor total, but toward none of its instances. Pods left out because
-  // their owner chain stopped at a controller that was not given, or ran too long.
+  // their owner chain ran past the depth limit.
   Warnings: string[];
 }

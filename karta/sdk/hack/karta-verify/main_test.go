@@ -36,6 +36,8 @@ func TestRunVerifiesWorkloadKind(t *testing.T) {
 	karta := definitionPath(t)
 	matching := writeFile(t, dir, "matching.yaml", "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: demo\n")
 	mismatched := writeFile(t, dir, "mismatched.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n")
+	wrongGroup := writeFile(t, dir, "wrong-group.yaml", "apiVersion: apps/v1\nkind: CronJob\nmetadata:\n  name: demo\n")
+	wrongVersion := writeFile(t, dir, "wrong-version.yaml", "apiVersion: batch/v1beta1\nkind: CronJob\nmetadata:\n  name: demo\n")
 	missing := writeFile(t, dir, "missing.yaml", "metadata:\n  name: demo\n")
 	missingKind := writeFile(t, dir, "missing-kind.yaml", "apiVersion: batch/v1\nmetadata:\n  name: demo\n")
 
@@ -57,6 +59,20 @@ func TestRunVerifiesWorkloadKind(t *testing.T) {
 			wantCode:    1,
 			wantErr:     true,
 			wantContain: []string{"expected batch/v1 CronJob", "got apps/v1 Deployment"},
+		},
+		{
+			name:        "mismatched group is rejected",
+			workload:    wrongGroup,
+			wantCode:    1,
+			wantErr:     true,
+			wantContain: []string{"expected batch/v1 CronJob", "got apps/v1 CronJob"},
+		},
+		{
+			name:        "mismatched version is rejected",
+			workload:    wrongVersion,
+			wantCode:    1,
+			wantErr:     true,
+			wantContain: []string{"expected batch/v1 CronJob", "got batch/v1beta1 CronJob"},
 		},
 		{
 			name:        "missing type metadata is rejected",

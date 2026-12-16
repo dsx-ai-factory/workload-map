@@ -8,7 +8,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
@@ -232,6 +234,90 @@ var _ = Describe("Build", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tree.Children).To(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("Build rejects a workload whose type differs from the karta root", func() {
+	ctx := context.Background()
+
+	// pyflowWorkload returns the PyFlow sample as an unstructured map so a table
+	// entry can rewrite or drop apiVersion and kind.
+	pyflowWorkload := func() map[string]any {
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(types.NewPyFlowObject())
+		Expect(err).NotTo(HaveOccurred())
+		return obj
+	}
+
+	DescribeTable("checks apiVersion and kind exactly",
+		func(mutate func(map[string]any), wantErr string) {
+			obj := pyflowWorkload()
+			mutate(obj)
+			factory := resource.NewComponentFactoryFromObject(types.PyFlowKarta(), &unstructured.Unstructured{Object: obj})
+			tree, err := Build(ctx, factory)
+			if wantErr == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(tree).NotTo(BeNil())
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring(wantErr)))
+			Expect(tree).To(BeNil())
+		},
+		Entry("matching group, version and kind", func(map[string]any) {}, ""),
+		Entry("different kind", func(o map[string]any) { o["kind"] = "Reactor" },
+			"expected jobs.example.com/v1 PyFlow; got jobs.example.com/v1 Reactor"),
+		Entry("different version", func(o map[string]any) { o["apiVersion"] = "jobs.example.com/v2" },
+			"expected jobs.example.com/v1 PyFlow; got jobs.example.com/v2 PyFlow"),
+		Entry("different group", func(o map[string]any) { o["apiVersion"] = "other.example.com/v1" },
+			"expected jobs.example.com/v1 PyFlow; got other.example.com/v1 PyFlow"),
+		Entry("kind differs only in case", func(o map[string]any) { o["kind"] = "Pyflow" },
+			"expected jobs.example.com/v1 PyFlow; got jobs.example.com/v1 Pyflow"),
+		Entry("group differs only in case", func(o map[string]any) { o["apiVersion"] = "Jobs.example.com/v1" },
+			"expected jobs.example.com/v1 PyFlow; got Jobs.example.com/v1 PyFlow"),
+		Entry("missing apiVersion", func(o map[string]any) { delete(o, "apiVersion") },
+			"workload is missing apiVersion or kind"),
+		Entry("missing kind", func(o map[string]any) { delete(o, "kind") },
+			"workload is missing apiVersion or kind"),
+		Entry("apiVersion with too many parts", func(o map[string]any) { o["apiVersion"] = "a/b/c" },
+			`malformed apiVersion "a/b/c"`),
+		Entry("apiVersion with an empty version", func(o map[string]any) { o["apiVersion"] = "jobs.example.com/" },
+			`malformed apiVersion "jobs.example.com/"`),
+		Entry("non-string apiVersion", func(o map[string]any) { o["apiVersion"] = int64(1) }, // a JSON number once copied
+			"malformed apiVersion: float64, expected string"),
+		Entry("non-string kind", func(o map[string]any) { o["kind"] = []any{"PyFlow"} },
+			"malformed kind: []interface {}, expected string"),
+		Entry("apiVersion with a leading slash", func(o map[string]any) { o["apiVersion"] = "/v1" },
+			`malformed apiVersion "/v1"`),
+		Entry("empty apiVersion string", func(o map[string]any) { o["apiVersion"] = "" },
+			"workload is missing apiVersion or kind"),
+	)
+
+	It("names the type of a non-string apiVersion without echoing its content", func() {
+		obj := pyflowWorkload()
+		obj["apiVersion"] = map[string]any{"secret": "do-not-echo"}
+		_, err := Build(ctx, resource.NewComponentFactoryFromObject(types.PyFlowKarta(), &unstructured.Unstructured{Object: obj}))
+		Expect(err).To(MatchError(ContainSubstring("malformed apiVersion: map[string]interface {}, expected string")))
+		Expect(err.Error()).NotTo(ContainSubstring("do-not-echo"))
+	})
+
+	It("rejects a typed object whose TypeMeta is empty", func() {
+		obj := types.NewPyFlowObject()
+		obj.TypeMeta = metav1.TypeMeta{}
+		tree, err := Build(ctx, resource.NewComponentFactoryFromObject(types.PyFlowKarta(), obj))
+		Expect(err).To(MatchError(ContainSubstring("workload is missing apiVersion or kind")))
+		Expect(tree).To(BeNil())
+	})
+
+	It("names both types for a Job given to a CronJob definition", func() {
+		karta := bareJobKarta()
+		karta.Spec.StructureDefinition.RootComponent.Kind.Kind = "CronJob"
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "batch/v1",
+			"kind":       "Job",
+			"metadata":   map[string]any{"name": "pi"},
+		}}
+		tree, err := Build(ctx, resource.NewComponentFactoryFromObject(karta, obj))
+		Expect(err).To(MatchError(ContainSubstring("expected batch/v1 CronJob; got batch/v1 Job")))
+		Expect(tree).To(BeNil())
 	})
 })
 

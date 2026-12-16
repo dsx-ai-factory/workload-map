@@ -124,7 +124,7 @@ TOTAL       3          0     500m   320Mi
 
 The structure and the desired scale are real. The pods and the live status are absent, because the workload does not exist yet.
 
-`kli` finds the definition for the manifest in the built-in catalog and in the cluster, if it can reach one. It does not read a definition from a local file. To preview a manifest with a definition that you wrote, apply the definition to the cluster first. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md).
+`kli` finds the definition for the manifest in the built-in catalog and in the cluster, if it can reach one. It does not read a definition from a local file. The manifest must match the group, version, and kind of a definition exactly. For a manifest at another version of a covered kind, `kli` reports that no definition covers it and names the versions that the definitions cover. To preview a manifest with a definition that you wrote, apply the definition to the cluster first. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md).
 
 ## List and Export Definitions
 

@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
@@ -392,7 +393,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -456,7 +457,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -487,7 +488,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -552,7 +553,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -609,7 +610,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -660,7 +661,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -697,7 +698,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -741,7 +742,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -784,7 +785,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 				summary, err := NewStructureSummary(karta)
 				Expect(err).NotTo(HaveOccurred())
 
@@ -828,7 +829,7 @@ var _ = Describe("Gang Scheduling", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(summary.hasScaleDefinition).To(BeFalse())
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 
 				// Root component should return total leaf count in its subtree (2)
 				scale, err := CalculateSubtreeScale(ctx, "pytorch-job", nil, factory, summary)
@@ -890,7 +891,7 @@ var _ = Describe("Gang Scheduling", func() {
 				Expect(summary.hasScaleDefinition).To(BeFalse())
 				Expect(summary.leafComponents).To(ContainElements("worker", "master", "storage"))
 
-				factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: obj})
+				factory := newMatchingFactory(karta, &unstructured.Unstructured{Object: obj})
 
 				// Should return 3 (worker, master, storage are leaf components in cluster subtree)
 				scale, err := CalculateSubtreeScale(ctx, "cluster", nil, factory, summary)
@@ -969,7 +970,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, jobgroupObject)
+				factory := newMatchingFactory(karta, jobgroupObject)
 
 				// Test scale for all instances (nil instanceId)
 				allScale, err := CalculateSubtreeScale(ctx, "job", nil, factory, summary)
@@ -1040,7 +1041,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, jobgroupObject)
+				factory := newMatchingFactory(karta, jobgroupObject)
 
 				// Test scale for all instances (nil instanceId)
 				allScale, err := CalculateSubtreeScale(ctx, "job", nil, factory, summary)
@@ -1107,7 +1108,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, jobgroupObject)
+				factory := newMatchingFactory(karta, jobgroupObject)
 
 				// Test scale for all instances (nil instanceId) - should count all instances
 				allScale, err := CalculateSubtreeScale(ctx, "job", nil, factory, summary)
@@ -1165,7 +1166,7 @@ var _ = Describe("Gang Scheduling", func() {
 					},
 				}
 
-				factory := resource.NewComponentFactoryFromObject(karta, jobgroupObject)
+				factory := newMatchingFactory(karta, jobgroupObject)
 
 				// Test scale for non-existent instance
 				nonExistentId := "non-existent"
@@ -1195,3 +1196,27 @@ var _ = Describe("Gang Scheduling", func() {
 		})
 	})
 })
+
+// testRootKind is the workload type stamped on fixtures that do not name one.
+var testRootKind = v1alpha1.GroupVersionKind{Group: "test.example.com", Version: "v1", Kind: "TestWorkload"}
+
+// withTestRootKind gives a fixture karta a root kind when it has none, so the
+// factory's workload type check has something to compare against.
+func withTestRootKind(karta *v1alpha1.Karta) *v1alpha1.Karta {
+	if karta.Spec.StructureDefinition.RootComponent.Kind == nil {
+		kind := testRootKind
+		karta.Spec.StructureDefinition.RootComponent.Kind = &kind
+	}
+	return karta
+}
+
+// newMatchingFactory builds a factory whose workload carries the karta root's
+// apiVersion and kind, filling them in when the fixture leaves them unset.
+func newMatchingFactory(karta *v1alpha1.Karta, obj *unstructured.Unstructured) *resource.ComponentFactory {
+	kind := withTestRootKind(karta).Spec.StructureDefinition.RootComponent.Kind
+	if obj.GetAPIVersion() == "" && obj.GetKind() == "" {
+		obj.SetAPIVersion(schema.GroupVersion{Group: kind.Group, Version: kind.Version}.String())
+		obj.SetKind(kind.Kind)
+	}
+	return resource.NewComponentFactoryFromObject(karta, obj)
+}

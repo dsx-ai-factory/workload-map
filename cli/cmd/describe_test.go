@@ -24,8 +24,10 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 )
 
 var (
@@ -659,18 +661,196 @@ func TestDescribeFileModeReportsAnUnreadableFile(t *testing.T) {
 	}
 }
 
-// A CRD serves several versions and a definition names one, so a manifest
-// written at another version of the same kind is still covered.
-func TestDescribeFileModeResolvesAnotherServedVersion(t *testing.T) {
+// A definition's paths are written against one version's schema, so a manifest
+// at another version of the same kind is refused, naming the covered versions.
+// A machine format still gets the parseable no-definition object.
+func TestDescribeFileModeRejectsAnotherServedVersion(t *testing.T) {
+	isolateConfig(t)
+	t.Setenv("KARTA_OUTPUT", "")
 	noCluster(t)
 
 	manifest := strings.Replace(jobSetManifest, "jobset.x-k8s.io/v1alpha2", "jobset.x-k8s.io/v1beta1", 1)
-	out, errOut, code := runDescribeCmd(t, "-f", writeManifest(t, manifest))
-	if code != 0 {
-		t.Fatalf("expected exit 0, got %d\n%s", code, errOut)
+	path := writeManifest(t, manifest)
+	const wantErr = "no Karta definition covers this workload type: jobset.x-k8s.io/v1beta1/JobSet; " +
+		"available versions: v1alpha2"
+	const covered = "definitions cover JobSet.jobset.x-k8s.io at versions: v1alpha2; write the manifest at one of them"
+	// --catalog-only reads no cluster definitions, so it must not offer applying one.
+	for _, mode := range []struct {
+		flags []string
+		hint  string
+	}{
+		{hint: covered + ", or apply a Karta definition for this version"},
+		{flags: []string{"--catalog-only"}, hint: covered},
+	} {
+		for _, format := range []string{"", "json", "yaml"} {
+			t.Run(strings.Join(append(mode.flags, "format "+format), " "), func(t *testing.T) {
+				args := append([]string{"-f", path}, mode.flags...)
+				if format != "" {
+					args = append(args, "-o", format)
+				}
+				out, errOut, code := runDescribeCmd(t, args...)
+				if code != ExitNotFound {
+					t.Fatalf("expected exit %d, got %d\n%s", ExitNotFound, code, errOut)
+				}
+				if !strings.Contains(errOut, wantErr) {
+					t.Errorf("stderr missing %q\n%s", wantErr, errOut)
+				}
+				if format == "" {
+					if out != "" {
+						t.Errorf("expected no stdout for the table, got\n%s", out)
+					}
+					return
+				}
+				var reported machineError
+				decode := func(data []byte, v any) error { return yaml.Unmarshal(data, v) }
+				if format == "json" {
+					decode = json.Unmarshal
+				}
+				if err := decode([]byte(out), &reported); err != nil {
+					t.Fatalf("decode %s: %v\n%s", format, err, out)
+				}
+				want := machineError{
+					Error:   noDefinitionReason,
+					GVK:     "jobset.x-k8s.io/v1beta1/JobSet",
+					Message: noDefinitionMessage,
+					Hint:    mode.hint,
+				}
+				if reported != want {
+					t.Errorf("payload\n got %+v\nwant %+v", reported, want)
+				}
+			})
+		}
 	}
-	if !strings.Contains(out, "JobSet/preprocess") {
-		t.Errorf("output missing the workload\n%s", out)
+}
+
+// A type no definition covers at any version gets the plain hint, except under
+// --catalog-only, which reads no cluster definitions and so cannot offer one.
+func TestDescribeFileModeUnknownTypeHint(t *testing.T) {
+	isolateConfig(t)
+	t.Setenv("KARTA_OUTPUT", "")
+	noCluster(t)
+
+	manifest := strings.Replace(jobSetManifest, "jobset.x-k8s.io/v1alpha2", "widgets.example.com/v1", 1)
+	manifest = strings.Replace(manifest, "kind: JobSet", "kind: Widget", 1)
+	path := writeManifest(t, manifest)
+	const wantErr = "no Karta definition covers this workload type: widgets.example.com/v1/Widget"
+	for _, mode := range []struct {
+		flags []string
+		hint  string
+	}{
+		{hint: noDefinitionHint},
+		{flags: []string{"--catalog-only"}, hint: `"kli definitions --catalog-only" lists the types Karta covers; ` +
+			"retry without --catalog-only to include definitions applied to the cluster"},
+	} {
+		for _, format := range []string{"json", "yaml"} {
+			t.Run(strings.Join(append(mode.flags, "format "+format), " "), func(t *testing.T) {
+				out, errOut, code := runDescribeCmd(t, append([]string{"-f", path, "-o", format}, mode.flags...)...)
+				if code != ExitNotFound {
+					t.Fatalf("expected exit %d, got %d\n%s", ExitNotFound, code, errOut)
+				}
+				if !strings.Contains(errOut, wantErr) {
+					t.Errorf("stderr missing %q\n%s", wantErr, errOut)
+				}
+				var reported machineError
+				decode := func(data []byte, v any) error { return yaml.Unmarshal(data, v) }
+				if format == "json" {
+					decode = json.Unmarshal
+				}
+				if err := decode([]byte(out), &reported); err != nil {
+					t.Fatalf("decode %s: %v\n%s", format, err, out)
+				}
+				want := machineError{
+					Error:   noDefinitionReason,
+					GVK:     "widgets.example.com/v1/Widget",
+					Message: noDefinitionMessage,
+					Hint:    mode.hint,
+				}
+				if reported != want {
+					t.Errorf("payload\n got %+v\nwant %+v", reported, want)
+				}
+			})
+		}
+	}
+}
+
+// The covered versions are the ones a retry can resolve: one definition per
+// version, the same group and kind matched exactly, most stable first.
+func TestUnsupportedVersionNamesResolvableVersions(t *testing.T) {
+	job := func(name, group, version string) *v1alpha1.Karta {
+		return newTestKarta(name, v1alpha1.GroupVersionKind{Group: group, Version: version, Kind: "Job"}, "job", nil)
+	}
+	requested := schema.GroupVersionKind{Group: "batch", Version: "v3", Kind: "Job"}
+	tests := []struct {
+		name      string
+		kartas    []*v1alpha1.Karta
+		gvk       schema.GroupVersionKind
+		available string // empty: the plain no-definition miss
+	}{
+		{
+			name: "several versions, most stable first",
+			kartas: []*v1alpha1.Karta{job("a", "batch", "v1beta1"), job("b", "batch", "v2"),
+				job("c", "batch", "v10"), job("d", "batch", "v1")},
+			gvk:       requested,
+			available: "v10, v2, v1, v1beta1",
+		},
+		{
+			name:      "an ambiguous version is left out",
+			kartas:    []*v1alpha1.Karta{job("a", "batch", "v1"), job("b", "batch", "v1"), job("c", "batch", "v2")},
+			gvk:       requested,
+			available: "v2",
+		},
+		{
+			name:   "only ambiguous versions",
+			kartas: []*v1alpha1.Karta{job("a", "batch", "v1"), job("b", "batch", "v1")},
+			gvk:    requested,
+		},
+		{
+			name:      "the same kind in another group is not offered",
+			kartas:    []*v1alpha1.Karta{job("a", "example.com", "v2"), job("b", "batch", "v1")},
+			gvk:       requested,
+			available: "v1",
+		},
+		{
+			name:   "only another group",
+			kartas: []*v1alpha1.Karta{job("a", "example.com", "v1")},
+			gvk:    requested,
+		},
+		{
+			name:   "kind differs only in case",
+			kartas: []*v1alpha1.Karta{job("a", "batch", "v1")},
+			gvk:    schema.GroupVersionKind{Group: "batch", Version: "v3", Kind: "job"},
+		},
+		{
+			name:   "group differs only in case",
+			kartas: []*v1alpha1.Karta{job("a", "batch", "v1")},
+			gvk:    schema.GroupVersionKind{Group: "Batch", Version: "v3", Kind: "Job"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := unsupportedVersion(definitions.New(tt.kartas, nil), tt.gvk, false)
+
+			var miss noDefinitionNotFound
+			if !errors.As(err, &miss) || miss.code != ExitNotFound {
+				t.Fatalf("expected a no-definition miss with exit %d, got %#v", ExitNotFound, err)
+			}
+			wantErr := noDefinitionMessage + ": " + definitions.FormatGVK(tt.gvk)
+			wantHint := noDefinitionHint
+			if tt.available != "" {
+				wantErr += "; available versions: " + tt.available
+				wantHint = "definitions cover " + tt.gvk.GroupKind().String() + " at versions: " + tt.available +
+					"; write the manifest at one of them, or apply a Karta definition for this version"
+			}
+			if err.Error() != wantErr {
+				t.Errorf("error\n got %q\nwant %q", err.Error(), wantErr)
+			}
+			if miss.subject.Hint != wantHint {
+				t.Errorf("hint\n got %q\nwant %q", miss.subject.Hint, wantHint)
+			}
+			if miss.subject.GVK != definitions.FormatGVK(tt.gvk) || miss.subject.Error != noDefinitionReason {
+				t.Errorf("unexpected payload %+v", miss.subject)
+			}
+		})
 	}
 }
 

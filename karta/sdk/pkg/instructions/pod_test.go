@@ -247,6 +247,10 @@ var _ = Describe("Pod Utils", func() {
 		BeforeEach(func() {
 			ctrl = gomock.NewController(GinkgoT())
 			mockAccessor = resource.NewMockComponentAccessor(ctrl)
+			mockAccessor.EXPECT().GetObject().Return(map[string]interface{}{
+				"apiVersion": "test.example.com/v1",
+				"kind":       testRootKind.Kind,
+			}, nil).AnyTimes()
 
 			pod := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{
@@ -273,7 +277,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				instancePtr, err := InferPodComponentInstance(ctx, podQuerier, "non-existent", factory)
 				Expect(err).To(HaveOccurred())
@@ -300,7 +304,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return definition not found error (no instanceIdPath)
 				mockAccessor.EXPECT().
@@ -342,7 +346,7 @@ var _ = Describe("Pod Utils", func() {
 			})
 
 			It("should return matching instance ID", func() {
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return multiple instance IDs
 				mockAccessor.EXPECT().
@@ -368,7 +372,7 @@ var _ = Describe("Pod Utils", func() {
 			})
 
 			It("should return nil when matching returns empty string", func() {
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return single empty instance ID (single instance case)
 				mockAccessor.EXPECT().
@@ -401,7 +405,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return multiple instance IDs
 				mockAccessor.EXPECT().
@@ -438,7 +442,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return error
 				mockAccessor.EXPECT().
@@ -472,7 +476,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return instance IDs
 				mockAccessor.EXPECT().
@@ -500,7 +504,7 @@ var _ = Describe("Pod Utils", func() {
 						},
 					},
 				}
-				factory = resource.NewComponentFactory(karta, mockAccessor)
+				factory = resource.NewComponentFactory(withTestRootKind(karta), mockAccessor)
 
 				// Mock GetInstanceIds to return instance IDs
 				mockAccessor.EXPECT().

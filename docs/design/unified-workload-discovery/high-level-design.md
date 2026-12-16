@@ -808,7 +808,7 @@ Each row is one pull request, tracked as a sub-issue of [issue #805](https://git
 | 1 | 1 | Shared discovery library: the owner climb, merged owner trees, and a filter for Pod changes that can move a Pod | D | Discovery: From Each Pod to Its Root Workload |
 | 2 | 1 | In-memory workload tree: reader, notifier and writer APIs, revisions and readiness | 1 | The In-Memory Workload Tree |
 | 3 | 1 | Controller skeleton: the binary, its configuration, leader election, and the readiness gate | 2 | Restart, Readiness, and Replicas |
-| 4 | 1 | Metrics exporter on the tree, compared against today's exporter's output | 3 | Workload Events and Consumers |
+| 4 | 1 | Metrics exporter on the tree, compared against today's exporter's output | 3; Karta metrics also 6 | Workload Events and Consumers |
 | 5 | 1 | Grouping rules; today's Pod association becomes one rule | 2 | Grouping Workloads Under a Parent |
 | 12 | 1 | Helm chart: the unified controller replaces today's exporter in the `karta` chart, with the `exporter` values mapped; updates the Helm Chart Values reference and the install page | 4, 5, 6 | Helm Chart |
 | 6 | 2 | Karta enricher: built-in catalog, cluster definitions as a setting, the kli check | 2 | Karta Enricher |
@@ -816,7 +816,7 @@ Each row is one pull request, tracked as a sub-issue of [issue #805](https://git
 | 8 | 2 | CR exporter, with Karta in the CR as a setting; adds its chart values if 12 has merged | 3, 7 | Workload Events and Consumers |
 | 9 | 2 | Freshness signal; adds its chart values if 12 has merged | 3 | Decisions and Open Questions, question 5 |
 | 10 | 3 | Scale test at 30K Pods: API load, memory, time to reflect a change, drain and recovery | 4, 8 | Goals and Non-Goals |
-| 11 | 4 | kli and Headlamp on the shared library | 1, 9 | kli and Headlamp |
+| 11 | 4 | kli and Headlamp on the shared library | 1, 5, 9 | kli and Headlamp |
 
 The Helm chart is numbered 12 so the epic's existing numbers stay the same. It belongs to phase 1, because migration step 1 ships the controller in place of today's exporter, but it needs the Karta enricher from phase 2: today's exporter publishes Karta status, so the switch cannot drop it.
 

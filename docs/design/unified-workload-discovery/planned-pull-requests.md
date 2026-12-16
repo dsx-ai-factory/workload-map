@@ -38,6 +38,7 @@ Done when:
 - [ ] It keeps the merged owner tree for each root, not only the root and the Pods. A Pod can be an intermediate owner, as in a LeaderWorkerSet.
 - [ ] It reacts to Pod changes that can move a Pod to another workload, and to changes in the Pod fields the tree stores (phase, node, device use).
 - [ ] It finds a changed owner's descendants directly, without rescanning the namespace.
+- [ ] One function decides which owner the climb follows, and the resolver, the change filter and the descendant lookup all use it.
 - [ ] Unit tests cover missing owners, late owners, wrapper kinds, re-parented owners, deletions and the LeaderWorkerSet chain.
 
 Needs (D). Part of #805. Design: #806, "Discovery: From Each Pod to Its Root Workload".

@@ -367,6 +367,33 @@ var _ = Describe("Pod Utils", func() {
 				Expect(*instancePtr).To(Equal("gpu-workers"))
 			})
 
+			DescribeTable("should return the matching instance ID when instance IDs repeat",
+				func(instanceIds []string) {
+					factory = resource.NewComponentFactory(karta, mockAccessor)
+
+					mockAccessor.EXPECT().
+						ExtractInstanceIds(ctx, karta.Spec.StructureDefinition.RootComponent).
+						Return(instanceIds, nil)
+
+					pod := &corev1.Pod{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "test-pod",
+							Namespace: "default",
+							Labels: map[string]string{
+								"group": "worker",
+							},
+						},
+					}
+
+					instancePtr, err := InferPodComponentInstance(ctx, resource.NewPodQuerier(pod), "worker", factory)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(instancePtr).NotTo(BeNil())
+					Expect(*instancePtr).To(Equal("worker"))
+				},
+				Entry("only the matching id repeats", []string{"worker", "worker"}),
+				Entry("the matching id repeats alongside another id", []string{"worker", "worker", "ps"}),
+			)
+
 			It("should return nil when matching returns empty string", func() {
 				factory = resource.NewComponentFactory(karta, mockAccessor)
 

@@ -103,6 +103,7 @@ export interface Pod {
     namespace?: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
+    ownerReferences?: { uid?: string; controller?: boolean; [field: string]: unknown }[];
     [field: string]: unknown;
   };
   status?: {

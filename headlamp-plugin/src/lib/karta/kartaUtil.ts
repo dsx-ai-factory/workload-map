@@ -135,10 +135,12 @@ function matchesSelector(
 // Whether a pod belongs to the workload. The engine gives every pod to the
 // single pod-owning component of a definition that has no pod selector, so a
 // pod of another workload would be counted. A pod belongs when the workload's
-// own spec.selector matches its labels, or when it is owned by the workload or
-// by one of ownerUids, the objects the workload creates that own pods in turn
-// (Jobs, ReplicaSets and the like). Without either there is no membership
-// evidence, so no pod belongs to the workload.
+// own spec.selector matches its labels and no other controller runs it, or when
+// it is owned by the workload or by one of ownerUids, the objects the workload
+// creates that own pods in turn (Jobs, ReplicaSets and the like). A controller
+// that is neither the workload nor listed in ownerUids claims the pod for
+// itself, as Kubernetes does before it adopts a pod. Without a selector match
+// or an owner there is no membership evidence, so the pod does not belong.
 function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): boolean {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
@@ -148,15 +150,16 @@ function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): b
     return false;
   }
 
+  const ownedByUs = (ownerUid?: string) =>
+    ownerUid !== undefined && (ownerUid === uid || ownerUids.includes(ownerUid));
+  const owners = pod.metadata.ownerReferences ?? [];
+  const controller = owners.find(owner => owner.controller === true);
+
   const selector = toLabelSelector((workload.spec as { selector?: unknown } | undefined)?.selector);
   if (selector !== undefined && matchesSelector(pod.metadata.labels ?? {}, selector)) {
-    return true;
+    return controller === undefined || ownedByUs(controller.uid);
   }
-
-  const owners = (pod.metadata.ownerReferences ?? []) as { uid?: string }[];
-  return owners.some(
-    owner => owner.uid !== undefined && (owner.uid === uid || ownerUids.includes(owner.uid))
-  );
+  return owners.some(owner => ownedByUs(owner.uid));
 }
 
 // pods is plain pod JSON. For Headlamp pods, pass pods.map(pod => pod.jsonData).
@@ -165,8 +168,10 @@ function belongsToWorkload(workload: Workload, pod: Pod, ownerUids: string[]): b
 // that match no component selector come back as unattributed.
 //
 // A pod that its selector does not match is still kept when the workload owns
-// it directly, or one of ownerUids does. A caller that lists the Jobs or
-// ReplicaSets of a JobSet, CronJob or similar passes their uids here.
+// it directly, or one of ownerUids does. A pod its selector matches is dropped
+// when another controller runs it. A caller passes the uids of the objects the
+// workload creates here: the ReplicaSets of a Deployment, the Jobs of a CronJob
+// or JobSet, and the like.
 export async function attributePods(
   definition: Karta,
   tree: WorkloadTree,

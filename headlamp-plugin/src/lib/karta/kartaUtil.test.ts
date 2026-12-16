@@ -516,7 +516,7 @@ describe('attributePods', () => {
       // Pods of a Deployment are owned by its ReplicaSet, never by the Deployment itself.
       const owned = (name: string, app: string): Pod => {
         const pod = podNamed(name, true, { app });
-        pod.metadata.ownerReferences = [{ uid: `uid-rs-${app}` }];
+        pod.metadata.ownerReferences = [{ uid: `uid-rs-${app}`, controller: true }];
         return pod;
       };
       const pods = [
@@ -526,7 +526,7 @@ describe('attributePods', () => {
       ];
 
       const tree = await buildTree(deployment, workload);
-      const result = await attributePods(deployment, tree, pods, workload);
+      const result = await attributePods(deployment, tree, pods, workload, ['uid-rs-a']);
 
       expect(result.Pods.map(pod => [pod.Name, pod.Component])).toEqual([
         ['a-1', 'deployment'],
@@ -537,6 +537,31 @@ describe('attributePods', () => {
         ['deployment', 2, 2],
         ['replicaset', 0, 0],
       ]);
+    });
+
+    it('drops a pod that matches the selector but is run by another controller', async () => {
+      const workload = bareWorkload(
+        { selector: { matchLabels: { app: 'web' } } },
+        { uid: 'uid-web' }
+      );
+      const owned = (name: string, ownerUid: string, controller: boolean): Pod => {
+        const pod = podNamed(name, true, { app: 'web' });
+        pod.metadata.ownerReferences = [{ uid: ownerUid, controller }];
+        return pod;
+      };
+      const pods = [
+        owned('web-1', 'uid-rs', true),
+        owned('hook', 'uid-job', true),
+        owned('viewer', 'uid-other', false),
+        podNamed('loose', true, { app: 'web' }),
+      ];
+
+      expect(await attributedNames(workload, pods, ['uid-rs'])).toEqual([
+        'web-1',
+        'viewer',
+        'loose',
+      ]);
+      expect(await attributedNames(workload, pods)).toEqual(['viewer', 'loose']);
     });
 
     it('drops a pod owned through an intermediate object unless its uid is listed', async () => {

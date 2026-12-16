@@ -802,7 +802,7 @@ One metrics-visible change needs planning before step 6: Karta definitions from 
 
 ## Delivery Plan
 
-Each row is one pull request, tracked as a sub-issue of [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). Needs lists the pull requests that must merge first. The numbers match the epic's task list. [Planned Pull Requests](planned-pull-requests.md) has the scope and Done when checklist of each one.
+Each row is one pull request, tracked as a sub-issue of [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). Needs lists the pull requests that must merge first. The numbers match the epic's task list.
 
 | PR | Phase | Scope | Needs | Design section |
 | --- | --- | --- | --- | --- |

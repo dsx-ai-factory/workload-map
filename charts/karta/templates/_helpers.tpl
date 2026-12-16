@@ -147,16 +147,22 @@ prometheus
 {{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
 {{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
 {{- $ca := dig "ca" dict ($monitor.tlsConfig | default dict) -}}
-{{- if and $ca.configMap $ca.secret -}}
-{{- fail "exporter.serviceMonitor.tlsConfig.ca sets both configMap and secret: choose one. When upgrading with --reuse-values, set the other to null" -}}
-{{- end -}}
+{{- /* A source counts once its key is present, even as {}, as the ServiceMonitor passes it on. */ -}}
+{{- $kinds := list -}}
 {{- range $kind := list "configMap" "secret" -}}
-{{- with index $ca $kind -}}
-{{- if not (and .name .key) -}}
+{{- if hasKey $ca $kind -}}
+{{- $kinds = append $kinds $kind -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $kinds) 1 -}}
+{{- fail "exporter.serviceMonitor.tlsConfig.ca sets both configMap and secret, counting an empty one: choose one. To switch between them, run helm upgrade with --reset-then-reuse-values, set the new one, and set the old one to null" -}}
+{{- end -}}
+{{- range $kind := $kinds -}}
+{{- $ref := index $ca $kind | default dict -}}
+{{- if not (and $ref.name $ref.key) -}}
 {{- fail (printf "exporter.serviceMonitor.tlsConfig.ca.%s needs a name and a key" $kind) -}}
 {{- end -}}
-{{- dict "kind" $kind "name" .name "key" .key | toJson -}}
-{{- end -}}
+{{- dict "kind" $kind "name" $ref.name "key" $ref.key | toJson -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

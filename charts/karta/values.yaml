@@ -128,8 +128,10 @@ exporter:
     # Verification for the HTTPS scrape, such as ca and serverName. The exporter
     # judges its certificate with the same ca, which the chart mounts when it
     # names a ConfigMap or Secret, and serverName. Set only one of
-    # ca.configMap and ca.secret. insecureSkipVerify is rejected. Requires
-    # metrics.delivery.prometheus.tls.existingSecret.
+    # ca.configMap and ca.secret, and leave the other out rather than empty.
+    # To switch between them, run helm upgrade with --reset-then-reuse-values,
+    # set the new one, and set the old one to null. insecureSkipVerify is
+    # rejected. Requires metrics.delivery.prometheus.tls.existingSecret.
     tlsConfig: {}
 
   rbac:

@@ -362,9 +362,13 @@ describe('attributePods', () => {
       };
     }
 
-    async function attributedNames(workload: Workload, pods: Pod[]): Promise<string[]> {
+    async function attributedNames(
+      workload: Workload,
+      pods: Pod[],
+      ownerUids: string[] = []
+    ): Promise<string[]> {
       const tree = await buildTree(bare, workload);
-      const result = await attributePods(bare, tree, pods, workload);
+      const result = await attributePods(bare, tree, pods, workload, ownerUids);
       return result.Pods.map(pod => pod.Name);
     }
 
@@ -493,12 +497,110 @@ describe('attributePods', () => {
       ]);
     });
 
-    it('drops a pod owned through an intermediate object when the workload has no selector', async () => {
+    it('drops a pod owned through an intermediate object unless its uid is listed', async () => {
       const workload = bareWorkload({}, { uid: 'uid-a' });
       const viaReplicaSet = podNamed('via-rs', true, {});
       viaReplicaSet.metadata.ownerReferences = [{ uid: 'uid-rs' }];
 
       expect(await attributedNames(workload, [viaReplicaSet])).toEqual([]);
+      expect(await attributedNames(workload, [viaReplicaSet], ['uid-rs'])).toEqual(['via-rs']);
+    });
+
+    it.each([
+      ['a label query string', 'app=foo'],
+      ['null', null],
+      ['an array', ['app']],
+      ['flat with a non-string value', { app: 5 }],
+      ['match labels that is a string', { matchLabels: 'app=foo' }],
+      ['match expressions that is not an array', { matchExpressions: 5 }],
+      ['an expression without a key', { matchExpressions: [{ operator: 'Exists' }] }],
+      [
+        'expression values that is not an array',
+        { matchExpressions: [{ key: 'app', operator: 'In', values: 5 }] },
+      ],
+    ])('falls back to the owner check when spec.selector is %s', async (_label, selector) => {
+      const workload = bareWorkload({ selector }, { uid: 'uid-a' });
+      const owned = podNamed('owned', true, { app: 'foo' });
+      owned.metadata.ownerReferences = [{ uid: 'uid-a' }];
+
+      expect(await attributedNames(workload, [owned, podNamed('foreign', true, {})])).toEqual([
+        'owned',
+      ]);
+    });
+
+    it('counts the pods of a catalog CronJob through the uids of its Jobs', async () => {
+      const catalog = await listCatalog();
+      const cronjob = catalog.find(k => k.metadata?.name === 'batch-cronjob-v1') as Karta;
+      const workload: Workload = {
+        apiVersion: 'batch/v1',
+        kind: 'CronJob',
+        metadata: { name: 'nightly', namespace: 'default', uid: 'uid-cron' },
+        spec: {
+          jobTemplate: {
+            spec: { template: { spec: { containers: [{ name: 'main', image: 'busybox' }] } } },
+          },
+        },
+      };
+      const ownedBy = (name: string, jobUid: string): Pod => {
+        const pod = podNamed(name, true, {});
+        pod.metadata.ownerReferences = [{ uid: jobUid }];
+        return pod;
+      };
+      const pods = [ownedBy('nightly-1-x', 'uid-job-1'), ownedBy('other-1-x', 'uid-job-other')];
+
+      const tree = await buildTree(cronjob, workload);
+      const without = await attributePods(cronjob, tree, pods, workload);
+      const withJobs = await attributePods(cronjob, tree, pods, workload, ['uid-job-1']);
+
+      expect(without.Pods).toEqual([]);
+      expect(withJobs.Pods.map(pod => [pod.Name, pod.Component])).toEqual([
+        ['nightly-1-x', 'cronjob'],
+      ]);
+      expect(withJobs.Components.find(c => c.Name === 'cronjob')).toMatchObject({
+        Ready: 1,
+        Total: 1,
+      });
+    });
+
+    it('counts the pods of a catalog JobSet through the uids of its Jobs', async () => {
+      const catalog = await listCatalog();
+      const jobset = catalog.find(
+        k => k.metadata?.name === 'jobset-x-k8s-io-jobset-v1alpha2'
+      ) as Karta;
+      const workload: Workload = {
+        apiVersion: 'jobset.x-k8s.io/v1alpha2',
+        kind: 'JobSet',
+        metadata: { name: 'train', namespace: 'default', uid: 'uid-jobset' },
+        spec: {
+          replicatedJobs: [
+            {
+              name: 'workers',
+              replicas: 1,
+              template: {
+                spec: {
+                  parallelism: 1,
+                  template: { spec: { containers: [{ name: 'main', image: 'busybox' }] } },
+                },
+              },
+            },
+          ],
+        },
+      };
+      const pod = podNamed('train-workers-0-0', true, {
+        'jobset.sigs.k8s.io/replicatedjob-name': 'workers',
+      });
+      pod.metadata.ownerReferences = [{ uid: 'uid-job-0' }];
+
+      const tree = await buildTree(jobset, workload);
+      const result = await attributePods(jobset, tree, [pod], workload, ['uid-job-0']);
+
+      expect(result.Pods.map(p => [p.Name, p.Component, p.InstanceKey])).toEqual([
+        ['train-workers-0-0', 'replicatedjob', 'workers'],
+      ]);
+      expect(result.Components.find(c => c.Name === 'jobset')).toMatchObject({
+        Ready: 1,
+        Total: 1,
+      });
     });
 
     it('keeps only the pod itself for a Pod workload', async () => {

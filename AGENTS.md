@@ -15,7 +15,7 @@ Always do:
 - Cryptographically sign commits with `-S` using a configured GPG or SSH key.
 - Add SPDX + copyright header to new source and Markdown files.
 - Use Conventional Commits: `feat(scope):`, `fix(scope):`, `refactor(scope):`. Match an existing scope from `git log` when possible.
-- Reference an open GitHub issue in the PR.
+- Reference an open GitHub issue of this repository in the PR description with a closing keyword, for example `Fixes #123`. The issue must be assigned to the PR author before the PR opens. If it is not, the PR issue gate workflow closes the PR. Ask a maintainer for the assignment first.
 - Regenerate manifests after changing API types: `make lib-generate && make lib-manifests`.
 - Ship a recorded e2e flow with every new catalog definition (see Catalog Definitions in `CONTRIBUTING.md`): the recording is how the mapped states are proven, and the replay suite keeps proving them.
 - Add an executable `check-updates.sh` and offline Go tests for every new external workload or infrastructure operator; follow [Adding an operator](hack/e2e/README.md#adding-an-operator) and run `make test-e2e-updates`.
@@ -117,7 +117,7 @@ Use `git commit -s -S` to include both the DCO sign-off and the signature.
 Follow [Commit signing](CONTRIBUTING.md#commit-signing) for key setup and GitHub verification guidance.
 Only rewrite commits or force-push when the contributor explicitly requests it.
 
-Use the PR template at `.github/PULL_REQUEST_TEMPLATE.md`. Required: link to an open issue, run `make check`, add or update tests (or explain why none).
+Use the PR template at `.github/PULL_REQUEST_TEMPLATE.md`. Required: link to an open issue that is assigned to the author, with a closing keyword. Run `make check`, add or update tests (or explain why none).
 
 ## SPDX Headers
 

@@ -209,8 +209,13 @@ var _ = Describe("check", func() {
 				Expect(log).To(ContainSubstring(tc.wantLog))
 			}
 		},
-		Entry("skips an author with write access", gateCase{author: "Maint", wantLog: "@Maint has write access"}),
-		Entry("skips an admin author", gateCase{author: "admin1", wantLog: "@admin1 has write access"}),
+		Entry("closes a pull request from an author with write access",
+			gateCase{author: "Maint", body: "just a fix", wantClosed: true, wantComment: "@Maint, this pull request is closed"}),
+		Entry("closes a pull request from an admin", gateCase{author: "admin1", body: "just a fix", wantClosed: true, wantComment: "@admin1, this pull request is closed"}),
+		Entry("passes a maintainer with an assigned issue",
+			gateCase{author: "Maint", body: "Fixes #10", issues: map[int]map[string]any{10: assignedTo("maint", nil)}, wantLog: "#10 is open and assigned to @Maint"}),
+		Entry("skips after a maintainer reopens their own pull request",
+			gateCase{author: "Maint", events: []map[string]any{{"event": "reopened", "actor": map[string]string{"login": "Maint"}}}, wantLog: "@Maint reopened #42 with write access"}),
 		Entry("skips a bot author", gateCase{author: "renovate[bot]", authorType: "Bot", wantLog: "is a bot"}),
 		Entry("skips a closed pull request", gateCase{state: "closed", wantLog: "is closed. Nothing to check."}),
 		Entry("closes a pull request with no issue", gateCase{body: "just a fix", wantClosed: true, wantComment: "no closing keyword"}),
@@ -252,12 +257,14 @@ var _ = Describe("check", func() {
 			}, wantLog: "@maint reopened #42 with write access"}),
 		Entry("does not skip after an author reopen",
 			gateCase{events: []map[string]any{{"event": "reopened", "actor": map[string]string{"login": "outsider"}}}, wantClosed: true, wantComment: "no closing keyword"}),
-		Entry("treats read permission as an outsider", gateCase{author: "reader", wantClosed: true, wantComment: "@reader, this pull request is closed"}),
 		Entry("does not repeat the bot comment",
 			gateCase{comments: []map[string]any{{"user": map[string]string{"login": botLogin}, "body": "x " + marker}}, wantClosed: true}),
 		Entry("does not count a marker that a person quoted",
 			gateCase{comments: []map[string]any{{"user": map[string]string{"login": "outsider"}, "body": "> " + marker}}, wantClosed: true, wantComment: marker}),
-		Entry("closes nothing when the permission API fails", gateCase{permStatus: http.StatusInternalServerError, wantStatus: http.StatusInternalServerError}),
+		Entry("does not skip after a reopen with read access",
+			gateCase{events: []map[string]any{{"event": "reopened", "actor": map[string]string{"login": "reader"}}}, wantClosed: true, wantComment: "no closing keyword"}),
+		Entry("closes nothing when the permission API fails",
+			gateCase{events: []map[string]any{{"event": "reopened", "actor": map[string]string{"login": "maint"}}}, permStatus: http.StatusInternalServerError, wantStatus: http.StatusInternalServerError}),
 	)
 
 	It("writes nothing in a dry run and reports a notice", func() {
@@ -292,6 +299,7 @@ var _ = Describe("check", func() {
 		Expect(f.posted).To(HaveLen(1))
 		Expect(f.posted[0]).To(HavePrefix("@Outsider, this pull request is closed because it does not reference an issue that is assigned to you.\n"))
 		Expect(f.posted[0]).To(ContainSubstring("\n- #10 is not assigned to @Outsider.\n"))
+		Expect(f.posted[0]).To(ContainSubstring("2. Comment on the issue and ask a maintainer to assign it to you."))
 		Expect(f.posted[0]).To(ContainSubstring("https://github.com/dsx-ai-factory/workload-map/blob/main/CONTRIBUTING.md#before-you-start"))
 		Expect(f.posted[0]).To(HaveSuffix("\n" + marker))
 		Expect(f.tokens).To(ContainElement("Bearer test-token"))

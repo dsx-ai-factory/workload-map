@@ -371,14 +371,6 @@ describe('attributePods', () => {
               statusMappings: { running: [{ byPhase: 'running' }] },
             },
           },
-          // The kind the workload creates below itself, as a Deployment declares its ReplicaSet.
-          childComponents: [
-            {
-              name: 'replicaset',
-              ownerRef: 'bare',
-              kind: { group: 'apps', version: 'v1', kind: 'ReplicaSet' },
-            },
-          ],
         },
       },
     } as unknown as Karta;
@@ -448,7 +440,7 @@ describe('attributePods', () => {
       expect(await attributedNames([ownedBy('a-1', ['uid-rs-a', true])])).toEqual([]);
     });
 
-    // A pod controlled by a ReplicaSet, the kind the bare definition declares.
+    // A pod controlled by a ReplicaSet.
     function replicaSetPod(name: string, uid: string, rsName?: string): Pod {
       const pod = podNamed(name, true, {});
       pod.metadata.ownerReferences = [
@@ -495,34 +487,39 @@ describe('attributePods', () => {
       ]);
     });
 
-    it('does not warn about an owner kind the definition does not declare', async () => {
-      const other = podNamed('other-1', true, {});
-      other.metadata.ownerReferences = [
+    it('warns about a missing controller of any kind, with or without a kind in the reference', async () => {
+      const statefulSetPod = podNamed('db-0', true, {});
+      statefulSetPod.metadata.ownerReferences = [
         { apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'db', uid: 'uid-db', controller: true },
       ];
-      const noKind = ownedBy('plain-1', ['uid-mystery', true]);
-      // Same kind name in another group is a different kind.
-      const otherGroup = podNamed('crd-1', true, {});
-      otherGroup.metadata.ownerReferences = [
-        { apiVersion: 'example.com/v1', kind: 'ReplicaSet', uid: 'uid-x', controller: true },
-      ];
+      const plain = ownedBy('plain-1', ['uid-mystery', true]);
 
-      expect(await warningsFor([other, noKind, otherGroup])).toEqual([]);
+      expect(await warningsFor([statefulSetPod, plain])).toEqual([
+        warning(1, 'StatefulSet db', 'db-0'),
+        warning(1, 'owner uid-mystery', 'plain-1'),
+      ]);
     });
 
-    it('does not warn when the missing link is the top of another workload', async () => {
-      // rs-b is given, but the Deployment above it is another workload and is not.
+    it('does not warn about another workload whose whole chain is present, and warns when its top is not', async () => {
       const foreign = replicaSetPod('b-1', 'uid-rs-b', 'rs-b');
       const rsB: Owner = {
         metadata: {
           uid: 'uid-rs-b',
           ownerReferences: [
-            { apiVersion: 'apps/v1', kind: 'Deployment', uid: 'uid-deploy-b', controller: true },
+            {
+              apiVersion: 'apps/v1',
+              kind: 'Deployment',
+              name: 'b',
+              uid: 'uid-deploy-b',
+              controller: true,
+            },
           ],
         },
       };
+      const deployB: Owner = { metadata: { uid: 'uid-deploy-b' } };
 
-      expect(await warningsFor([foreign], [rsB])).toEqual([]);
+      expect(await warningsFor([foreign], [rsB, deployB])).toEqual([]);
+      expect(await warningsFor([foreign], [rsB])).toEqual([warning(1, 'Deployment b', 'b-1')]);
     });
 
     it('warns about a chain that runs past the depth limit, including a cycle', async () => {
@@ -549,7 +546,11 @@ describe('attributePods', () => {
         loose,
         elsewhere,
       ];
-      const owners = [owner('uid-rs-a', ['uid-a', true]), owner('uid-rs-b', ['uid-b', true])];
+      const owners = [
+        owner('uid-rs-a', ['uid-a', true]),
+        owner('uid-rs-b', ['uid-b', true]),
+        owner('uid-b'),
+      ];
 
       expect(await warningsFor(pods, owners)).toEqual([]);
     });

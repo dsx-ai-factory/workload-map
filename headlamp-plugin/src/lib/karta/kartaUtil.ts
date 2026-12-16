@@ -6,7 +6,6 @@ import {
   ComponentNode,
   Karta,
   Owner,
-  OwnerReference,
   Pod,
   PodAttribution,
   Workload,
@@ -54,15 +53,10 @@ type Membership = { belongs: boolean; unresolved?: string };
 // component type and not a workload. A pod with no controller, or one that is
 // controlled by something else all the way up, does not belong. A chain that
 // runs past the depth limit is reported as unresolved. So is a chain that stops
-// at an owner missing from owners, but only when isDeclared says the
-// definition expects that kind below the workload: the missing top of another
-// workload's chain is no reason to warn.
-function belongsToWorkload(
-  workload: Workload,
-  pod: Pod,
-  owners: Map<string, Owner>,
-  isDeclared: (ref: OwnerReference) => boolean
-): Membership {
+// at a controller missing from owners, whatever its kind: with every owner
+// passed, as attributePods asks, the chain of another workload's pod ends at
+// that workload, which is present.
+function belongsToWorkload(workload: Workload, pod: Pod, owners: Map<string, Owner>): Membership {
   const { name, namespace, uid } = workload.metadata;
   if (workload.kind === 'Pod') {
     return { belongs: pod.metadata.name === name && pod.metadata.namespace === namespace };
@@ -82,27 +76,12 @@ function belongsToWorkload(
     }
     const owner = controller.uid === undefined ? undefined : owners.get(controller.uid);
     if (owner === undefined) {
-      if (!isDeclared(controller)) {
-        return { belongs: false };
-      }
       const owned = `${controller.kind ?? 'owner'} ${controller.name ?? controller.uid ?? ''}`;
       return { belongs: false, unresolved: `${owned.trim()} is not among the given owners` };
     }
     refs = owner.metadata.ownerReferences ?? [];
   }
   return { belongs: false, unresolved: `owner chain longer than ${maxOwnerDepth} links` };
-}
-
-// Whether a reference names a kind the definition declares below its root
-// component, such as the ReplicaSet of a Deployment. The version is ignored.
-function declaresKind(definition: Karta, ref: OwnerReference): boolean {
-  const group = ref.apiVersion?.includes('/') ? ref.apiVersion.split('/')[0] : '';
-  return (definition.spec?.structureDefinition?.childComponents ?? []).some(
-    ({ kind }) =>
-      kind !== undefined &&
-      kind.kind === ref.kind &&
-      (ref.apiVersion === undefined || (kind.group ?? '') === group)
-  );
 }
 
 // One warning per cause, naming how many pods it left out and the first few.
@@ -123,15 +102,17 @@ function unresolvedWarnings(unresolved: Map<string, string[]>): string[] {
 // them, so the list may hold any pods of the namespace. Pods of the workload
 // that match no component selector come back as unattributed.
 //
-// owners are the objects between the workload and its pods: the ReplicaSets of
-// a Deployment, the Jobs of a CronJob or JobSet, the StatefulSets of a
-// LeaderWorkerSet, and the like. A pod is kept when its controller chain
-// reaches the workload through them. Pass every object of those kinds in the
-// namespace, as the CLI reads them, and an empty list for a workload that owns
-// its pods directly. A pod in the pods list is also known as an owner, which
-// covers a leader pod that controls other objects. A pod whose chain stops at
-// an owner that is not in owners is dropped and named in Warnings, because a
-// gone owner and a missing one cannot be told apart.
+// owners are the objects the pods' controller chains pass through, such as the
+// ReplicaSets of a Deployment, the Jobs of a CronJob or JobSet, the
+// StatefulSets of a LeaderWorkerSet, or the RayCluster of a RayService. Pass
+// every object of each kind that a pod's controller reference names, in the
+// pods' namespace, the way the CLI reads them. Chains then end at a present
+// object, and an empty list is enough for a workload that owns its pods
+// directly. A pod in the pods list is also known as an owner, which covers a
+// leader pod that controls other objects. A pod whose chain stops at a
+// controller that is not in owners is dropped and named in Warnings, because a
+// gone owner and a missing one cannot be told apart. The caller has to show
+// Warnings, or a missing owner reads as a workload without pods.
 export async function attributePods(
   definition: Karta,
   tree: WorkloadTree,
@@ -162,9 +143,7 @@ export async function attributePods(
   const members: Pod[] = [];
   const unresolved = new Map<string, string[]>();
   for (const pod of pods) {
-    const membership = belongsToWorkload(workload, pod, ownersByUid, ref =>
-      declaresKind(definition, ref)
-    );
+    const membership = belongsToWorkload(workload, pod, ownersByUid);
     if (membership.belongs) {
       members.push(pod);
     } else if (membership.unresolved !== undefined) {

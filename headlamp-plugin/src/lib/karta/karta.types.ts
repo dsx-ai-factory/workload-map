@@ -22,7 +22,7 @@ export interface Karta {
         kind?: GroupVersionKind;
       };
       // Not a full mirror of ComponentDefinition.
-      childComponents?: { name: string; kind?: GroupVersionKind }[];
+      childComponents?: { name: string }[];
     };
   };
   // Written by the operator, so absent on catalog definitions and on a CR the
@@ -96,7 +96,6 @@ export interface WorkloadTree {
 // the whole object, so any other field may matter and is kept. This is the plain
 // Kubernetes JSON. A Headlamp KubeObject is not: pass its jsonData.
 export interface OwnerReference {
-  apiVersion?: string;
   kind?: string;
   name?: string;
   uid?: string;
@@ -177,6 +176,6 @@ export interface PodAttribution {
   // What could not be resolved without failing the call. An ancestor instance
   // whose selector could not be evaluated for a pod: that pod still counts toward
   // the ancestor total, but toward none of its instances. Pods left out because
-  // their owner chain stopped at an owner that was not given, or ran too long.
+  // their owner chain stopped at a controller that was not given, or ran too long.
   Warnings: string[];
 }

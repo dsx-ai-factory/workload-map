@@ -196,7 +196,7 @@ func newDefinitionsCommand(rcg genericclioptions.RESTClientGetter) *cobra.Comman
 		},
 	}
 
-	output = withOutput(cmd, cmd.Flags(), true)
+	output = withOutput(cmd, cmd.Flags(), generator.OutputWide)
 	cmd.Flags().StringVar(&group, flagGroup, "", usageGroup)
 	cmd.Flags().StringVar(&kind, flagKind, "", usageKind)
 	cmd.Flags().StringVar(&version, flagVersion, "", usageVersion)

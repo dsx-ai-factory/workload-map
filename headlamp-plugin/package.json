@@ -48,7 +48,9 @@
       "minimatch": "^11.0.13"
     },
     "glob@10": "^15.0.0",
-    "i18next": "^26.7.2"
+    "i18next": "^26.7.2",
+    "vite": "^6.4.6",
+    "css-what": "^8.1.0"
   },
   "devDependencies": {
     "@kinvolk/headlamp-plugin": "^0.14.0",

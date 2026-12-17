@@ -49,6 +49,11 @@ runtime ownership and verification.
 | `dsx_workload_status`              | Gauge           | `1` for a matching phase, otherwise `0`     | Distinguish running, completed or failed work, including workloads with no Pods. |
 | `dsx_workload_created_timestamp_seconds` | Gauge | Root `metadata.creationTimestamp` in Unix seconds. | Calculate workload age. |
 | `dsx_exporter_observation_valid` | Gauge | Resource-type collection: `1` or `0`. Workload/discovery failures: `0` only. | Report collection health and failure reasons. Healthy workloads have no separate health row. |
+| `dsx_exporter_leader` | Gauge | `1` on the replica that holds the Lease, `0` on a standby. Present only with leader election. | Show which replica serves the workload series, and detect no holder or two holders. |
+
+With leader election, only the replica that holds the Lease emits Pod info,
+Status and Created. Every replica emits Health and `dsx_exporter_leader` for
+itself. Refer to [High Availability](../../dsx-workload-exporter/configuration.md#high-availability).
 
 Without a selected Karta definition, a verified root still supplies Pod identity,
 creation time and each enabled status phase gauge with value `0`.
@@ -82,6 +87,7 @@ dsx_exporter_observation_valid{scope="resource_type",namespace="team-a",resource
 | `dsx_workload_status` | `namespace`, `workload_name`, `workload_group`, `workload_version`, `workload_kind`, `workload_uid`, `phase`, `owner_resolution`, `karta`, `karta_source`, `observation_valid` |
 | `dsx_workload_created_timestamp_seconds` | `namespace`, `workload_name`, `workload_uid` |
 | `dsx_exporter_observation_valid` | `scope`, `namespace`, `resource_group`, `resource_version`, `resource_kind`, `workload_name`, `workload_uid`, `reason` |
+| `dsx_exporter_leader` | None |
 
 | Label | Metrics | Meaning | Example |
 | --- | --- | --- | --- |
@@ -233,3 +239,4 @@ MAP feature versions:
 - 2026-10-25: Added generic metric labels and defined watches for Pods, selected workload kinds and discovered roots. Intermediate owners use metadata reads and periodic revalidation.
 - 2026-10-25: Made submitter capture a best-effort MAP with a configurable annotation; dropped the VAP and UPDATE protection.
 - 2026-11-03: Renamed the exporter and metrics to DSX. Updated the architecture image and aligned label, owner-resolution and observation-validity descriptions with the implementation.
+- 2026-12-16: Added leader election for several exporter replicas, and the `dsx_exporter_leader` gauge.

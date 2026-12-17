@@ -12,7 +12,8 @@ make exporter-e2e-down
 ```
 
 The harness creates `dsx-exporter-e2e`, builds and loads the exporter image,
-and installs two Helm releases with separate namespace selectors. It also installs
+and installs two Helm releases with separate namespace selectors, and a third
+with two replicas and leader election. It also installs
 JobSet and LeaderWorkerSet at the versions pinned in `hack/e2e/global.env`.
 The test exporters request 100m CPU each to fit alongside both operators. Their kubeconfig
 and failure logs stay in `.artifacts/exporter-e2e/<cluster-name>`; the current kubectl context
@@ -32,16 +33,17 @@ log, including successful runs.
 | `jobset_test.go` | JobSet components, completion and metric cleanup. |
 | `leaderworkerset_test.go` | LeaderWorkerSet groups and scale-down. |
 | `multiple_exporters_test.go` | Moving a populated namespace between exporter shards. |
+| `high_availability_test.go` | Lease handover between two exporter replicas. |
 | `suite_test.go` | Suite entry point, setup, cleanup, Kubernetes commands and metric helpers. |
 | `testdata/*.yaml` | Workload, namespace and Karta fixtures loaded by `submitWorkload`. |
 
-All eight specs run serially because they share exporter installations. The two
+All nine specs run serially because they share exporter installations. The two
 Job specs run in order: permission coverage reuses the completed lifecycle Job.
 Pod lifecycle and failure also run in order. Workload groups can run in any order.
 Shared namespaces are retained if any spec fails.
 
 Tests fetch `/metrics` through the exporter Service proxy and parse it with
-`expfmt`. Checks compare metric names, labels and gauge values. Retries wait 250ms
+`expfmt`. The high availability spec reads each exporter Pod through its Pod proxy. Checks compare metric names, labels and gauge values. Retries wait 250ms
 between requests. Controlled workload stages remain in place until their metrics
 have been observed. CI runs the suite for changes to the exporter, SDK, catalog,
 chart, E2E harness or build configuration. The CI job has a 15-minute limit
@@ -54,7 +56,10 @@ Pod metrics in another namespace that remains authorized. A new Pod with an
 unreadable Job owner emits discovery health without guessed workload metrics.
 After permission recovery, the same Pod UID must resolve to the same Job UID.
 Namespace handoff checks all four metric families after a populated namespace
-moves between exporters.
+moves between exporters. High availability checks that one ready Pod holds the
+Lease and serves the workload series, and the ready standby serves only its
+diagnostics. It checks this at startup, after the holder is deleted, and after a
+rolling update.
 
 The real-operator cases use the bundled catalog definitions. JobSet runs two
 worker Jobs and one evaluator Job. The suite checks each Pod's Job owner and

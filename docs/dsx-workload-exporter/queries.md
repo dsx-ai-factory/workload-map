@@ -103,6 +103,15 @@ Use the same value for all sources in one cluster and a different value for each
 other cluster. Preserve `cluster` in every deduplication, join, and aggregation key
 below, including workload age. An OpenTelemetry Collector can supply the same label.
 
+### Several Exporter Replicas
+
+With [leader election](configuration.md#high-availability), only the exporter Pod
+that holds the Lease serves Pod attribution, status, and creation time. After a
+handover, another exporter Pod serves these series, with different `pod` and
+`instance` target labels. The aggregations on this page drop those labels, and a
+handover shows as a short gap. During an overlap, two exporter Pods serve
+identical rows, and the deduplication rule below merges them.
+
 ## 1. Deduplicate Pod Attribution
 
 Merge identical mappings and reject differences in identity, configured labels, or

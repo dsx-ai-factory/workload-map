@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -27,7 +28,13 @@ import (
 
 // Application owns the runtime and HTTP/OTel lifecycle. Serve it once.
 type Application struct {
-	Handler    http.Handler
+	Handler http.Handler
+	// TLSConfig, when set, serves the listener over HTTPS only.
+	TLSConfig *tls.Config
+	// TLSValid, when set, must return nil for /readyz to succeed. The kubelet's
+	// HTTPS probe does not verify the certificate, so without it a Pod whose
+	// certificate Prometheus rejects would count as available in a rollout.
+	TLSValid   func() error
 	components Components
 	provider   *sdkmetric.MeterProvider
 	started    atomic.Bool
@@ -74,6 +81,12 @@ func New(components Components) (*Application, error) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if application.TLSValid != nil {
+			if err := application.TLSValid(); err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 	application.Handler = mux
@@ -114,6 +127,9 @@ func (a *Application) ServeListener(ctx context.Context, listener net.Listener) 
 func (a *Application) serveListener(ctx context.Context, listener net.Listener) (err error) {
 	if ctx.Err() != nil {
 		return listener.Close()
+	}
+	if a.TLSConfig != nil {
+		listener = tls.NewListener(listener, a.TLSConfig)
 	}
 	registration, err := collector.Register(a.provider.Meter("dsx-workload-exporter"), a.components.Store, a.components.ExcludeStatuses)
 	if err != nil {

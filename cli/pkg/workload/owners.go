@@ -4,6 +4,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -86,34 +87,38 @@ func (w *OwnerWalker) TopLevel(
 // climb reports whether match accepts the owner references at any level of the
 // owner chain from refs up. Each level follows the controller reference, or every
 // owner reference when there is no controller, so a path that any one of them
-// opens counts. A missing owner ends its path.
+// opens counts. A missing owner ends its path. An owner that cannot be read ends
+// its path too, and its error is returned only when no other path matches.
 func (w *OwnerWalker) climb(
 	ctx context.Context, refs []metav1.OwnerReference, namespace string,
 	match func([]metav1.OwnerReference) bool,
 ) (bool, error) {
+	var lookupErr error
 	level := [][]metav1.OwnerReference{refs}
 	for depth := 0; len(level) > 0; depth++ {
+		// The whole level is matched before any of it is climbed, so a path cut
+		// off at the depth limit cannot hide a match beside it.
+		if slices.ContainsFunc(level, match) {
+			return true, nil
+		}
 		var next [][]metav1.OwnerReference
 		for _, refs := range level {
-			if match(refs) {
-				return true, nil
-			}
 			for _, ref := range followed(refs) {
 				if depth == maxOwnerDepth {
-					return false, errChainTooLong
+					return false, cmp.Or(lookupErr, errChainTooLong)
 				}
 				owner, err := w.get(ctx, ref, namespace)
-				if err != nil {
-					return false, err
-				}
-				if owner != nil {
+				switch {
+				case err != nil:
+					lookupErr = cmp.Or(lookupErr, err)
+				case owner != nil:
 					next = append(next, owner.GetOwnerReferences())
 				}
 			}
 		}
 		level = next
 	}
-	return false, nil
+	return false, lookupErr
 }
 
 // followed returns the owner references a walk climbs through: the controller

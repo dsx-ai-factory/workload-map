@@ -137,6 +137,17 @@ var _ = Describe("PodAttributor", func() {
 		Expect(matched[0].Name).To(Equal("web-abc-1"))
 	})
 
+	// describe counts the pods of the children that get --all-types nests under
+	// the workload, so the two commands agree on Flink and Strimzi children.
+	It("claims a pod whose chain reaches the root through an owner that is not a controller", func() {
+		dyn, mapper := fakeCluster(deployment, replicaSet)
+
+		ref := controllerOf(replicaSetGVK, "web-abc", "rs-uid")
+		ref.Controller = ptr.To(false)
+		mine := pod("web-abc-1", ref)
+		Expect(filter(NewPodAttributor(dyn, mapper), []unstructured.Unstructured{mine}, rootUID)).To(HaveLen(1))
+	})
+
 	It("claims a pod the root owns directly, with no walk at all", func() {
 		dyn, mapper := fakeCluster()
 

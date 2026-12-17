@@ -649,11 +649,12 @@ func (h *httpApplication) scrape(t *testing.T) map[string]*dto.MetricFamily {
 	return exporterFamilies(h.scrapeAll(t))
 }
 
-// exporterFamilies returns the dsx_* families; exporter metrics have their own test.
+// exporterFamilies returns the dsx_* workload families. The exporter's own
+// metrics, including the build info, have their own test.
 func exporterFamilies(families map[string]*dto.MetricFamily) map[string]*dto.MetricFamily {
 	selected := make(map[string]*dto.MetricFamily, len(families))
 	for name, family := range families {
-		if strings.HasPrefix(name, "dsx_") {
+		if strings.HasPrefix(name, "dsx_") && name != "dsx_workload_exporter_build_info" {
 			selected[name] = family
 		}
 	}

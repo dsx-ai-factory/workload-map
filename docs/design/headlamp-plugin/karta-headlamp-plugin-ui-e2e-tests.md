@@ -40,6 +40,8 @@ The non-goals for this version are:
 
 ## 3. Glossary
 
+The following terms have a fixed meaning in this document.
+
 | Term | Definition |
 |---|---|
 | kind | Kubernetes IN Docker. It runs a real cluster, with a real kubelet, in one Docker container per node. |
@@ -287,6 +289,8 @@ The tool sits inside the plugin directory, so the change that adds it also touch
 
 ### 6.1 config.yaml (Cluster-Backed)
 
+The `config.yaml` of the cluster-backed package has the following shape.
+
 ```yaml
 clusters:
   prefix: karta-ui
@@ -335,8 +339,8 @@ The `up` command runs these steps:
 The sub-steps of step 3 are:
 
 1. Check again that the cluster name is free.
-2. Record the member in the state file as `creating`, with the start time.
-3. Run `kind create cluster --name <cluster> --image $KIND_NODE_IMAGE`.
+2. Record the member in the state file as `creating`, with the start time, and remove any file at the run's private kubeconfig path `.artifacts/<cluster>.kubeconfig`.
+3. Run `kind create cluster --name <cluster> --image $KIND_NODE_IMAGE --kubeconfig .artifacts/<cluster>.kubeconfig`.
 4. Record the ID of the control-plane container and mark the member `created`.
 5. Wait for the nodes to be Ready and for `/readyz`.
 6. Apply the fixtures in this order: the CRDs, then wait until each CRD is Established, then the namespaces, then the objects with server-side apply. Then read the generation of each Karta CR and apply the statuses.
@@ -346,7 +350,7 @@ Clusters are created one at a time, to keep the load on the host low (section 11
 Each resource is recorded in the state file before it is created, so a create that is interrupted is still cleaned up. The state file holds the run id and, for each resource, its kind, name, ID, state (`creating` or `created`) and start time. A recorded resource is deleted only if this run owns it, because another actor can create the same name between the preflight and the create:
 
 - A member marked `created` is deleted only if its control-plane container still has the recorded ID.
-- A member still marked `creating` is checked before it is dropped. This covers an interrupted create and a `kind create` that exits with an error, because `kind` can fail after it created its own containers. If the control-plane container exists and was created after the recorded start time, the tool deletes it. Otherwise the entry is dropped and the cluster is left alone, which covers a name that another actor took after the second check.
+- A member still marked `creating` is checked before it is dropped. This covers an interrupted create and a `kind create` that exits with an error, because `kind` can fail after it created its own containers. A start time cannot prove ownership, because another actor can create the same name after the recorded start time and before `kind create` runs. The proof is the certificate authority. Each `kind create` generates a new one and writes it into the private kubeconfig of this run. The tool deletes the cluster only if the private kubeconfig exists and its certificate authority equals `/etc/kubernetes/pki/ca.crt` in the control-plane container. If the file is missing, because the create stopped before it was written, or the two differ, ownership cannot be proved. The tool then leaves the cluster untouched, drops the entry, and reports the cluster name in the `down` output for manual cleanup.
 - The other objects follow the same rule. Every container, image and network the tool creates carries the label `karta-e2e-run=<run id>`, and its ID is recorded after the create. `down` deletes an object only if its recorded ID still matches, never by name alone. An object created before its ID was recorded (the process stopped between the create and the write) is found by the run label. `down` lists the objects that carry `karta-e2e-run=<run id>` for the run id in the state file, records each ID, and then deletes it. The run id is random and unique to the run, so a match on it proves ownership, and a name never does.
 
 ### 7.2 down and Failure Handling
@@ -449,6 +453,8 @@ The WASM replay tier (8.6) and the cluster-independent flow are the quick and st
 - `engine`: the result depends on how the plugin renders what the WASM engine returns for scripted objects. These tests check rendering, not the mapping of a kind.
 - `ui`: the result depends on the plugin code only, such as the failure alerts and the filters.
 
+The following table shows which suites run for a change under each path.
+
 | Change | Runs |
 |---|---|
 | `karta/sdk` | replay suite (`make test-replay`), WASM replay tier and the UI `engine` tests |
@@ -479,6 +485,8 @@ It is a Node test with no Headlamp and no browser:
 The test lives in `headlamp-plugin/wasm-replay`, outside `e2e`, because it needs neither flow. It runs by hand with `npm run test:wasm` in `headlamp-plugin` until the make target exists (13). It needs a small TypeScript reader for the recording format. If the reader proves costly, the Go replay suite can instead write the expected phases to a file that both suites read.
 
 ## 9. Technology Choices
+
+The following table lists each choice, its version, and the reason for it.
 
 | Concern | Choice | Version | Why |
 |---|---|---|---|

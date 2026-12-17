@@ -15,8 +15,8 @@ import (
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 )
 
-// errSubtreeReplicaCountExceedsInt32 is returned by CalculateSubtreeScale when a subtree total does not fit in an int32.
-var errSubtreeReplicaCountExceedsInt32 = errors.New("subtree replica count exceeds int32")
+// ErrSubtreeReplicaCountExceedsInt32 is returned by CalculateSubtreeScale when a subtree total does not fit in an int32.
+var ErrSubtreeReplicaCountExceedsInt32 = errors.New("subtree replica count exceeds int32")
 
 // PodGroupingEffectiveComponent contains the effective component information for pod grouping
 type PodGroupingEffectiveComponent struct {
@@ -85,7 +85,7 @@ type SubtreeRoot struct {
 }
 
 // CalculateSubtreeScale calculates the aggregated scale for a component subtree.
-// It returns an error when the total does not fit in an int32.
+// It returns ErrSubtreeReplicaCountExceedsInt32 when the total does not fit in an int32.
 func CalculateSubtreeScale(ctx context.Context, componentName string, instanceId *string, factory *resource.ComponentFactory, summary *StructureSummary) (int32, error) {
 	if instanceId != nil && *instanceId == "" {
 		return 0, fmt.Errorf("instance id is empty")
@@ -175,7 +175,7 @@ func calculateSubtreeScaleByDefinition(ctx context.Context, currentComponentName
 	// If both current component and children have scale definitions, multiply the current component scale by the children sum
 	product := int64(currentComponentScale) * int64(childrenSum)
 	if product > math.MaxInt32 {
-		return 0, errSubtreeReplicaCountExceedsInt32
+		return 0, ErrSubtreeReplicaCountExceedsInt32
 	}
 	return int32(product), nil
 }
@@ -244,7 +244,7 @@ func getEffectiveMinReplicas(scale *resource.Scale) int32 {
 func addReplicaCounts(a, b int32) (int32, error) {
 	sum := int64(a) + int64(b)
 	if sum > math.MaxInt32 {
-		return 0, errSubtreeReplicaCountExceedsInt32
+		return 0, ErrSubtreeReplicaCountExceedsInt32
 	}
 	return int32(sum), nil
 }

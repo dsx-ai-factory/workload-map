@@ -5,6 +5,7 @@ package instructions
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -1302,11 +1303,13 @@ var _ = Describe("Gang Scheduling", func() {
 				// 50000 * (49999 + 1) = 2500000000
 				scale, err := calculate(parentChildKarta(true), parentChildObject(50000, 49999, 1), "pytorch-job")
 				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(errors.Is(err, ErrSubtreeReplicaCountExceedsInt32)).To(BeTrue())
 				Expect(scale).To(Equal(int32(0)))
 
 				// 2 * (1073741823 + 1) = 2147483648, one above the int32 maximum
 				scale, err = calculate(parentChildKarta(true), parentChildObject(2, 1073741823, 1), "pytorch-job")
 				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(errors.Is(err, ErrSubtreeReplicaCountExceedsInt32)).To(BeTrue())
 				Expect(scale).To(Equal(int32(0)))
 			})
 
@@ -1314,6 +1317,7 @@ var _ = Describe("Gang Scheduling", func() {
 				// 2147483647 + 1 = 2147483648, with no parent scale to multiply by
 				scale, err := calculate(parentChildKarta(false), parentChildObject(0, math.MaxInt32, 1), "pytorch-job")
 				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(errors.Is(err, ErrSubtreeReplicaCountExceedsInt32)).To(BeTrue())
 				Expect(scale).To(Equal(int32(0)))
 			})
 
@@ -1321,11 +1325,13 @@ var _ = Describe("Gang Scheduling", func() {
 				// worker-1 2147483647 + worker-2 1 = 2147483648
 				scale, err := calculate(workerArrayKarta(), workerArrayObject(2, math.MaxInt32, 1), "worker-array")
 				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(errors.Is(err, ErrSubtreeReplicaCountExceedsInt32)).To(BeTrue())
 				Expect(scale).To(Equal(int32(0)))
 
 				// The root total contains the same instance sum, so it fails as well
 				scale, err = calculate(workerArrayKarta(), workerArrayObject(2, math.MaxInt32, 1), "pytorch-job")
 				Expect(err).To(MatchError("subtree replica count exceeds int32"))
+				Expect(errors.Is(err, ErrSubtreeReplicaCountExceedsInt32)).To(BeTrue())
 				Expect(scale).To(Equal(int32(0)))
 			})
 

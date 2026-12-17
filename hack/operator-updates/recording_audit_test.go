@@ -33,20 +33,21 @@ const recordedData = "../../test/e2e/recorded_data"
 // Keep required kinds independent of the specs: losing one of KServe's two
 // Describe blocks must still fail even when the remaining kind passes.
 var recordingDirectories = map[string]string{
-	"LeaderWorkerSet":         "lws/leaderworkerset-x-k8s-io-leaderworkerset-v1",
-	"JobSet":                  "jobset/jobset-x-k8s-io-jobset-v1alpha2",
-	"RayCluster":              "kuberay/ray-io-raycluster-v1",
-	"RayJob":                  "kuberay/ray-io-rayjob-v1",
-	"PyTorchJob":              "kubeflow/kubeflow-org-pytorchjob-v1",
-	"MPIJob":                  "kubeflow/kubeflow-org-mpijob-v2beta1",
-	"KnativeService":          "knative/serving-knative-dev-service-v1",
-	"KServe InferenceService": "kserve/serving-kserve-io-inferenceservice-v1beta1",
-	"LLMInferenceService":     "kserve/serving-kserve-io-llminferenceservice-v1alpha2",
-	"Milvus":                  "milvus/milvus-io-milvus-v1beta1",
-	"Grove PodCliqueSet":      "grove/grove-io-podcliqueset-v1alpha1",
-	"DynamoGraphDeployment":   "dynamo/nvidia-com-dynamographdeployment-v1alpha1",
-	"NIMService":              "nim/apps-nvidia-com-nimservice-v1alpha1",
-	"Sandbox":                 "agent-sandbox/agents-x-k8s-io-sandbox-v1beta1",
+	"LeaderWorkerSet":               "lws/leaderworkerset-x-k8s-io-leaderworkerset-v1",
+	"JobSet":                        "jobset/jobset-x-k8s-io-jobset-v1alpha2",
+	"RayCluster":                    "kuberay/ray-io-raycluster-v1",
+	"RayJob":                        "kuberay/ray-io-rayjob-v1",
+	"PyTorchJob":                    "kubeflow/kubeflow-org-pytorchjob-v1",
+	"MPIJob":                        "kubeflow/kubeflow-org-mpijob-v2beta1",
+	"KnativeService":                "knative/serving-knative-dev-service-v1",
+	"KServe InferenceService":       "kserve/serving-kserve-io-inferenceservice-v1beta1",
+	"LLMInferenceService":           "kserve/serving-kserve-io-llminferenceservice-v1alpha2",
+	"Milvus":                        "milvus/milvus-io-milvus-v1beta1",
+	"Grove PodCliqueSet":            "grove/grove-io-podcliqueset-v1alpha1",
+	"DynamoGraphDeployment":         "dynamo/nvidia-com-dynamographdeployment-v1alpha1",
+	"DynamoGraphDeployment v1beta1": "dynamo/nvidia-com-dynamographdeployment-v1beta1",
+	"NIMService":                    "nim/apps-nvidia-com-nimservice-v1alpha1",
+	"Sandbox":                       "agent-sandbox/agents-x-k8s-io-sandbox-v1beta1",
 }
 
 func readReport(path string) types.Report {

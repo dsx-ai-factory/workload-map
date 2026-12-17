@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 )
 
 const (
@@ -107,7 +109,7 @@ func buildConfig(cmd *cobra.Command) (*Config, error) {
 		if err := output.Value.Set(cfg.Output); err != nil {
 			// A format some other command renders is a preference this one
 			// cannot honour, not a mistake. Only an unknown format is an error.
-			if !slices.Contains(NewOutputFlag(true).Allowed(), cfg.Output) {
+			if !slices.Contains(NewOutputFlag(generator.OutputWide, generator.OutputName).Allowed(), cfg.Output) {
 				return nil, usageError(cmd, fmt.Errorf("output: %w", err))
 			}
 		}

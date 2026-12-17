@@ -19,7 +19,7 @@ const (
 	flagCatalogExperimentalDefinitions = "catalog-experimental-definitions"
 	flagNoHeaders                      = "no-headers"
 
-	usageNoHeaders = "Omit the table header row; has no effect on json or yaml output"
+	usageNoHeaders = "Omit the header row of table and wide output; has no effect on other formats"
 )
 
 var kubeFlags *genericclioptions.ConfigFlags
@@ -31,8 +31,8 @@ var clusterAccess = func() genericclioptions.RESTClientGetter { return kubeFlags
 // withOutput registers the -o/--output enum on flags, backed by generator.Output,
 // along with its shell completion. A command registering its own on cmd.Flags()
 // shadows the root's for that command.
-func withOutput(cmd *cobra.Command, flags *pflag.FlagSet, supportsWide bool) *Enum[generator.Output] {
-	out := NewOutputFlag(supportsWide)
+func withOutput(cmd *cobra.Command, flags *pflag.FlagSet, extra ...generator.Output) *Enum[generator.Output] {
+	out := NewOutputFlag(extra...)
 	flags.VarP(out, flagOutput, "o",
 		"Output format: one of "+strings.Join(out.Allowed(), ", "))
 	cobra.CheckErr(cmd.RegisterFlagCompletionFunc(flagOutput,

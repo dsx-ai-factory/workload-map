@@ -139,7 +139,7 @@ var _ = Describe("config loading", func() {
 
 			root := NewRootCommand()
 			sub := &cobra.Command{Use: "local", RunE: func(*cobra.Command, []string) error { return nil }}
-			local := withOutput(sub, sub.Flags(), true)
+			local := withOutput(sub, sub.Flags(), generator.OutputWide)
 			root.AddCommand(sub)
 			root.SetArgs([]string{"--config", cfg, "local"})
 

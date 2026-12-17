@@ -142,6 +142,17 @@ var _ = Describe("Build", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tree.Status.Phases).To(ConsistOf("Running"))
 		})
+
+		It("fails instead of collapsing replicated jobs that share a name", func() {
+			obj := types.NewJobGroupObject()
+			for i := range obj.Spec.ReplicatedJobs {
+				obj.Spec.ReplicatedJobs[i].Name = "indexer"
+			}
+			tree, err := Build(ctx, resource.NewComponentFactoryFromObject(types.JobGroupKarta(), obj))
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("duplicate values [indexer]"))
+			Expect(tree).To(BeNil())
+		})
 	})
 
 	Describe("multi-StatefulSet workload (Milvus)", func() {

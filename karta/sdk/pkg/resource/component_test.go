@@ -5,6 +5,7 @@ package resource
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"k8s.io/utils/ptr"
@@ -16,6 +17,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/jq/execution"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/test/types"
 )
 
 var _ = Describe("Component", func() {
@@ -1175,6 +1178,145 @@ var _ = Describe("Component", func() {
 	})
 })
 
+// fixedIdsAccessor is a real Accessor whose ExtractInstanceIds returns fixed ids,
+// so the tests check Component's own guards instead of any accessor-side validation.
+type fixedIdsAccessor struct {
+	*Accessor
+	ids []string
+}
+
+// idsOnlyAccessor defines instance ids but no specs, metadata or scale, so no zip runs.
+type idsOnlyAccessor struct{ fixedIdsAccessor }
+
+var _ = Describe("Component instance id uniqueness (real accessor)", func() {
+	ctx := context.Background()
+
+	getComponent := func(obj *types.JobGroup, name string) *Component {
+		factory := NewComponentFactoryFromObject(types.JobGroupKarta(), obj)
+		comp, err := factory.GetComponent(name)
+		Expect(err).NotTo(HaveOccurred())
+		return comp
+	}
+
+	DescribeTable("GetInstanceIds",
+		func(component string, names []string, expectedIds []string, expectedErr string) {
+			ids, err := getComponent(jobGroupWithJobNames(names...), component).GetInstanceIds(ctx)
+			if expectedErr != "" {
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring(expectedErr))
+				Expect(ids).To(BeNil())
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ids).To(Equal(expectedIds))
+		},
+		Entry("returns a duplicated pair unchanged", "job", []string{"worker", "worker"}, []string{"worker", "worker"}, ""),
+		Entry("returns several duplicates unchanged", "job", []string{"b", "a", "b", "a", "c", "a"}, []string{"b", "a", "b", "a", "c", "a"}, ""),
+		Entry("keeps unique ids in original order", "job", []string{"processor", "indexer"}, []string{"processor", "indexer"}, ""),
+		Entry("treats ids that differ only by case as distinct", "job", []string{"Worker", "worker"}, []string{"Worker", "worker"}, ""),
+		Entry("returns a single empty id when no instance id path is defined", "jobgroup", []string{"worker", "worker"}, []string{""}, ""),
+		Entry("rejects a job with an empty name", "job", []string{"worker", ""}, nil, "empty string values"),
+	)
+
+	DescribeTable("GetExtractedInstances rejects duplicated instance ids",
+		func(names []string, expectedErr string) {
+			instances, err := getComponent(jobGroupWithJobNames(names...), "job").GetExtractedInstances(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(expectedErr))
+			Expect(instances).To(BeNil())
+		},
+		Entry("a duplicated pair", []string{"worker", "worker"}, "duplicate values [worker]"),
+		Entry("several duplicates, sorted and reported once", []string{"b", "a", "b", "a", "c", "a"}, "duplicate values [a,b]"),
+		Entry("a triplicated id, reported once", []string{"x", "x", "x"}, "duplicate values [x]"),
+	)
+
+	It("fails GetScale when instance ids are duplicated", func() {
+		obj := jobGroupWithJobNames("worker", "worker")
+		obj.Spec.ReplicatedJobs[0].Replicas = 2
+		obj.Spec.ReplicatedJobs[1].Replicas = 3
+		scale, err := getComponent(obj, "job").GetScale(ctx)
+		Expect(scale).To(BeNil())
+		var dupErr DuplicateInstanceIdsError
+		Expect(errors.As(err, &dupErr)).To(BeTrue())
+		Expect(dupErr.Error()).To(Equal("instance id path contained duplicate values [worker]"))
+	})
+
+	It("fails UpdatePodSpec and leaves the object unchanged when instance ids are duplicated", func() {
+		comp := getComponent(jobGroupWithJobNames("worker", "worker"), "job")
+		before, err := comp.accessor.GetObject()
+		Expect(err).NotTo(HaveOccurred())
+		beforeJSON, err := json.Marshal(before)
+		Expect(err).NotTo(HaveOccurred())
+
+		err = comp.UpdatePodSpec(ctx, map[string]corev1.PodSpec{"worker": {SchedulerName: "changed"}})
+		Expect(err).To(HaveOccurred())
+		var dupErr DuplicateInstanceIdsError
+		Expect(errors.As(err, &dupErr)).To(BeTrue())
+		Expect(dupErr.Error()).To(Equal("instance id path contained duplicate values [worker]"))
+
+		after, err := comp.accessor.GetObject()
+		Expect(err).NotTo(HaveOccurred())
+		afterJSON, err := json.Marshal(after)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(afterJSON).To(MatchJSON(beforeJSON))
+	})
+})
+
+var _ = Describe("Component instance id validation (stub accessor)", func() {
+	ctx := context.Background()
+
+	getComponent := func(ids ...string) *Component {
+		stub := fixedIdsAccessor{Accessor: NewAccessor(execution.NewDefaultRunner(types.NewJobGroupObject())), ids: ids}
+		comp, err := NewComponentFactory(types.JobGroupKarta(), stub).GetComponent("job")
+		Expect(err).NotTo(HaveOccurred())
+		return comp
+	}
+
+	DescribeTable("GetInstanceIds",
+		func(ids []string, expectedErr string) {
+			result, err := getComponent(ids...).GetInstanceIds(ctx)
+			if expectedErr != "" {
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring(expectedErr))
+				Expect(result).To(BeNil())
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(ids))
+		},
+		Entry("rejects an empty id", []string{"", "worker"}, "instance id path contained empty string values [,worker]"),
+		Entry("rejects a trailing empty id", []string{"worker", ""}, "instance id path contained empty string values [worker,]"),
+		Entry("rejects two empty ids", []string{"", ""}, "instance id path contained empty string values [,]"),
+		Entry("returns no ids unchanged", []string{}, ""),
+		Entry("returns duplicate ids unchanged", []string{"a", "a"}, ""),
+		Entry("accepts a lone empty id as the single instance", []string{""}, ""),
+	)
+
+	It("fails UpdatePodSpec with a typed error when a custom reader returns an empty id", func() {
+		err := getComponent("", "worker").UpdatePodSpec(ctx, map[string]corev1.PodSpec{"worker": {}})
+		var emptyErr EmptyInstanceIdsError
+		Expect(errors.As(err, &emptyErr)).To(BeTrue())
+		Expect(emptyErr.Error()).To(Equal("instance id path contained empty string values [,worker]"))
+	})
+
+	It("fails GetExtractedInstances when any accessor returns duplicate ids", func() {
+		instances, err := getComponent("a", "a").GetExtractedInstances(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("duplicate values [a]"))
+		Expect(instances).To(BeNil())
+	})
+
+	It("fails GetExtractedInstances on duplicate ids when no spec or scale is defined", func() {
+		stub := idsOnlyAccessor{fixedIdsAccessor{Accessor: NewAccessor(execution.NewDefaultRunner(types.NewJobGroupObject())), ids: []string{"a", "a"}}}
+		comp, err := NewComponentFactory(types.JobGroupKarta(), stub).GetComponent("job")
+		Expect(err).NotTo(HaveOccurred())
+		instances, err := comp.GetExtractedInstances(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("duplicate values [a]"))
+		Expect(instances).To(BeNil())
+	})
+})
+
 // Helper functions
 func stringPtr(s string) *string {
 	return &s
@@ -1182,4 +1324,40 @@ func stringPtr(s string) *string {
 
 func int32Ptr(i int32) *int32 {
 	return &i
+}
+
+func jobGroupWithJobNames(names ...string) *types.JobGroup {
+	obj := types.NewJobGroupObject()
+	template := obj.Spec.ReplicatedJobs[0]
+	obj.Spec.ReplicatedJobs = make([]types.ReplicatedJob, 0, len(names))
+	for _, name := range names {
+		job := *template.DeepCopy()
+		job.Name = name
+		obj.Spec.ReplicatedJobs = append(obj.Spec.ReplicatedJobs, job)
+	}
+	return obj
+}
+
+func (f fixedIdsAccessor) ExtractInstanceIds(context.Context, v1alpha1.ComponentDefinition) ([]string, error) {
+	return f.ids, nil
+}
+
+func (idsOnlyAccessor) ExtractPodTemplateSpec(context.Context, v1alpha1.ComponentDefinition) ([]corev1.PodTemplateSpec, error) {
+	return nil, DefinitionNotFoundError("none")
+}
+
+func (idsOnlyAccessor) ExtractPodSpec(context.Context, v1alpha1.ComponentDefinition) ([]corev1.PodSpec, error) {
+	return nil, DefinitionNotFoundError("none")
+}
+
+func (idsOnlyAccessor) ExtractPodMetadata(context.Context, v1alpha1.ComponentDefinition) ([]metav1.ObjectMeta, error) {
+	return nil, DefinitionNotFoundError("none")
+}
+
+func (idsOnlyAccessor) ExtractFragmentedPodSpec(context.Context, v1alpha1.ComponentDefinition) ([]FragmentedPodSpec, error) {
+	return nil, DefinitionNotFoundError("none")
+}
+
+func (idsOnlyAccessor) ExtractScale(context.Context, v1alpha1.ComponentDefinition) ([]Scale, error) {
+	return nil, DefinitionNotFoundError("none")
 }

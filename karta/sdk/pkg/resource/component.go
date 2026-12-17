@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/samber/lo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -267,6 +268,10 @@ func (c *Component) GetExtractedInstances(ctx context.Context) (map[string]Extra
 		return nil, fmt.Errorf("failed to get scales: %w", err)
 	}
 
+	if err := checkUniqueInstanceIds(instanceIds); err != nil {
+		return nil, err
+	}
+
 	result := make(map[string]ExtractedInstance, len(instanceIds))
 	for _, instanceID := range instanceIds {
 		extractedInstance := ExtractedInstance{}
@@ -369,6 +374,11 @@ func (c *Component) GetInstanceIds(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("failed to extract instance ids for component %s: %w", c.name, err)
 	}
 
+	// Custom ComponentReader implementations may not reject empty ids themselves; a lone "" is the single-instance id.
+	if len(instanceIds) > 1 && lo.Contains(instanceIds, "") {
+		return nil, fmt.Errorf("failed to extract instance ids for component %s: %w", c.name, EmptyInstanceIdsError(instanceIds))
+	}
+
 	return instanceIds, nil
 }
 
@@ -376,6 +386,9 @@ func (c *Component) GetInstanceIds(ctx context.Context) ([]string, error) {
 func zipWithInstanceIds[T any](instanceIds []string, results []T) (map[string]T, error) {
 	if len(instanceIds) != len(results) {
 		return nil, fmt.Errorf("instance ids count (%d) does not match results count (%d)", len(instanceIds), len(results))
+	}
+	if err := checkUniqueInstanceIds(instanceIds); err != nil {
+		return nil, err
 	}
 
 	zipped := make(map[string]T, len(instanceIds))
@@ -391,6 +404,9 @@ func unzipWithInstanceIds[T any](ctx context.Context, c *Component, valueMap map
 	instanceIds, err := c.GetInstanceIds(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", errGetInstanceIds, err)
+	}
+	if err := checkUniqueInstanceIds(instanceIds); err != nil {
+		return nil, nil, err
 	}
 
 	results := make([]T, 0, len(instanceIds))

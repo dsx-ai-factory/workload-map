@@ -60,10 +60,13 @@ spec:
           replicasPath: (select(.spec.worker == null) | .spec.replicas)
           minReplicasPath: (select(.spec.worker == null) | .spec.scaling.minReplicas)
           maxReplicasPath: (select(.spec.worker == null) | .spec.scaling.maxReplicas)
+        instanceIdPath: select(.spec.worker == null) | "main"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload
+          componentInstanceSelector:
+            idPath: '"main"'
       - name: prefill
         kind:
           group: apps
@@ -71,15 +74,18 @@ spec:
           kind: Deployment
         ownerRef: llminferenceservice
         specDefinition:
-          podSpecPath: (select(.spec.prefill.worker == null) | .spec.prefill.template)
+          podSpecPath: (select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.template)
         scaleDefinition:
-          replicasPath: (select(.spec.prefill.worker == null) | .spec.prefill.replicas)
-          minReplicasPath: (select(.spec.prefill.worker == null) | .spec.prefill.scaling.minReplicas)
-          maxReplicasPath: (select(.spec.prefill.worker == null) | .spec.prefill.scaling.maxReplicas)
+          replicasPath: (select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.replicas)
+          minReplicasPath: (select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.scaling.minReplicas)
+          maxReplicasPath: (select(.spec.prefill != null and .spec.prefill.worker == null) | .spec.prefill.scaling.maxReplicas)
+        instanceIdPath: select(.spec.prefill != null and .spec.prefill.worker == null) | "prefill"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload-prefill
+          componentInstanceSelector:
+            idPath: '"prefill"'
       - name: worker
         kind:
           group: leaderworkerset.x-k8s.io
@@ -87,15 +93,18 @@ spec:
           kind: LeaderWorkerSet
         ownerRef: llminferenceservice
         specDefinition:
-          podSpecPath: .spec.worker
+          podSpecPath: (select(.spec.worker != null) | .spec.worker)
         scaleDefinition:
           replicasPath: (select(.spec.worker != null) | .spec.replicas)
           minReplicasPath: (select(.spec.worker != null) | .spec.scaling.minReplicas)
           maxReplicasPath: (select(.spec.worker != null) | .spec.scaling.maxReplicas)
+        instanceIdPath: select(.spec.worker != null) | "worker"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload-worker
+          componentInstanceSelector:
+            idPath: '"worker"'
       - name: leader
         kind:
           group: leaderworkerset.x-k8s.io
@@ -108,10 +117,13 @@ spec:
           replicasPath: (select(.spec.worker != null) | .spec.replicas)
           minReplicasPath: (select(.spec.worker != null) | .spec.scaling.minReplicas)
           maxReplicasPath: (select(.spec.worker != null) | .spec.scaling.maxReplicas)
+        instanceIdPath: select(.spec.worker != null) | "leader"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload-leader
+          componentInstanceSelector:
+            idPath: '"leader"'
       - name: prefill-leader
         kind:
           group: leaderworkerset.x-k8s.io
@@ -124,10 +136,13 @@ spec:
           replicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.replicas)
           minReplicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.scaling.minReplicas)
           maxReplicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.scaling.maxReplicas)
+        instanceIdPath: select(.spec.prefill.worker != null) | "prefill-leader"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload-leader-prefill
+          componentInstanceSelector:
+            idPath: '"prefill-leader"'
       - name: prefill-worker
         kind:
           group: leaderworkerset.x-k8s.io
@@ -135,15 +150,18 @@ spec:
           kind: LeaderWorkerSet
         ownerRef: llminferenceservice
         specDefinition:
-          podSpecPath: .spec.prefill.worker
+          podSpecPath: (select(.spec.prefill.worker != null) | .spec.prefill.worker)
         scaleDefinition:
           replicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.replicas)
           minReplicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.scaling.minReplicas)
           maxReplicasPath: (select(.spec.prefill.worker != null) | .spec.prefill.scaling.maxReplicas)
+        instanceIdPath: select(.spec.prefill.worker != null) | "prefill-worker"
         podSelector:
           componentTypeSelector:
             keyPath: .metadata.labels["app.kubernetes.io/component"]
             value: llminferenceservice-workload-worker-prefill
+          componentInstanceSelector:
+            idPath: '"prefill-worker"'
       - name: router-scheduler
         kind:
           group: apps

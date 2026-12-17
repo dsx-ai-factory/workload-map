@@ -43,6 +43,51 @@ type Config struct {
 	KartaDefinitionSource KartaDefinitionSourceConfig `yaml:"kartaDefinitionSource" json:"kartaDefinitionSource"`
 	Metrics               MetricsConfig               `yaml:"metrics" json:"metrics"`
 	Tuning                TuningConfig                `yaml:"tuning" json:"tuning"`
+	LeaderElection        LeaderElectionConfig        `yaml:"leaderElection" json:"leaderElection"`
+}
+
+// LeaderElectionConfig chooses, through a Kubernetes Lease, the one replica
+// that serves workload metrics. Every replica serves its own diagnostics. Off,
+// the only replica serves everything.
+type LeaderElectionConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	LeaseName      string `yaml:"leaseName" json:"leaseName"`
+	LeaseNamespace string `yaml:"leaseNamespace" json:"leaseNamespace"`
+	LeaseDuration  string `yaml:"leaseDuration" json:"leaseDuration"`
+	RenewDeadline  string `yaml:"renewDeadline" json:"renewDeadline"`
+	RetryPeriod    string `yaml:"retryPeriod" json:"retryPeriod"`
+}
+
+// Timings returns the Lease duration, renew deadline and retry period.
+func (c LeaderElectionConfig) Timings() (lease, renew, retry time.Duration, err error) {
+	for _, d := range []struct {
+		name  string
+		value string
+		into  *time.Duration
+	}{{"leaseDuration", c.LeaseDuration, &lease}, {"renewDeadline", c.RenewDeadline, &renew}, {"retryPeriod", c.RetryPeriod, &retry}} {
+		parsed, err := time.ParseDuration(d.value)
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("leaderElection.%s: %w", d.name, err)
+		}
+		if parsed <= 0 {
+			return 0, 0, 0, fmt.Errorf("leaderElection.%s must be a positive duration", d.name)
+		}
+		*d.into = parsed
+	}
+	// The Lease records whole seconds, and the other replicas judge expiry by
+	// the recorded value: 1.5s would let them take over half a second early.
+	if lease%time.Second != 0 {
+		return 0, 0, 0, errors.New("leaderElection.leaseDuration must be a whole number of seconds")
+	}
+	// client-go retries up to 1.2 times the period, and the holder must give
+	// the Lease up before another replica can take it.
+	if renew >= lease {
+		return 0, 0, 0, errors.New("leaderElection.renewDeadline must be shorter than leaseDuration")
+	}
+	if float64(renew) <= 1.2*float64(retry) {
+		return 0, 0, 0, errors.New("leaderElection.renewDeadline must be longer than 1.2 times retryPeriod")
+	}
+	return lease, renew, retry, nil
 }
 
 type SelectionConfig struct {
@@ -287,6 +332,8 @@ func DefaultConfig() Config {
 			Workers:   WorkerConfig{Default: 4},
 			APIClient: APIClientConfig{RequestTimeout: "30s", QPS: 20, Burst: 40},
 		},
+		// controller-runtime's defaults.
+		LeaderElection: LeaderElectionConfig{LeaseDuration: "15s", RenewDeadline: "10s", RetryPeriod: "2s"},
 	}
 }
 
@@ -363,6 +410,14 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Tuning.Workers.Workloads < 0 {
 		return errors.New("tuning.workers.workloads must not be negative")
+	}
+	if election := cfg.LeaderElection; election.Enabled {
+		if election.LeaseName == "" || election.LeaseNamespace == "" {
+			return errors.New("leaderElection: leaseName and leaseNamespace are required when enabled")
+		}
+		if _, _, _, err := election.Timings(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

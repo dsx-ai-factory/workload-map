@@ -583,8 +583,15 @@ func (s *blockedCaptureStore) Capture() store.CapturedView {
 
 func startHTTPApplication(t testing.TB, publications store.PublicationStore, wrapHandler func(http.Handler) http.Handler, excludeStatuses ...v1alpha1.ResourceStatus) *httpApplication {
 	t.Helper()
+	return startHTTPComponents(t, Components{Store: publications, ExcludeStatuses: excludeStatuses}, wrapHandler)
+}
+
+// startHTTPComponents serves components with a test runtime and definitions.
+func startHTTPComponents(t testing.TB, components Components, wrapHandler func(http.Handler) http.Handler) *httpApplication {
+	t.Helper()
 	runtime := &httpTestRuntime{started: make(chan struct{}), stopped: make(chan struct{})}
-	application, err := New(Components{Runtime: runtime, Store: publications, Definitions: definitionRunner{}, ExcludeStatuses: excludeStatuses})
+	components.Runtime, components.Definitions = runtime, definitionRunner{}
+	application, err := New(components)
 	if err != nil {
 		t.Fatal(err)
 	}

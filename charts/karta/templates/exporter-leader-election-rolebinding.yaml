@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+{{- if and .Values.exporter .Values.exporter.enabled (include "karta.exporter.electing" .) }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "karta.exporter.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "karta.exporter.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "karta.exporter.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "karta.exporter.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

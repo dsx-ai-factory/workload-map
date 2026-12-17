@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: exporter-workloads-ha
+  labels:
+    exporter-e2e-shard: ha
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sleeper
+  namespace: exporter-workloads-ha
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: work
+      image: busybox:1.37.0
+      command: [sleep, "3600"]

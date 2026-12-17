@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Leader election alerts: steady state, a handover gap, a crash past the
+# alert duration, an overlap, two releases, and an exporter without election.
+
+rule_files:
+  - ../alerting-rules.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: one holder and a standby, with a 30 s handover gap, do not alert
+    interval: 15s
+    input_series:
+      # The holder stops at 1m; the standby takes over at 1m30s.
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x3 0x1 stale'
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-b"}'
+        values: '0x5 1x10'
+    alert_rule_test:
+      # Inside the gap, and after it.
+      - alertname: DSXExporterNoLeader
+        eval_time: 1m
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+      - alertname: DSXExporterSeveralLeaders
+        eval_time: 2m
+
+  - name: no holder for longer than a minute alerts
+    interval: 15s
+    input_series:
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-b"}'
+        values: '0x12'
+    alert_rule_test:
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: karta
+              job: dsx-workload-exporter
+            exp_annotations:
+              summary: No DSX exporter Pod holds the Lease
+              description: 'No Pod of dsx-workload-exporter in karta serves the Pod and workload series.'
+
+  - name: two holders for longer than a minute alert
+    interval: 15s
+    input_series:
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-b"}'
+        values: '1x12'
+    alert_rule_test:
+      - alertname: DSXExporterSeveralLeaders
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: karta
+              job: dsx-workload-exporter
+            exp_annotations:
+              summary: More than one DSX exporter Pod holds the Lease
+              description: '2 Pods of dsx-workload-exporter in karta serve the same Pod and workload series.'
+
+  - name: each release has its own holder
+    interval: 15s
+    input_series:
+      - series: 'dsx_exporter_leader{namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+      - series: 'dsx_exporter_leader{namespace="karta",job="team-dsx-workload-exporter",pod="team-exporter-a"}'
+        values: '1x12'
+      - series: 'dsx_exporter_leader{namespace="karta",job="team-dsx-workload-exporter",pod="team-exporter-b"}'
+        values: '0x12'
+    alert_rule_test:
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+      - alertname: DSXExporterSeveralLeaders
+        eval_time: 2m
+
+  - name: an exporter without leader election does not alert
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+    alert_rule_test:
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+      - alertname: DSXExporterSeveralLeaders
+        eval_time: 2m

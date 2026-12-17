@@ -10,6 +10,7 @@ const (
 	MetricWorkloadStatus           = "dsx_workload_status"
 	MetricWorkloadCreatedTimestamp = "dsx_workload_created_timestamp_seconds"
 	MetricExporterObservationValid = "dsx_exporter_observation_valid"
+	MetricExporterLeader           = "dsx_exporter_leader"
 )
 
 const (

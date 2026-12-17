@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -413,6 +414,62 @@ var _ = Describe("Karta definition sources", func() {
 		Entry("a mistyped one in a source", "kartaDefinitionSource:\n  cluster:\n    exlude: [a]\n"),
 		Entry("labelSelector in the catalog source", "kartaDefinitionSource:\n  catalog:\n    labelSelector: {}\n"),
 		Entry("labelSelector in the cluster source", "kartaDefinitionSource:\n  cluster:\n    labelSelector: {}\n"),
+	)
+})
+
+var _ = Describe("leader election", func() {
+	const named = "  leaseName: exporter\n  leaseNamespace: karta\n"
+
+	It("is off by default with the controller-runtime timings", func() {
+		cfg, err := loadConfig("", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.LeaderElection).To(Equal(LeaderElectionConfig{LeaseDuration: "15s", RenewDeadline: "10s", RetryPeriod: "2s"}))
+		lease, renew, retry, err := cfg.LeaderElection.Timings()
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]time.Duration{lease, renew, retry}).To(Equal([]time.Duration{15 * time.Second, 10 * time.Second, 2 * time.Second}))
+	})
+
+	It("reads the file as Helm renders it", func() {
+		cfg, err := loadConfig(`leaderElection:
+  enabled: true
+  leaseName: dsx-workload-exporter
+  leaseNamespace: karta
+  leaseDuration: 6s
+  renewDeadline: 4s
+  retryPeriod: 1s
+`, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.LeaderElection).To(Equal(LeaderElectionConfig{
+			Enabled: true, LeaseName: "dsx-workload-exporter", LeaseNamespace: "karta",
+			LeaseDuration: "6s", RenewDeadline: "4s", RetryPeriod: "1s",
+		}))
+	})
+
+	It("accepts a renew deadline just over 1.2 times the retry period", func() {
+		_, _, _, err := LeaderElectionConfig{LeaseDuration: "3s", RenewDeadline: "2401ms", RetryPeriod: "2s"}.Timings()
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("checks nothing while off, as nothing reads the settings", func() {
+		_, err := loadConfig("leaderElection: {enabled: false, renewDeadline: 30s}\n", nil)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	DescribeTable("rejects settings the election cannot use",
+		func(content, message string) {
+			_, err := loadConfig("leaderElection:\n  enabled: true\n"+content, nil)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("no Lease name", "  leaseNamespace: karta\n", "leaseName and leaseNamespace are required when enabled"),
+		Entry("no Lease namespace", "  leaseName: exporter\n", "leaseName and leaseNamespace are required when enabled"),
+		Entry("a duration without a unit", named+"  leaseDuration: \"15\"\n", `leaderElection.leaseDuration: time: missing unit in duration "15"`),
+		Entry("a zero renew deadline", named+"  renewDeadline: 0s\n", "leaderElection.renewDeadline must be a positive duration"),
+		Entry("a negative retry period", named+"  retryPeriod: -1s\n", "leaderElection.retryPeriod must be a positive duration"),
+		Entry("a fractional Lease duration", named+"  leaseDuration: 1500ms\n  renewDeadline: 1s\n  retryPeriod: 100ms\n", "leaderElection.leaseDuration must be a whole number of seconds"),
+		Entry("a Lease duration under a second", named+"  leaseDuration: 800ms\n  renewDeadline: 500ms\n  retryPeriod: 100ms\n", "leaderElection.leaseDuration must be a whole number of seconds"),
+		Entry("a renew deadline equal to the Lease duration", named+"  leaseDuration: 10s\n", "leaderElection.renewDeadline must be shorter than leaseDuration"),
+		Entry("a renew deadline of 1.2 times the retry period", named+"  renewDeadline: 2400ms\n", "leaderElection.renewDeadline must be longer than 1.2 times retryPeriod"),
+		Entry("an unknown key", named+"  leaseDurationSeconds: 15\n", `unknown field "leaseDurationSeconds"`),
 	)
 })
 

@@ -200,6 +200,7 @@ One kubeconfig serves all clusters. The tool builds it from `kind get kubeconfig
 - The container joins the `kind` Docker network, so it reaches each API server by its control-plane container name (`<cluster>-control-plane:6443`), which is in the server certificate.
 - The certificate authority is kept, so Headlamp verifies the API server and nothing is disabled.
 - Each cluster has one context, renamed from `kind-<cluster>` to `<cluster>`, because Headlamp names a cluster after its context.
+- The `karta` cluster has one more context, `karta-limited`, for the access-denied test. Setup creates a service account in that cluster with a cluster role that can list and watch every fixture kind except RayCluster, and a token for it from a service account token secret, which does not expire during a run. The context points at the same API server with that token and no client certificate, so listing RayClusters returns a 403 and the other kinds list normally.
 
 The container runs the Headlamp backend in non-in-cluster mode, with `-kubeconfig` pointing at the mounted kubeconfig file and `-plugins-dir` pointing at `/headlamp/plugins`. The exact arguments are fixed when the image is built and checked against the version in `pins.yaml`. Only the single kubeconfig file is mounted, read-only, and not its directory.
 
@@ -346,7 +347,7 @@ Each resource is recorded in the state file before it is created, so a create th
 
 - A member marked `created` is deleted only if its control-plane container still has the recorded ID.
 - A member still marked `creating` is checked before it is dropped. This covers an interrupted create and a `kind create` that exits with an error, because `kind` can fail after it created its own containers. If the control-plane container exists and was created after the recorded start time, the tool deletes it. Otherwise the entry is dropped and the cluster is left alone, which covers a name that another actor took after the second check.
-- The other objects follow the same rule. Every container, image and network the tool creates carries the label `karta-e2e-run=<run id>`, and its ID is recorded after the create. `down` deletes an object only if its recorded ID still matches, never by name alone.
+- The other objects follow the same rule. Every container, image and network the tool creates carries the label `karta-e2e-run=<run id>`, and its ID is recorded after the create. `down` deletes an object only if its recorded ID still matches, never by name alone. An object created before its ID was recorded (the process stopped between the create and the write) is found by the run label. `down` lists the objects that carry `karta-e2e-run=<run id>` for the run id in the state file, records each ID, and then deletes it. The run id is random and unique to the run, so a match on it proves ownership, and a name never does.
 
 ### 7.2 down and Failure Handling
 
@@ -372,7 +373,7 @@ If a step after the old container stopped fails, `reload` reports it and leaves 
 
 ### 7.4 Lifecycle of the Cluster-Independent Flow
 
-`up` builds the plugin and the image, creates the Docker network, starts the stub container, starts the Headlamp container, waits until Headlamp serves every scripted cluster and has loaded the plugin, and writes `env.json`. `down` stops the two containers and removes the network. The flow records what it started in a state file, so `down` removes exactly that and never matches by name. The preflight of 7.1 and the ownership rule for containers, images and networks apply to this flow too. There are no clusters to create, so a failed `up` only removes the containers and the network. The signal rules of 7.2 apply.
+`up` builds the plugin and the image, creates the Docker network, starts the stub container, starts the Headlamp container, waits until Headlamp serves every scripted cluster and has loaded the plugin, and writes `env.json`. `down` stops the two containers and removes the image and the network. The flow records what it started in a state file, so `down` removes exactly that and never matches by name. The preflight of 7.1 and the ownership rule for containers, images and networks apply to this flow too. There are no clusters to create, so a failed `up` removes the containers, the image, and the network. The signal rules of 7.2 apply.
 
 ## 8. Tests
 
@@ -421,7 +422,7 @@ The cluster-backed flow has the tests below.
 | A cluster with the Karta CRD shows Origin for each of its three definitions: Ready for the JobSet one, Not Ready with its reason and message for the LeaderWorkerSet one, and Unknown with the operator hint for the RayCluster one. Each shows an Instances count above zero, so the status of its workloads is computed by a cluster-installed definition. |
 | When only clusters without the CRD are open (`plain`, `empty`), the Definitions view shows the catalog banner and no Origin or Ready column. With `karta` and `plain` open together there is no banner and Origin stays. |
 | The Instances count of each definition equals the real number of workloads of its kind. |
-| A user whose role-based access control (RBAC) cannot list one kind gets the same error alert as the cluster-independent failure test, which keeps the stub honest. |
+| The `karta-limited` context (5.4) is denied RayClusters by role-based access control (RBAC), so the RayCluster view shows the same error alert as the cluster-independent failure test, which keeps the stub honest. |
 
 ### 8.3 Where Expected Values Come From
 
@@ -436,7 +437,7 @@ These sources set the expected values, depending on the flow:
 
 These rules keep the tests stable on a loaded host:
 
-- Exact-list assertions poll, because rows arrive kind by kind and a slow cluster can answer late.
+- Exact-list assertions poll, because rows arrive kind by kind and a slow cluster can answer late. A poll passes at the first moment the rows match, so a late extra row could arrive after it passed. The helper therefore waits for a completion signal before it asserts the exact list. In the cluster-independent flow the signal is the stub request log showing one list call for each requested kind and cluster. In the cluster-backed flow the signal is that the view shows no loading state and the row count has not changed for 2 seconds.
 - Headlamp shows a "Try Again" page when its authentication probe fails twice with a timeout, a 502 or a 504. Headlamp retries the probe one time itself, with a 3 second timeout, and the stub answers the probe path immediately. A user would press the button, so the helper presses it, but at most three times. Each press is recorded as an annotation on the test, and a fourth press fails the test. This keeps a real regression from hiding behind retries.
 - No test retries (`retries: 0`) and one worker, because the tests of a flow share its clusters or its stub.
 - `kubectl` calls retry on transient timeouts, and the API server must answer `/readyz` before fixtures are applied.
@@ -550,7 +551,7 @@ The first version has these limits:
 - The fixtures have no pods. Three kind clusters use more memory and start slower than simulated ones.
 - The Linux bind-mount permission fix and the stub network setup (5.5) were not run on Linux.
 - Headlamp accepting a plain-http cluster with no credentials is not proven. The first implementation probes it, and 5.4 names the fallback of serving TLS from the stub.
-- Four catalog definitions have no recording, so the WASM replay tier cannot cover them (8.6). The tier prints them.
+- Some catalog definitions have no recording, so the WASM replay tier cannot cover them (8.6). The tier prints them.
 
 ## 12. Alternatives Considered
 

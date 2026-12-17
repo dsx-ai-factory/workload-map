@@ -390,7 +390,7 @@ The cluster-independent flow has the tests below. The tag says when each test mu
 | Tag | What it checks |
 |---|---|
 | engine | One scripted object per phase (all nine phases) shows the expected chip. This checks that each phase the engine returns is rendered, not that the engine maps a kind correctly. Adding a case is adding a data row. |
-| engine | A workload that matches several phases shows several chips in severity order. A workload with no mapping shows Undefined, with or without the definition link. These cover three catalog definitions, so the mapping of the others is checked by the WASM replay tier (8.6). |
+| engine | A workload that matches several phases shows several chips in severity order. A workload with no mapping shows Undefined, with or without the definition link. These cover three catalog definitions, so the mapping of the other definitions that have a recording is checked by the WASM replay tier (8.6). |
 | ui | A kind that returns 403 or 500 and a kind with zero instances look different. An unreachable cluster keeps the rows of the other cluster. The operator hint shows only for a definition with no Ready condition. |
 | ui | The chooser on Headlamp's Home page selects the clusters a user ticks and opens the same views as a direct URL. |
 | ui | The filters, the pagination and the Cluster column work with a scripted 200 workloads across three clusters, including cluster names that contain a `/`. |
@@ -437,7 +437,7 @@ These sources set the expected values, depending on the flow:
 
 These rules keep the tests stable on a loaded host:
 
-- Exact-list assertions poll, because rows arrive kind by kind and a slow cluster can answer late. A poll passes at the first moment the rows match, so a late extra row could arrive after it passed. The helper therefore waits for a completion signal before it asserts the exact list. In the cluster-independent flow the signal is the stub request log showing one list call for each requested kind and cluster. In the cluster-backed flow the signal is that the view shows no loading state and the row count has not changed for 2 seconds.
+- Exact-list assertions poll, because rows arrive kind by kind and a slow cluster can answer late. A poll passes at the first moment the rows match, so a late extra row could arrive after it passed. The helper therefore waits for a completion signal before it asserts the exact list. In the cluster-independent flow the signal is the stub request log showing one list call for each requested kind and cluster. In the cluster-backed flow the signal is the end of the table's loading state. The plugin keeps `loading` true, and withholds all rows, until every expected kind of every selected cluster has reported rows or an error, so a pending kind list holds the state open and no row can arrive after it ends.
 - Headlamp shows a "Try Again" page when its authentication probe fails twice with a timeout, a 502 or a 504. Headlamp retries the probe one time itself, with a 3 second timeout, and the stub answers the probe path immediately. A user would press the button, so the helper presses it, but at most three times. Each press is recorded as an annotation on the test, and a fourth press fails the test. This keeps a real regression from hiding behind retries.
 - No test retries (`retries: 0`) and one worker, because the tests of a flow share its clusters or its stub.
 - `kubectl` calls retry on transient timeouts, and the API server must answer `/readyz` before fixtures are applied.

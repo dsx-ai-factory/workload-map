@@ -182,6 +182,23 @@ describe('WorkloadsTable', () => {
     expect(alert.querySelectorAll('li')).toHaveLength(2);
   });
 
+  it('shows the failed kinds as a warning while other kinds still have rows', () => {
+    const { getByRole } = render(
+      <WorkloadsTable
+        rows={[{ id: 'cluster-a/api', name: 'api' } as WorkloadRow]}
+        kindFailures={[failure()]}
+      />
+    );
+
+    expect(getByRole('alert').className).toContain('MuiAlert-standardWarning');
+  });
+
+  it('shows the failed kinds as an error when there are no rows to show', () => {
+    const { getByRole } = render(<WorkloadsTable rows={[]} kindFailures={[failure()]} />);
+
+    expect(getByRole('alert').className).toContain('MuiAlert-standardError');
+  });
+
   it('says one kind in the singular and leaves the group out when there is none', () => {
     const { getByRole } = render(
       <WorkloadsTable rows={[]} kindFailures={[failure({ kind: 'broken', apiVersion: '' })]} />
@@ -201,13 +218,33 @@ describe('WorkloadsTable', () => {
     expect(getByRole('alert').textContent).not.toContain('..');
   });
 
-  it('does not add a period after a question or exclamation mark', () => {
+  it('keeps a message that ends in a question mark, exclamation mark or ellipsis as is', () => {
     const { getByRole } = render(
-      <WorkloadsTable rows={[]} kindFailures={[failure({ message: 'gone!' })]} />
+      <WorkloadsTable
+        rows={[]}
+        kindFailures={[
+          failure({ key: 'a', message: 'gone!' }),
+          failure({ key: 'b', message: 'really?' }),
+          failure({ key: 'c', message: 'timed out after 30s...' }),
+        ]}
+      />
+    );
+
+    const text = getByRole('alert').textContent;
+    expect(text).toContain('on cluster-a: gone!');
+    expect(text).toContain('on cluster-a: really?');
+    expect(text).toContain('on cluster-a: timed out after 30s...');
+    expect(text).not.toContain('gone!.');
+    expect(text).not.toContain('really?.');
+    expect(text).not.toContain('30s....');
+  });
+
+  it('adds a period after a message that ends in none', () => {
+    const { getByRole } = render(
+      <WorkloadsTable rows={[]} kindFailures={[failure({ message: 'gone' })]} />
     );
 
     expect(getByRole('alert').textContent).toContain('on cluster-a: gone.');
-    expect(getByRole('alert').textContent).not.toContain('!');
   });
 
   it('names an unknown error when the message is empty', () => {

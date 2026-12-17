@@ -212,7 +212,7 @@ describe('useWorkloadRows', () => {
     await waitFor(() => expect(harness.current.kindFailures).toHaveLength(2));
     expect(harness.current.kindFailures).toEqual([
       {
-        key: `cluster-a/${rayJob}`,
+        key: `cluster-a\u0000${rayJob}`,
         cluster: 'cluster-a',
         kind: 'RayJob',
         apiVersion: 'ray.io/v1',
@@ -220,7 +220,7 @@ describe('useWorkloadRows', () => {
         notReadyReason: undefined,
       },
       {
-        key: `cluster-a/${pod}`,
+        key: `cluster-a\u0000${pod}`,
         cluster: 'cluster-a',
         kind: 'Pod',
         apiVersion: 'v1',
@@ -298,6 +298,18 @@ describe('useWorkloadRows', () => {
     expect(harness.current.errorsByCluster).toHaveProperty('a');
   });
 
+  it('gives failures of colliding-looking clusters distinct keys', async () => {
+    clustersRef.current = ['a', 'a/b'];
+    plans['a'] = { kinds: ['b/v1, Kind=X'], failing: ['b/v1, Kind=X'] };
+    plans['a/b'] = { kinds: ['v1, Kind=X'], failing: ['v1, Kind=X'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(2));
+    const keys = harness.current.kindFailures.map(failure => failure.key);
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it('keeps the rows of a cluster when another whose name it extends reports', async () => {
     clustersRef.current = ['a', 'a/b'];
     plans['a'] = { kinds: [rayJob] };
@@ -317,7 +329,7 @@ describe('useWorkloadRows', () => {
     const harness = renderHarness();
 
     await waitFor(() =>
-      expect(failureMessage(harness.current, 'cluster-a/broken')).toBe('broken failed to list')
+      expect(failureMessage(harness.current, 'cluster-a\u0000broken')).toBe('broken failed to list')
     );
     expect(harness.current.error).toBeNull();
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
@@ -332,7 +344,7 @@ describe('useWorkloadRows', () => {
 
     await waitFor(() => expect(harness.current.loading).toBe(false));
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
-    expect(failureMessage(harness.current, 'cluster-a/deployment')).toBe(
+    expect(failureMessage(harness.current, 'cluster-a\u0000deployment')).toBe(
       'deployment forbidden in team-b'
     );
     expect(harness.current.error).toBeNull();
@@ -357,7 +369,7 @@ describe('useWorkloadRows', () => {
     const harness = renderHarness();
 
     await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(failureMessage(harness.current, 'cluster-a/rayjob')).toBe(
+    expect(failureMessage(harness.current, 'cluster-a\u0000rayjob')).toBe(
       'discovery failed for ray.io/v1'
     );
     expect(harness.current.error).toBeNull();
@@ -477,7 +489,7 @@ describe('useWorkloadRows', () => {
     harness.rerender();
 
     await waitFor(() =>
-      expect(failureMessage(harness.current, 'cluster-a/deployment')).toBe(
+      expect(failureMessage(harness.current, 'cluster-a\u0000deployment')).toBe(
         'deployment failed to list'
       )
     );
@@ -552,7 +564,7 @@ describe('useWorkloadRows', () => {
     }
     const { rerender } = render(<PageLike />);
     await waitFor(() => expect(latest?.rows).toHaveLength(2));
-    expect(failureMessage(latest, 'cluster-a/pytorchjob')).toBeDefined();
+    expect(failureMessage(latest, 'cluster-a\u0000pytorchjob')).toBeDefined();
 
     useKartaWasm.mockReturnValue({ karta: null, loading: false, error: new Error('wasm failed') });
     rerender(<PageLike />);

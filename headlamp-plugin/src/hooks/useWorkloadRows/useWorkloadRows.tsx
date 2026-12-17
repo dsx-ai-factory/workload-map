@@ -243,7 +243,7 @@ export function useWorkloadRows(): UseWorkloadRowsResult {
         .map(({ cluster, name, error }) => {
           const kind = parseGvkKey(name);
           return {
-            key: `${cluster}/${name}`,
+            key: [cluster, name].join(KEY_SEPARATOR),
             cluster,
             kind: kind?.kind ?? name,
             apiVersion: kind ? (kind.group ? `${kind.group}/${kind.version}` : kind.version) : '',

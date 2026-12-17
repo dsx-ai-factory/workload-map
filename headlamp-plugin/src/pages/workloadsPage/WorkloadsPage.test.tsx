@@ -136,6 +136,7 @@ describe('WorkloadsPage', () => {
   it('reports every unreachable cluster in one error alert and counts them for the table', () => {
     givenRows({
       rows: [],
+      error: new Error('unreachable'),
       errorsByCluster: {
         'cluster-a': new Error('unreachable'),
         'cluster-b': new Error('timed out'),
@@ -152,6 +153,18 @@ describe('WorkloadsPage', () => {
     expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(true);
   });
 
+  it('keeps a failed cluster a warning while another cluster still returns rows', () => {
+    givenRows({
+      rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
+      errorsByCluster: { 'cluster-b': new Error('unreachable') },
+    });
+
+    render(<WorkloadsPage />);
+
+    const alert = screen.getByText(/Unable to read cluster cluster-b/).closest('[role="alert"]');
+    expect(alert?.className).toContain('MuiAlert-standardWarning');
+  });
+
   it('reports a cluster that only warned apart from one that failed', () => {
     givenRows({
       rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
@@ -166,7 +179,7 @@ describe('WorkloadsPage', () => {
       .closest('[role="alert"]');
     const failed = screen.getByText(/Unable to read cluster cluster-b/).closest('[role="alert"]');
     expect(partial?.className).toContain('MuiAlert-standardWarning');
-    expect(failed?.className).toContain('MuiAlert-standardError');
+    expect(failed?.className).toContain('MuiAlert-standardWarning');
     expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(true);
   });
 

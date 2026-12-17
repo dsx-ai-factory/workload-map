@@ -145,7 +145,7 @@ describe('experimental workload definitions', () => {
     );
     expect(request).toHaveBeenCalledWith('/apis/broken.example/v1', expect.anything(), false, true);
     expect(latest.kindFailures.map(failure => [failure.key, failure.message])).toEqual([
-      ['cluster-a/broken.example/v1, Kind=broken-preview', 'forbidden'],
+      ['cluster-a\u0000broken.example/v1, Kind=broken-preview', 'forbidden'],
     ]);
 
     setExperimental(false);

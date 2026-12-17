@@ -51,19 +51,20 @@ export function WorkloadsTable({
           <KartaCRDFetcher key={cluster} cluster={cluster} onReadable={onCRDReadable} />
         ))}
         {kindFailures.length > 0 && (
-          <Alert severity="error" sx={{ mb: 1 }}>
+          <Alert severity={rows?.length ? 'warning' : 'error'} sx={{ mb: 1 }}>
             {kindFailures.length === 1
               ? '1 kind failed to load.'
               : `${kindFailures.length} kinds failed to load.`}
             {/* Capped, so a long list does not push the table off screen. */}
             <ul style={{ margin: 0, paddingLeft: '1.25rem', maxHeight: 160, overflowY: 'auto' }}>
               {kindFailures.map(failure => {
-                const reason = failure.message.trim().replace(/[.!?]+$/, '') || 'unknown error';
+                const message = failure.message.trim() || 'unknown error';
+                const reason = /[.!?]$/.test(message) ? message : `${message}.`;
                 return (
                   <li key={failure.key}>
                     {`Unable to list ${failure.kind}${
                       failure.apiVersion ? ` (${failure.apiVersion})` : ''
-                    } on ${failure.cluster}: ${reason}.`}
+                    } on ${failure.cluster}: ${reason}`}
                     {failure.notReadyReason !== undefined &&
                       ` Definition not Ready${
                         failure.notReadyReason ? `: ${failure.notReadyReason}` : ''

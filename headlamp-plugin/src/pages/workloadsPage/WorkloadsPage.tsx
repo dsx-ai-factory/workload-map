@@ -24,6 +24,7 @@ export function WorkloadsPage() {
     warningsByCluster,
     fetchers,
   } = useWorkloadRows();
+  // An error only when no cluster is left to show; otherwise the table still works.
   const clusterFailures = Object.entries(errorsByCluster);
   const partialClusters = Object.entries(warningsByCluster);
 
@@ -48,7 +49,7 @@ export function WorkloadsPage() {
         <>
           {fetchers}
           {clusterFailures.length > 0 && (
-            <Alert severity="error" sx={{ mb: 1 }}>
+            <Alert severity={error ? 'error' : 'warning'} sx={{ mb: 1 }}>
               {clusterFailures.map(([cluster, clusterError]) => (
                 <div
                   key={cluster}

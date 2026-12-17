@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { describe, expect, it } from 'vitest';
-import type { Definition } from '../../../lib/karta/definitions';
+import type { Definition } from '../../../k8s/definitions';
 import type { Karta, Workload } from '../../../lib/karta/karta.types';
 import { buildWorkloadRow } from './buildRow';
 
@@ -47,6 +47,7 @@ describe('buildWorkloadRow', () => {
       cluster: 'local',
       kind: 'PyTorchJob',
       apiGroup: 'kubeflow.org',
+      version: 'v1',
       phases: [],
       componentsCount: 3,
     });
@@ -87,5 +88,13 @@ describe('buildWorkloadRow', () => {
     const row = buildWorkloadRow(definition, workload(), 'local');
 
     expect(row.componentsCount).toBe(1);
+  });
+
+  it('names the definition only for one read from the cluster', () => {
+    const cluster: Definition = { karta: karta(), origin: 'cluster', rootKind: pytorchJobGVK };
+    const catalog: Definition = { ...cluster, origin: 'catalog' };
+
+    expect(buildWorkloadRow(cluster, workload(), 'local').definitionName).toBe('pytorchjob');
+    expect(buildWorkloadRow(catalog, workload(), 'local').definitionName).toBeUndefined();
   });
 });

@@ -54,6 +54,66 @@ func TestJSBuildTreeRejectsWrongArgumentCount(t *testing.T) {
 	}
 }
 
+func TestJSAttributePods(t *testing.T) {
+	definition := types.ReactorKarta()
+	selector := definition.Spec.StructureDefinition.ChildComponents[0].PodSelector
+	selector.ComponentTypeSelector.KeyPath = `.metadata.labels["service-name"]`
+	selector.ComponentInstanceSelector.IdPath = `.metadata.labels["service-name"]`
+	definitionJSON := mustMarshalJSON(t, definition)
+
+	treeEnvelope := jsBuildTree(js.Value{}, []js.Value{
+		js.ValueOf(definitionJSON), js.ValueOf(mustMarshalJSON(t, types.NewReactorObject())),
+	}).(js.Value)
+	if !treeEnvelope.Get("error").IsNull() {
+		t.Fatalf("unexpected error: %s", treeEnvelope.Get("error").String())
+	}
+	treeJSON := treeEnvelope.Get("data").String()
+
+	podsJSON := `[{"metadata":{"name":"api-0","namespace":"default","labels":{"service-name":"api"}},` +
+		`"status":{"conditions":[{"type":"Ready","status":"True"}]}}]`
+	resultEnvelope := jsAttributePods(js.Value{}, []js.Value{
+		js.ValueOf(definitionJSON), js.ValueOf(treeJSON), js.ValueOf(podsJSON),
+	}).(js.Value)
+	if !resultEnvelope.Get("error").IsNull() {
+		t.Fatalf("unexpected error: %s", resultEnvelope.Get("error").String())
+	}
+
+	var attribution struct {
+		Pods         []struct{ Name, Component string }
+		Unattributed []struct{ Name string }
+	}
+	if err := json.Unmarshal([]byte(resultEnvelope.Get("data").String()), &attribution); err != nil {
+		t.Fatalf("failed to unmarshal attribution: %v", err)
+	}
+	if len(attribution.Pods) != 1 || attribution.Pods[0].Name != "api-0" || attribution.Pods[0].Component != "service" {
+		t.Fatalf("expected api-0 attributed to service, got %#v", attribution.Pods)
+	}
+	if len(attribution.Unattributed) != 0 {
+		t.Fatalf("expected no unattributed pods, got %#v", attribution.Unattributed)
+	}
+}
+
+func TestJSAttributePodsRejectsWrongArgumentCount(t *testing.T) {
+	resultEnvelope := jsAttributePods(js.Value{}, []js.Value{js.ValueOf("{}")}).(js.Value)
+
+	if resultEnvelope.Get("error").IsNull() {
+		t.Fatal("expected an error for missing arguments")
+	}
+}
+
+func TestRecoverableTurnsAPanicIntoAnErrorEnvelope(t *testing.T) {
+	export := recoverable(func(js.Value, []js.Value) any { panic("boom") })
+
+	resultEnvelope := export(js.Value{}, nil).(js.Value)
+
+	if got := resultEnvelope.Get("error").String(); got != "panic: boom" {
+		t.Fatalf("expected the panic as the error, got %q", got)
+	}
+	if !resultEnvelope.Get("data").IsNull() {
+		t.Fatal("expected no data after a panic")
+	}
+}
+
 func TestJSListCatalog(t *testing.T) {
 	resultEnvelope := jsListCatalog(js.Value{}, nil).(js.Value)
 	if !resultEnvelope.Get("error").IsNull() {

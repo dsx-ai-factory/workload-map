@@ -19,6 +19,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
 vi.mock('../../useKartaDefinitions/useKartaDefinitions', () => ({ useKartaDefinitions }));
 vi.mock('../../useServedKinds/useServedKinds', () => ({
   useServedKinds,
+  groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
   servedKindKey: (group: string, version: string, kind: string) =>
     `${group ? `${group}/${version}` : version}/${kind}`,
 }));
@@ -29,7 +30,7 @@ vi.mock('../KindFetcher/KindFetcher', () => ({
   },
 }));
 
-import type { Definition } from '../../../lib/karta/definitions';
+import type { Definition } from '../../../k8s/definitions';
 import type { ServedKind } from '../../useServedKinds/useServedKinds';
 import { ClusterFetcher, ClusterState } from './ClusterFetcher';
 
@@ -241,8 +242,27 @@ describe('ClusterFetcher', () => {
     const states = renderCluster();
 
     await waitFor(() => expect(states.length).toBeGreaterThan(0));
-    expect(states.slice(-1)[0]?.discoveryFailures['ray.io/v1, Kind=RayJob']?.message).toBe('discovery failed for ray.io/v1');
+    expect(states.slice(-1)[0]?.discoveryFailures['ray.io/v1, Kind=RayJob']?.message).toBe(
+      'discovery failed for ray.io/v1'
+    );
     expect(kindFetcherProps).toHaveLength(0);
+  });
+
+  it('does not report a served kind of a group whose later refresh failed', async () => {
+    givenDefinitions([
+      definition('Deployment', 'apps', 'v1'),
+      definition('RayJob', 'ray.io', 'v1'),
+    ]);
+    givenDiscovery(deploymentServed, {
+      failedGroupVersions: new Set(['apps/v1', 'ray.io/v1']),
+    });
+
+    const states = renderCluster();
+
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(Object.keys(states.slice(-1)[0]?.discoveryFailures ?? {})).toEqual([
+      'ray.io/v1, Kind=RayJob',
+    ]);
   });
 
   // Listing catalog kinds needs no permission on kartas.run.ai, so a user who

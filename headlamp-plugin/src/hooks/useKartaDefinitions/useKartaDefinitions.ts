@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useKartaConfig } from '../../config';
-import { Definition, KartaCR, mergeDefinitions } from '../../lib/karta/definitions';
+import {
+  Definition,
+  KartaCR,
+  listDefinitions,
+  ListedDefinition,
+  mergeDefinitions,
+} from '../../k8s/definitions';
 import { Karta } from '../../lib/karta/karta.types';
 import { listCatalog } from '../../lib/karta/kartaUtil';
 
 export interface UseKartaDefinitionsResult {
+  // What workloads are read through: one definition per root kind.
   definitions: Definition[];
+  // Every definition with its status, including the ones `definitions` hides.
+  listed: ListedDefinition[];
   installed: boolean;
   crdMissing: boolean;
   // Whether definitions are usable at all. The catalog alone satisfies that:
   // cluster CRs refine it, so waiting on them would block what is already
   // usable, and an unreachable cluster held the table for 7.3s that way.
   loading: boolean;
+  // True until the cluster's own list has answered or failed. The catalog is
+  // usable before then, but its definitions read as active only because the
+  // cluster CRs that could override them have not arrived.
+  statusPending: boolean;
   error: Error | null;
 }
 
@@ -28,15 +41,25 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
   const [catalog, setCatalog] = useState<Karta[]>([]);
   const [catalogError, setCatalogError] = useState<Error | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
+  // Whether a read ever succeeded. A failed re-read keeps that catalog on
+  // purpose and reports the error beside it.
+  const hasCatalog = useRef(false);
   const [clusterKartas, clusterError] = KartaCR.useList({ cluster });
 
   useEffect(() => {
     let cancelled = false;
     setCatalogError(null);
+    // After a failed read there is no catalog to keep showing, and reporting it
+    // loaded meanwhile would show every definition as missing. After a good
+    // one the rows already shown stay while it is read again.
+    if (!hasCatalog.current) {
+      setCatalogLoading(true);
+    }
 
     listCatalog()
       .then(list => {
         if (!cancelled) {
+          hasCatalog.current = true;
           setCatalog(list);
         }
       })
@@ -74,9 +97,11 @@ export function useKartaDefinitions(cluster: string, attempt = 0): UseKartaDefin
 
   return {
     definitions: mergeDefinitions(catalog, clusterDefinitions, enableExperimental),
+    listed: listDefinitions(catalog, clusterDefinitions, enableExperimental),
     installed,
     crdMissing,
     loading: catalogLoading,
+    statusPending: clusterKartas === null && !clusterError,
     error: catalogError ?? (clusterError && !crdMissing ? clusterError : null),
   };
 }

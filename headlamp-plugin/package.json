@@ -37,15 +37,25 @@
   },
   "overrides": {
     "typescript": "6.0.3",
-    "webpack-dev-middleware": "^8.6.1",
+    "webpack-dev-middleware": "^8.8.0",
     "vitest": "$vitest",
-    "@vitest/mocker": "^5.1.0",
-    "@vitest/coverage-istanbul": "^5.1.0",
-    "yargs": "^18.2.0"
+    "@vitest/mocker": "^5.1.2",
+    "@vitest/coverage-istanbul": "^5.1.2",
+    "yargs": "^18.2.1",
+    "tar": "^8.1.8",
+    "terser": "^5.51.4",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.13"
+    },
+    "glob@10": "^15.0.0",
+    "i18next": "^26.7.2"
   },
   "devDependencies": {
     "@kinvolk/headlamp-plugin": "^0.14.0",
     "@types/node": "^22.0.0",
     "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.12.1"
   }
 }

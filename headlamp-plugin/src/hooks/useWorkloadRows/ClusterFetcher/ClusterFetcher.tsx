@@ -3,9 +3,9 @@
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { gvkKey } from '../../../lib/karta/gvkKey';
+import { gvkKey } from '../../../k8s/gvkKey';
 import { useKartaDefinitions } from '../../useKartaDefinitions/useKartaDefinitions';
-import { servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
+import { groupVersionOf, servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
 import { KindFetcher } from '../KindFetcher/KindFetcher';
 import { WorkloadRow } from '../workloadRow.types';
 
@@ -105,15 +105,17 @@ export function ClusterFetcher({
     const failures: Record<string, Error> = {};
     for (const definition of definitions) {
       const kind = definition.rootKind;
-      const groupVersion = kind.group ? `${kind.group}/${kind.version}` : kind.version;
-      if (failedGroupVersions.has(groupVersion)) {
-        failures[gvkKey(definition.rootKind)] = new Error(
-          `discovery failed for ${groupVersion}`
-        );
+      const groupVersion = groupVersionOf(kind.group, kind.version);
+      // A kind its group served before a failed refresh is still served.
+      if (
+        failedGroupVersions.has(groupVersion) &&
+        !served?.has(servedKindKey(kind.group, kind.version, kind.kind))
+      ) {
+        failures[gvkKey(definition.rootKind)] = new Error(`discovery failed for ${groupVersion}`);
       }
     }
     return failures;
-  }, [definitions, failedGroupVersions]);
+  }, [definitions, failedGroupVersions, served]);
 
   // useKartaDefinitions rebuilds its objects every render, so the derived
   // values do too. The effect keys off their content, and reads the objects

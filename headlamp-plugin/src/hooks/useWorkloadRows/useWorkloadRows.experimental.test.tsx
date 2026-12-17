@@ -4,7 +4,7 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { gvkKey } from '../../lib/karta/gvkKey';
+import { gvkKey } from '../../k8s/gvkKey';
 import type { Karta } from '../../lib/karta/karta.types';
 import type { KindFetcherProps } from './KindFetcher/KindFetcher';
 import { useWorkloadRows, UseWorkloadRowsResult } from './useWorkloadRows';

@@ -39,8 +39,8 @@ func collectAllTypes(ctx context.Context, look lookup, opts *getOptions) ([]work
 	if err != nil {
 		return nil, warnings, err
 	}
-	views, viewWarnings := topLevelViews(ctx, look, opts, versions, listed)
-	return views, append(warnings, viewWarnings...), nil
+	views, viewWarnings, err := topLevelViews(ctx, look, opts, versions, listed)
+	return views, append(warnings, viewWarnings...), err
 }
 
 // failedGroups returns the API groups live discovery cannot read, whose kinds
@@ -214,7 +214,7 @@ func listKind(
 func topLevelViews(
 	ctx context.Context, look lookup, opts *getOptions, versions map[schema.GroupKind][]string,
 	listed []*listedKind,
-) ([]workload.View, []string) {
+) ([]workload.View, []string, error) {
 	walker := workload.NewOwnerWalker(look.metadata, look.mapper)
 	covered := func(gk schema.GroupKind) bool {
 		_, ok := versions[gk]
@@ -222,8 +222,7 @@ func topLevelViews(
 	}
 
 	var (
-		views    []workload.View
-		warnings []string
+		results  workloadResolutions
 		failures workload.WalkFailures
 	)
 	for _, kind := range listed {
@@ -234,12 +233,7 @@ func topLevelViews(
 			if !top {
 				continue
 			}
-			view, err := workload.Resolve(ctx, object, kind.def)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("could not resolve %s/%s: %v", kind.gk.Kind, object.GetName(), err))
-				continue
-			}
-			if !matchesPhase(view, opts.phases) {
+			if !results.resolve(ctx, object, kind.def, opts.phases) {
 				continue
 			}
 			// Hiding the object would drop a real workload over a permission
@@ -247,18 +241,18 @@ func topLevelViews(
 			if walkErr != nil {
 				failures.Add(walkErr, kind.gk.Kind+"/"+object.GetName())
 			}
-			views = append(views, *view)
 		}
 	}
 
 	// Grouping by cause keeps one unreadable owner kind to one warning.
+	views, warnings, err := results.result()
 	return views, append(warnings, failures.Warnings(func(cause string, objects []string) string {
 		if len(objects) == 1 {
 			return fmt.Sprintf("listing %s, though it may belong to another workload: %s", objects[0], cause)
 		}
 		return fmt.Sprintf("listing %s and %d more, though they may belong to another workload: %s",
 			objects[0], len(objects)-1, cause)
-	})...)
+	})...), err
 }
 
 // typeColumn names a row by Kind, as Kind.group where covered groups share it.

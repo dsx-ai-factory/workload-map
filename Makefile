@@ -17,18 +17,21 @@ VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*.[0-9]*.
 # Freeze the fallback once so image variables do not rerun it per recipe.
 VERSION := $(VERSION)
 
+# Root release tags keep GoReleaser from parsing slashes in Go module tags.
+ROOT_RELEASE_TAG = $(shell git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v0.0.0)
+
 VERSION_PKG := github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version
 GO_LDFLAGS  := -X $(VERSION_PKG).version=$(VERSION)
 LDFLAGS     := -ldflags "$(GO_LDFLAGS)"
 
 # The component inventory every aggregate fans out over.
-COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates
+COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updates pr-issue-gate renovate-sync
 
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates \
-	docs/examples/quickstart docs/examples/controller-runtime \
+GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release hack/renovate \
+	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
 KARTA_CHART_DIR := $(PROJECT_DIR)/charts/karta
@@ -40,14 +43,15 @@ HELM_CHART_VERSION ?= 0.0.1
 #   make lint GOLANGCI_LINT_VERSION=v2.15.0
 # The "# renovate:" comments let Renovate bump the version on the next line.
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-GOLANGCI_LINT_VERSION       ?= v2.15.0
+GOLANGCI_LINT_VERSION       ?= v2.16.0
 # renovate: datasource=go depName=sigs.k8s.io/controller-tools
 CONTROLLER_TOOLS_VERSION    ?= v0.23.0
 # renovate: datasource=go depName=go.elastic.co/go-licence-detector
 GO_LICENCE_DETECTOR_VERSION ?= v0.11.1
 ENVTEST_VERSION             ?= release-0.23
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser/v2
-GORELEASER_VERSION          ?= v2.20.2
+GORELEASER_VERSION          ?= v2.20.6
+PROMTOOL_VERSION            ?= v3.5.0
 # Kubernetes control-plane (apiserver, etcd, kubectl) version envtest downloads.
 ENVTEST_K8S_VERSION         ?= 1.31.0
 # Control-plane version for the chart's admission policy tests; MutatingAdmissionPolicy v1 needs 1.36+.
@@ -62,6 +66,7 @@ GOLANGCI_LINT       ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GO_LICENCE_DETECTOR ?= $(LOCALBIN)/go-licence-detector-$(GO_LICENCE_DETECTOR_VERSION)
 ENVTEST             ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)
 GORELEASER          ?= $(LOCALBIN)/goreleaser-$(GORELEASER_VERSION)
+PROMTOOL            ?= $(LOCALBIN)/promtool-v$(patsubst v%,%,$(PROMTOOL_VERSION))
 
 GOLANGCI_LINT_FLAGS ?= $(if $(VERBOSE),-v)
 
@@ -188,9 +193,10 @@ lint-lib: golangci-lint ## Lint the library module (set VERBOSE=1 for -v)
 	cd karta/sdk && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 
 .PHONY: test-lib
-test-lib: lib-generate-mocks ## Run the library tests, plus the offline e2e recorder tests
+test-lib: lib-generate-mocks ## Run the library tests, plus the offline e2e recorder and predicate tests
 	cd karta/sdk && go test ./...
 	cd test/e2e && go test ./recorder/...
+	cd test/e2e && go test -run '^TestPredicates' ./flows/
 
 # The library is the one published module, so a replace in it would break every
 # consumer's `go get`. The other modules carry one on purpose.
@@ -272,9 +278,7 @@ fmt-operator-updates: ## Format the operator update checker
 .PHONY: fmt-check-operator-updates
 fmt-check-operator-updates: ## Check operator update checker formatting
 	@set -e; \
-	cd hack/operator-updates; \
-	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
-	unformatted="$$(gofmt -l $$dirs)"; \
+	unformatted="$$(gofmt -l hack/operator-updates)"; \
 	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
 
 .PHONY: vet-operator-updates
@@ -295,7 +299,75 @@ modules-check-operator-updates: ## Verify operator update checker module metadat
 	cd hack/operator-updates && go mod verify
 
 .PHONY: check-operator-updates
-check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-operator-updates ## Full operator update checker presubmit
+check-operator-updates: fmt-check-operator-updates vet-operator-updates lint-operator-updates modules-check-operator-updates test-e2e-updates ## Full operator update checker presubmit
+
+##@ PR issue gate (nested module)
+
+.PHONY: fmt-pr-issue-gate
+fmt-pr-issue-gate: ## Format the PR issue gate
+	cd hack/pr-issue-gate && go fmt ./...
+
+.PHONY: fmt-check-pr-issue-gate
+fmt-check-pr-issue-gate: ## Check PR issue gate formatting
+	@set -e; \
+	cd hack/pr-issue-gate; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-pr-issue-gate
+vet-pr-issue-gate: ## Vet the PR issue gate
+	cd hack/pr-issue-gate && go vet ./...
+
+.PHONY: lint-pr-issue-gate
+lint-pr-issue-gate: golangci-lint ## Lint the PR issue gate
+	cd hack/pr-issue-gate && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-pr-issue-gate
+test-pr-issue-gate: ## Test the PR issue gate against a fake GitHub API
+	cd hack/pr-issue-gate && go test ./...
+
+.PHONY: modules-check-pr-issue-gate
+modules-check-pr-issue-gate: ## Verify PR issue gate module metadata
+	cd hack/pr-issue-gate && go mod tidy -diff
+	cd hack/pr-issue-gate && go mod verify
+
+.PHONY: check-pr-issue-gate
+check-pr-issue-gate: fmt-check-pr-issue-gate vet-pr-issue-gate lint-pr-issue-gate modules-check-pr-issue-gate test-pr-issue-gate ## Full PR issue gate presubmit
+
+##@ Renovate module synchronizer (nested module)
+
+.PHONY: fmt-renovate-sync
+fmt-renovate-sync: ## Format the Renovate module synchronizer tests
+	cd hack/renovate && go fmt ./...
+
+.PHONY: fmt-check-renovate-sync
+fmt-check-renovate-sync: ## Check Renovate module synchronizer formatting
+	@set -e; \
+	cd hack/renovate; \
+	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
+	unformatted="$$(gofmt -l $$dirs)"; \
+	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
+
+.PHONY: vet-renovate-sync
+vet-renovate-sync: ## Vet the Renovate module synchronizer tests
+	cd hack/renovate && go vet ./...
+
+.PHONY: lint-renovate-sync
+lint-renovate-sync: golangci-lint ## Lint the Renovate module synchronizer tests
+	cd hack/renovate && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+
+.PHONY: test-renovate-sync
+test-renovate-sync: ## Test the Renovate module synchronizer offline
+	cd hack/renovate && go test ./...
+
+.PHONY: modules-check-renovate-sync
+modules-check-renovate-sync: ## Verify Renovate module synchronizer module metadata
+	cd hack/renovate && go mod tidy -diff
+	cd hack/renovate && go mod verify
+
+.PHONY: check-renovate-sync
+check-renovate-sync: fmt-check-renovate-sync vet-renovate-sync lint-renovate-sync modules-check-renovate-sync test-renovate-sync ## Full Renovate module synchronizer presubmit
 
 ##@ CLI
 
@@ -325,7 +397,7 @@ test-cli: ## Run the CLI unit tests
 
 .PHONY: build-cli
 build-cli: goreleaser $(LOCALBIN) ## Build the karta CLI binary into bin/
-	VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) build --snapshot --clean --single-target --id karta --output $(LOCALBIN)/kli
 
 .PHONY: cli-verify-version
 cli-verify-version: build-cli ## Assert the CLI binary reports the stamped version
@@ -474,12 +546,14 @@ fmt-check-exporter: ## Check exporter formatting without modifying files
 vet-exporter: ## go vet the exporter and its envtest modules
 	cd dsx-workload-exporter && go vet ./...
 	cd dsx-workload-exporter && go vet -tags e2e ./test/e2e/...
+	cd dsx-workload-exporter && go vet -tags=promql ./examples/grafana/test
 	cd $(EXPORTER_ENVTEST_DIR) && go vet ./...
 
 .PHONY: lint-exporter
 lint-exporter: golangci-lint ## Lint the exporter and its envtest modules
 	cd dsx-workload-exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 	cd dsx-workload-exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml --build-tags=e2e ./test/e2e/...
+	cd dsx-workload-exporter && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml --build-tags=promql ./examples/grafana/test
 	cd $(EXPORTER_ENVTEST_DIR) && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 
 .PHONY: modules-check-exporter
@@ -500,8 +574,16 @@ test-exporter-integration: envtest ## Run the exporter envtest suite (downloads 
 exporter-generate-mocks: ## Regenerate exporter interface mocks with pinned Mockery
 	cd dsx-workload-exporter && go run github.com/vektra/mockery/v3@v3.8.1 --config .mockery.yaml
 
+.PHONY: test-exporter-dashboards
+test-exporter-dashboards: ## Check portable Grafana dashboard imports
+	cd dsx-workload-exporter && go test -count=1 -race ./examples/grafana/test
+
+.PHONY: test-exporter-dashboard-queries
+test-exporter-dashboard-queries: promtool ## Evaluate Grafana queries with the pinned promtool
+	cd dsx-workload-exporter && PROMTOOL="$(PROMTOOL)" go test -count=1 -tags=promql ./examples/grafana/test -ginkgo.label-filter=promql
+
 .PHONY: test-exporter
-test-exporter: test-exporter-unit test-exporter-integration ## Run the exporter unit and envtest suites
+test-exporter: test-exporter-unit test-exporter-integration test-exporter-dashboards ## Run the exporter unit and envtest suites
 
 .PHONY: build-exporter
 build-exporter: $(LOCALBIN) ## Build the dsx-workload-exporter binary for the host OS/arch
@@ -515,8 +597,26 @@ exporter-version-smoke: build-exporter ## Verify the exporter reports the stampe
 	[ "$$out" = "$(VERSION)" ] || { \
 		echo "version mismatch: got '$$out', want '$(VERSION)'" >&2; exit 1; }
 
+EXPORTER_EXAMPLES_DIR := dsx-workload-exporter/examples
+
+.PHONY: promtool-check
+promtool-check: promtool ## Validate and unit-test example Prometheus rules with promtool
+	@set -eu; \
+	EXAMPLES_DIR="$(EXPORTER_EXAMPLES_DIR)"; \
+	rule_files="$$(find "$$EXAMPLES_DIR" -type f -name '*rules*.yaml' | sort)"; \
+	[ -n "$$rule_files" ] || { echo "no Prometheus rule files matched under $$EXAMPLES_DIR" >&2; exit 1; }; \
+	printf '%s\n' "$$rule_files" | while IFS= read -r f; do \
+		$(PROMTOOL) check rules --lint-fatal "$$f"; \
+	done; \
+	test_files="$$(find "$$EXAMPLES_DIR" -type f -name '*test*.yaml' | sort)"; \
+	[ -n "$$test_files" ] || { echo "no Prometheus rule test files matched under $$EXAMPLES_DIR" >&2; exit 1; }; \
+	printf '%s\n' "$$test_files" | while IFS= read -r t; do \
+		echo "Testing $$t"; \
+		$(PROMTOOL) test rules "$$t"; \
+	done
+
 .PHONY: check-exporter
-check-exporter: build-exporter-e2e fmt-check-exporter vet-exporter lint-exporter modules-check-exporter test-exporter exporter-version-smoke ## Full exporter presubmit
+check-exporter: build-exporter-e2e fmt-check-exporter vet-exporter lint-exporter modules-check-exporter promtool-check test-exporter exporter-version-smoke ## Full exporter presubmit
 
 EXPORTER_GO_VERSION := $(shell awk '/^go /{print $$2; exit}' dsx-workload-exporter/go.mod)
 EXPORTER_IMAGE_REPOSITORY ?= $(IMAGE_REGISTRY)/dsx-workload-exporter
@@ -555,7 +655,7 @@ release-build: build-cli build-operator ## Build both executable definitions for
 
 .PHONY: release-snapshot
 release-snapshot: goreleaser release-validate ## Build the complete release locally without publishing
-	VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
+	GORELEASER_CURRENT_TAG="$(ROOT_RELEASE_TAG)" VERSION=$(VERSION) $(GORELEASER) release --snapshot --clean
 
 .PHONY: release-verify
 release-verify: ## Verify the CLI archives, stamped executable versions, and Homebrew cask in dist/
@@ -736,6 +836,8 @@ E2E_KUBECONFIG := KUBECONFIG=$(HOME)/.kube/kind-$(CLUSTER_NAME).kubeconfig
 endif
 # Overall go-test timeout for the online suite; override for a quick subset, e.g. E2E_TIMEOUT=10m.
 E2E_TIMEOUT ?= 30m
+# Ginkgo writes both reports for automated operator updates.
+E2E_REPORT_DIR ?=
 
 # Select cases by operator with the same WORKLOADS list as e2e-up: record-e2e WORKLOADS="batch-job"
 # records just the batch-job case (a comma is OR in ginkgo label filters). E2E_LABELS overrides it
@@ -805,7 +907,10 @@ build-operator-updates: $(LOCALBIN) ## Build the operator update checker into bi
 	cd hack/operator-updates && go build -o "$(abspath $(LOCALBIN))/operator-updates" .
 
 .PHONY: test-e2e-updates
-test-e2e-updates: test-operator-updates ## Test operator update detection offline (also covered by make check)
+test-e2e-updates: test-operator-updates ## Test operator updates and recording automation offline
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Operator update tests require Python 3.10 or newer." >&2; exit 1; }
+	cd test/e2e && go test -count=1 ../../hack/operator-updates/recording_audit_test.go
+	cd hack/operator-updates && python3 -B -m unittest discover -p 'test_*.py'
 
 .PHONY: e2e-down
 e2e-down: ## Tear down the e2e cluster (set CLUSTER_NAME for a named one)
@@ -818,7 +923,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS),-args $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_REPORT_DIR),-args $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)
@@ -841,7 +946,7 @@ E2E_SHELL := hack/e2e/up.sh hack/e2e/down.sh hack/e2e/check-updates.sh \
 
 .PHONY: lint-shell
 lint-shell: ## shellcheck the e2e and commit attribution scripts (-x follows sourced files)
-	shellcheck -x $(E2E_SHELL) hack/commit-attribution/*.sh
+	shellcheck -x $(E2E_SHELL) hack/commit-attribution/*.sh hack/demo-grafana-exporter/*.sh
 
 ##@ Tools
 
@@ -890,6 +995,44 @@ $(GORELEASER): | $(LOCALBIN)
 	echo "Downloading goreleaser@$(GORELEASER_VERSION)"; \
 	GOTOOLCHAIN=auto GOBIN=$(LOCALBIN) go install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION); \
 	mv $(LOCALBIN)/goreleaser $@
+
+.PHONY: promtool
+promtool: $(PROMTOOL) ## Download the pinned promtool binary locally
+$(PROMTOOL): | $(LOCALBIN)
+	@set -eu; \
+	ver="$(patsubst v%,%,$(PROMTOOL_VERSION))"; \
+	os="$$(uname -s | tr '[:upper:]' '[:lower:]')"; \
+	case "$$(uname -m)" in \
+		x86_64|amd64) arch=amd64 ;; \
+		aarch64|arm64) arch=arm64 ;; \
+		*) echo "unsupported architecture: $$(uname -m)" >&2; exit 1 ;; \
+	esac; \
+	case "$$os" in \
+		linux|darwin) ;; \
+		*) echo "unsupported platform: $${os}/$${arch}" >&2; exit 1 ;; \
+	esac; \
+	echo "Downloading promtool@v$$ver ($${os}/$${arch})"; \
+	tmpdir=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpdir"; rm -f "$@.tmp.$$$$"' EXIT; \
+	archive="prometheus-$${ver}.$${os}-$${arch}.tar.gz"; \
+	url="https://github.com/prometheus/prometheus/releases/download/v$${ver}"; \
+	curl -sSfL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+		"$$url/$$archive" -o "$$tmpdir/prometheus.tar.gz"; \
+	curl -sSfL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+		"$$url/sha256sums.txt" -o "$$tmpdir/sha256sums.txt"; \
+	sha=$$(awk -v archive="$$archive" \
+		'$$2 == archive {sha = $$1; n++} END {if (n != 1) exit 1; print sha}' \
+		"$$tmpdir/sha256sums.txt") || { echo "missing or duplicate checksum for $$archive" >&2; exit 1; }; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		printf '%s  %s\n' "$$sha" "$$tmpdir/prometheus.tar.gz" | sha256sum -c - >/dev/null; \
+	elif command -v shasum >/dev/null 2>&1; then \
+		printf '%s  %s\n' "$$sha" "$$tmpdir/prometheus.tar.gz" | shasum -a 256 -c - >/dev/null; \
+	else \
+		echo "neither sha256sum nor shasum found" >&2; exit 1; \
+	fi; \
+	tar -xzf "$$tmpdir/prometheus.tar.gz" -C "$$tmpdir" "prometheus-$${ver}.$${os}-$${arch}/promtool"; \
+	install -m 0755 "$$tmpdir/prometheus-$${ver}.$${os}-$${arch}/promtool" "$@.tmp.$$$$"; \
+	mv -f "$@.tmp.$$$$" "$@"
 
 ##@ Help
 

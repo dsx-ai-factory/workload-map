@@ -17,6 +17,7 @@
     "custom.regex"
   ],
   "ignoreDeps": [
+    "github.com/dsx-ai-factory/workload-map",
     "github.com/dsx-ai-factory/workload-map/karta/sdk"
   ],
   "ignorePaths": [
@@ -35,12 +36,24 @@
     "gomodTidy",
     "gomodUpdateImportPaths"
   ],
+  "postUpgradeTasks": {
+    "commands": [
+      "make generate-licenses"
+    ],
+    "fileFilters": [
+      "**/go.mod",
+      "**/go.sum",
+      "NOTICE",
+      "THIRD_PARTY_LICENSES"
+    ],
+    "executionMode": "branch"
+  },
   "vulnerabilityAlerts": {
-    "enabled": true,
     "labels": [
       "renovate",
       "security"
-    ]
+    ],
+    "branchTopic": "{{#if (equals groupSlug 'golang-x-security')}}{{{groupSlug}}}{{else}}{{{datasource}}}-{{{depNameSanitized}}}-vulnerability{{/if}}"
   },
   "osvVulnerabilityAlerts": true,
   "customManagers": [
@@ -52,7 +65,8 @@
         "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n\\s*[A-Z_]+_VERSION\\s*(?:\\?=|:)\\s*[\"']?(?<currentValue>[^\"'\\s]+)"
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n\\s*[A-Z_]+_VERSION\\s*(?:\\?=|:)\\s*[\"']?(?<currentValue>[^\"'\\s]+)",
+        "# renovate: datasource=(?<datasource>docker)\\s*\\n\\s*RENOVATE_IMAGE:\\s*(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ]
     },
     {
@@ -69,6 +83,49 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Keep Go toolchain patches available on main when a newer minor release also exists.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Keep patch candidates available on release branches when a newer minor release also exists.",
+      "matchBaseBranches": [
+        "/^(v|release-)\\d+\\.\\d+$/"
+      ],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Filter Go module releases against the Go minor declared by each module.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDatasources": [
+        "go"
+      ],
+      "constraintsFiltering": "strict"
+    },
+    {
+      "description": "Wait two days before routine tagged Go module upgrades. Security alerts bypass this wait.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDatasources": [
+        "go"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "minimumReleaseAge": "2 days",
+      "minimumReleaseAgeBuffer": null
+    },
     {
       "description": "Bump the go directive itself; the default range strategy treats it as a floor and never moves it.",
       "matchDatasources": [
@@ -94,6 +151,16 @@
       "enabled": false
     },
     {
+      "description": "Enable indirect Go dependency lookups so security alerts can identify vulnerable versions.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "enabled": true
+    },
+    {
       "description": "Group non-major Go module updates.",
       "matchManagers": [
         "gomod"
@@ -107,6 +174,52 @@
         "digest"
       ],
       "groupName": "Go modules"
+    },
+    {
+      "description": "Kubernetes libraries require matching versions of each other, so they move in one PR.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "k8s.io/**",
+        "sigs.k8s.io/**"
+      ],
+      "groupName": "Kubernetes"
+    },
+    {
+      "description": "Group Kubernetes patches and digests on release branches. Keep separate lookup buckets so newer minors cannot hide patches.",
+      "matchBaseBranches": [
+        "/^(v|release-)\\d+\\.\\d+$/"
+      ],
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "k8s.io/**",
+        "sigs.k8s.io/**"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "digest"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "group": {
+        "branchTopic": "kubernetes"
+      }
+    },
+    {
+      "description": "Skip kustomize, kube-openapi and structured-merge-diff updates. Their new releases often require the next Kubernetes minor before it is stable. Kubernetes libraries require them, so go mod tidy raises them when the Kubernetes group moves to a new minor. Security fixes still pass.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "k8s.io/kube-openapi",
+        "sigs.k8s.io/structured-merge-diff/**",
+        "sigs.k8s.io/kustomize/**"
+      ],
+      "enabled": false
     },
     {
       "description": "Group non-major GitHub Actions updates and digest pins.",
@@ -170,7 +283,7 @@
       "groupName": "build tools"
     },
     {
-      "description": "Release branches only take patch and digest updates; vulnerability fixes still pass through vulnerabilityAlerts.",
+      "description": "Select only patch and digest candidates on release branches. Dependency resolution can raise transitive requirements. Security fixes can select compatible non-major versions.",
       "matchBaseBranches": [
         "/^(v|release-)\\d+\\.\\d+$/"
       ],
@@ -183,20 +296,21 @@
       "enabled": false
     },
     {
-      "description": "After a Go module, Go version or build tool update, tidy every module and regenerate what is generated from the dependencies and tools (DeepCopy, CRDs, mocks, NOTICE and THIRD_PARTY_LICENSES) in the same commit.",
+      "description": "Regenerate SDK code, CRDs, SDK and exporter mocks, catalog files, and licenses after build tool updates.",
       "matchManagers": [
-        "gomod",
         "custom.regex"
       ],
       "postUpgradeTasks": {
         "commands": [
-          "make lib-generate lib-manifests lib-generate-mocks generate-licenses"
+          "make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses"
         ],
         "fileFilters": [
           "**/go.mod",
           "**/go.sum",
           "karta/sdk/**",
+          "dsx-workload-exporter/**/*_mock.go",
           "charts/karta/crds/**",
+          "docs/catalog/**",
           "NOTICE",
           "THIRD_PARTY_LICENSES"
         ],
@@ -204,7 +318,79 @@
       }
     },
     {
-      "description": "Release branches up to 0.2 predate the move of the library to karta/sdk and keep the older make target names and layout, so their regeneration runs those. From 0.3 on a release branch carries the same targets as main and falls through to the rule above. Drop this rule once 0.2 ages out of the base branches renovate.yaml selects.",
+      "description": "Synchronize only the runtime license inventories after Go module updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh karta/sdk cli karta-wasm dsx-workload-exporter",
+          "make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses"
+        ],
+        "fileFilters": [
+          "**/go.mod",
+          "**/go.sum",
+          "karta/sdk/**",
+          "dsx-workload-exporter/**/*_mock.go",
+          "charts/karta/crds/**",
+          "docs/catalog/**",
+          "NOTICE",
+          "THIRD_PARTY_LICENSES"
+        ],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Regenerate SDK code, CRDs, SDK mocks, catalog files, and licenses after build tool updates on version 0.3, which predates the exporter.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchBaseBranches": [
+        "/^(v|release-)0\\.3$/"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses"
+        ],
+        "fileFilters": [
+          "**/go.mod",
+          "**/go.sum",
+          "karta/sdk/**",
+          "charts/karta/crds/**",
+          "docs/catalog/**",
+          "NOTICE",
+          "THIRD_PARTY_LICENSES"
+        ],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Synchronize the three runtime license inventories on version 0.3 after Go module updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchBaseBranches": [
+        "/^(v|release-)0\\.3$/"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "bash /tmp/renovate-sync-go-modules.sh karta/sdk cli karta-wasm",
+          "make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses"
+        ],
+        "fileFilters": [
+          "**/go.mod",
+          "**/go.sum",
+          "karta/sdk/**",
+          "charts/karta/crds/**",
+          "docs/catalog/**",
+          "NOTICE",
+          "THIRD_PARTY_LICENSES"
+        ],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Release branches up to 0.2 predate the move of the library to karta/sdk and keep the older make target names and layout, so their regeneration runs those. Drop this rule once 0.2 ages out of the base branches renovate.yaml selects.",
       "matchManagers": [
         "gomod",
         "custom.regex"
@@ -226,6 +412,139 @@
         ],
         "executionMode": "branch"
       }
+    },
+    {
+      "description": "Keep non-major security fixes enabled on release branches without overriding the major update restriction.",
+      "matchJsonata": [
+        "isVulnerabilityAlert = true"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "Keep major updates disabled unless the quarterly main-branch rule enables them.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Run routine major updates on main on the first day of each calendar quarter. The golang base image stays disabled because the Go toolchain group owns it. The modules that follow Kubernetes stay disabled because go mod tidy moves them.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchPackageNames": [
+        "!golang",
+        "!k8s.io/kube-openapi",
+        "!sigs.k8s.io/structured-merge-diff/**",
+        "!sigs.k8s.io/kustomize/**"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "enabled": true,
+      "schedule": [
+        "* * 1 1,4,7,10 *"
+      ],
+      "timezone": "UTC",
+      "updateNotScheduled": false
+    },
+    {
+      "description": "Block routine indirect Go updates after the quarterly rule. Update types match after lookups, so security detection stays enabled. Direct dependency updates can still raise indirect versions through go mod tidy.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "pinDigest",
+        "lockFileMaintenance",
+        "rollback",
+        "replacement"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Use one security branch for golang.org/x modules that share transitive dependencies.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "golang.org/x/**"
+      ],
+      "matchJsonata": [
+        "isVulnerabilityAlert = true"
+      ],
+      "groupSlug": "golang-x-security",
+      "commitMessageTopic": "golang.org/x security fixes"
+    },
+    {
+      "description": "Group routine Go toolchain minor updates with build tools on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "groupName": "build tools"
+    },
+    {
+      "description": "Use the existing Go toolchain branch for routine patches on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "group": {
+        "branchTopic": "go-toolchain"
+      }
+    },
+    {
+      "description": "Group routine Helm version updates with build tools on main.",
+      "matchBaseBranches": [
+        "main"
+      ],
+      "matchJsonata": [
+        "$not(isVulnerabilityAlert = true)"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchDepNames": [
+        "helm"
+      ],
+      "groupName": "build tools"
     }
   ]
 }

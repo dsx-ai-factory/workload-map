@@ -10,6 +10,7 @@ export interface WorkloadRow {
   cluster: string;
   kind: string;
   apiGroup: string;
+  version: string;
   creationTimestamp: string;
 
   // Karta-normalized phases, in no guaranteed order.
@@ -19,4 +20,8 @@ export interface WorkloadRow {
   statusError?: string;
 
   componentsCount: number;
+
+  // The Karta resource the row was read through. Absent for a built-in catalog
+  // definition, which has no resource in the cluster to open.
+  definitionName?: string;
 }

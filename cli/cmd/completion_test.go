@@ -23,6 +23,7 @@ import (
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog/kartas"
 )
 
@@ -110,6 +111,32 @@ func TestCompleteOffersNamesAfterTheType(t *testing.T) {
 	}
 }
 
+func TestCompleteOffersOnlyNamesMatchingTheSelector(t *testing.T) {
+	nlp, vision := jobSet("preprocess", 1), jobSet("postprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	vision.SetLabels(map[string]string{"team": "vision"})
+	fakeCluster(t, nlp, vision)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"TYPE NAME", []string{"get", "jobset", "-l", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE NAME with --selector", []string{"get", "jobset", "--selector", "team=nlp", ""}, []string{"preprocess"}},
+		{"TYPE/NAME", []string{"get", "-l", "team=vision", "jobset/"}, []string{"jobset/postprocess"}},
+		{"a set-based selector", []string{"get", "jobset", "-l", "team in (nlp,vision)", ""}, []string{"postprocess", "preprocess"}},
+		{"a selector nothing matches", []string{"get", "jobset", "-l", "team=audio", ""}, nil},
+		{"a name already given", []string{"get", "jobset", "preprocess", "-l", "team=nlp", ""}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := complete(t, tc.args...); !slices.Equal(got, tc.want) {
+				t.Errorf("expected %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestCompleteOffersNothingItCannotUse(t *testing.T) {
 	fakeCluster(t, jobSet("preprocess", 1))
 
@@ -159,6 +186,27 @@ func TestCompleteOffersNoNamespacesWhenTheListFails(t *testing.T) {
 
 	if got := complete(t, "get", "-n", ""); len(got) != 0 {
 		t.Errorf("expected no candidates, got %v", got)
+	}
+}
+
+// When the API server rejects the selector, completion offers no names. The
+// fake client panics on a malformed selector before any reactor runs, so the
+// reactor rejects a well-formed one instead.
+func TestCompleteOffersNoNamesWhenTheSelectorIsRejected(t *testing.T) {
+	nlp := jobSet("preprocess", 1)
+	nlp.SetLabels(map[string]string{"team": "nlp"})
+	client := fakeCluster(t, nlp)
+	rejected := false
+	client.PrependReactor("list", "jobsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		rejected = true
+		return true, nil, apierrors.NewBadRequest("unable to parse requirement")
+	})
+
+	if got := complete(t, "get", "jobset", "-l", "team=nlp", ""); len(got) != 0 {
+		t.Errorf("expected no candidates, got %v", got)
+	}
+	if !rejected {
+		t.Error("expected the list to be rejected")
 	}
 }
 
@@ -414,5 +462,39 @@ func TestCompleteOffersCatalogDefinitionFiltersWhenTheClusterRefuses(t *testing.
 	}
 	if want := "Completion ended with directive: ShellCompDirectiveNoFileComp\n"; errOut != want {
 		t.Errorf("expected stderr %q, got %q", want, errOut)
+	}
+}
+
+// With --catalog-only, completing definition names and filter values reads the
+// catalog alone and never asks the cluster.
+func TestCompleteDefinitionsCatalogOnlyMakesNoClusterCalls(t *testing.T) {
+	isolateConfig(t)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	restore := clusterAccess
+	clusterAccess = func() genericclioptions.RESTClientGetter { return clusterGetter(server) }
+	t.Cleanup(func() { clusterAccess = restore })
+
+	name := kartas.Jobset().Name
+	if got := complete(t, "definitions", "--"+flagCatalogOnly, name[:len(name)-1]); !slices.Contains(got, name) {
+		t.Errorf("expected %q among %v", name, got)
+	}
+	gvk := catalog.RootKey(kartas.Jobset())
+	if got := complete(t, "definitions", "--"+flagCatalogOnly, "--"+flagGroup, gvk.Group, "--"+flagKind, ""); !slices.Contains(got, gvk.Kind) {
+		t.Errorf("expected kind %q among %v", gvk.Kind, got)
+	}
+	if got := complete(t, "definitions", "--"+flagCatalogOnly, "--"+flagGroup, ""); !slices.Contains(got, gvk.Group) {
+		t.Errorf("expected group %q among %v", gvk.Group, got)
+	}
+	if got := complete(t, "definitions", "--"+flagCatalogOnly, "--"+flagGroup, gvk.Group, "--"+flagKind, gvk.Kind, "--"+flagVersion, ""); !slices.Contains(got, gvk.Version) {
+		t.Errorf("expected version %q among %v", gvk.Version, got)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("expected no cluster requests with --%s, got %d", flagCatalogOnly, n)
 	}
 }

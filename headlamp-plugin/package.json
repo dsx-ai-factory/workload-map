@@ -36,6 +36,7 @@
     ]
   },
   "overrides": {
+    "vite": "^6.4.6",
     "typescript": "5.6.3",
     "webpack-dev-middleware": "^8.5.0",
     "vitest": "^4.1.12",

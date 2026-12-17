@@ -19,29 +19,14 @@ export function WorkloadsPage() {
     error,
     engineError,
     retryEngine,
-    errorsByKind,
+    kindFailures,
     errorsByCluster,
     warningsByCluster,
     fetchers,
   } = useWorkloadRows();
-  // Only a cluster that produced nothing explains the kinds missing under it.
-  // A cluster that still has rows does not, so its kinds report for themselves.
-  const failures = [
-    ...Object.entries(errorsByCluster).map(([cluster, clusterError]) => ({
-      key: cluster,
-      message: `Unable to read cluster ${cluster}: ${clusterError.message}`,
-    })),
-    ...Object.entries(warningsByCluster).map(([cluster, warning]) => ({
-      key: `${cluster}-warning`,
-      message: `Partial results for cluster ${cluster}: ${warning.message}`,
-    })),
-    ...Object.entries(errorsByKind)
-      .filter(([key]) => !(key.split('/')[0] in errorsByCluster))
-      .map(([key, kindError]) => ({
-        key,
-        message: `Unable to list ${key}: ${kindError.message}`,
-      })),
-  ];
+  // An error only when no cluster is left to show; otherwise the table still works.
+  const clusterFailures = Object.entries(errorsByCluster);
+  const partialClusters = Object.entries(warningsByCluster);
 
   return (
     // SectionFilterHeader carries Headlamp's namespace chooser, as its own
@@ -63,12 +48,31 @@ export function WorkloadsPage() {
       ) : (
         <>
           {fetchers}
-          {failures.map(failure => (
-            <Alert key={failure.key} severity="warning" sx={{ mb: 1 }}>
-              {failure.message}
+          {clusterFailures.length > 0 && (
+            <Alert severity={error ? 'error' : 'warning'} sx={{ mb: 1 }}>
+              {clusterFailures.map(([cluster, clusterError]) => (
+                <div
+                  key={cluster}
+                >{`Unable to read cluster ${cluster}: ${clusterError.message}`}</div>
+              ))}
             </Alert>
-          ))}
-          <WorkloadsTable rows={rows} loading={loading} errorMessage={error?.message} />
+          )}
+          {partialClusters.length > 0 && (
+            <Alert severity="warning" sx={{ mb: 1 }}>
+              {partialClusters.map(([cluster, warning]) => (
+                <div
+                  key={cluster}
+                >{`Partial results for cluster ${cluster}: ${warning.message}`}</div>
+              ))}
+            </Alert>
+          )}
+          <WorkloadsTable
+            rows={rows}
+            loading={loading}
+            errorMessage={error?.message}
+            kindFailures={kindFailures}
+            hasClusterFailure={clusterFailures.length > 0}
+          />
         </>
       )}
     </SectionBox>

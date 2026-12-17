@@ -1,0 +1,389 @@
+events:
+- kind: STATE
+  object:
+    apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      annotations:
+        serving.kserve.io/autoscalerClass: none
+        serving.kserve.io/deploymentMode: Standard
+      creationTimestamp: "2026-12-07T19:51:44Z"
+      finalizers:
+      - inferenceservice.finalizers
+      generation: 1
+      labels:
+        networking.kserve.io/visibility: cluster-local
+      name: karta-e2e-kserve-std-xform
+      namespace: test-cvk74
+      uid: 10f5ee5d-80f9-4102-9f1c-81c5891f5793
+    spec:
+      predictor:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - python
+          - -m
+          - http.server
+          - "8080"
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+      transformer:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - sh
+          - -c
+          - exec python -m http.server 8080
+          - --
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+  phases:
+  - Undefined
+  resourceVersion: "6385"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      annotations:
+        serving.kserve.io/autoscalerClass: none
+        serving.kserve.io/deploymentMode: Standard
+      creationTimestamp: "2026-12-07T19:51:44Z"
+      finalizers:
+      - inferenceservice.finalizers
+      generation: 1
+      labels:
+        networking.kserve.io/visibility: cluster-local
+      name: karta-e2e-kserve-std-xform
+      namespace: test-cvk74
+      uid: 10f5ee5d-80f9-4102-9f1c-81c5891f5793
+    spec:
+      predictor:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - python
+          - -m
+          - http.server
+          - "8080"
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+      transformer:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - sh
+          - -c
+          - exec python -m http.server 8080
+          - --
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+    status:
+      address:
+        url: http://karta-e2e-kserve-std-xform-transformer.test-cvk74.svc.cluster.local
+      components:
+        predictor: {}
+        transformer: {}
+      conditions:
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        status: "True"
+        type: IngressReady
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        status: "False"
+        type: PredictorReady
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        status: "False"
+        type: Ready
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        severity: Info
+        status: "False"
+        type: Stopped
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        severity: Info
+        status: "False"
+        type: TransformerReady
+      deploymentMode: Standard
+      modelStatus:
+        copies:
+          failedCopies: 0
+        states:
+          activeModelState: ""
+          targetModelState: Pending
+        transitionStatus: InProgress
+      url: http://karta-e2e-kserve-std-xform-test-cvk74.example.com
+  phases:
+  - Undefined
+  resourceVersion: "6412"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      annotations:
+        serving.kserve.io/autoscalerClass: none
+        serving.kserve.io/deploymentMode: Standard
+      creationTimestamp: "2026-12-07T19:51:44Z"
+      finalizers:
+      - inferenceservice.finalizers
+      generation: 1
+      labels:
+        networking.kserve.io/visibility: cluster-local
+      name: karta-e2e-kserve-std-xform
+      namespace: test-cvk74
+      uid: 10f5ee5d-80f9-4102-9f1c-81c5891f5793
+    spec:
+      predictor:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - python
+          - -m
+          - http.server
+          - "8080"
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+      transformer:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - sh
+          - -c
+          - exec python -m http.server 8080
+          - --
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+    status:
+      address:
+        url: http://karta-e2e-kserve-std-xform-transformer.test-cvk74.svc.cluster.local
+      components:
+        predictor: {}
+        transformer: {}
+      conditions:
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        status: "True"
+        type: IngressReady
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        message: Deployment does not have minimum availability.
+        reason: MinimumReplicasUnavailable
+        status: "False"
+        type: PredictorReady
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        message: Deployment does not have minimum availability.
+        reason: MinimumReplicasUnavailable
+        status: "False"
+        type: Ready
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        severity: Info
+        status: "False"
+        type: Stopped
+      - lastTransitionTime: "2026-12-07T19:51:45Z"
+        message: Deployment does not have minimum availability.
+        reason: MinimumReplicasUnavailable
+        severity: Info
+        status: "False"
+        type: TransformerReady
+      deploymentMode: Standard
+      modelStatus:
+        copies:
+          failedCopies: 0
+        states:
+          activeModelState: ""
+          targetModelState: Pending
+        transitionStatus: InProgress
+      observedGeneration: 1
+      url: http://karta-e2e-kserve-std-xform-test-cvk74.example.com
+  phases:
+  - Undefined
+  resourceVersion: "6426"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      annotations:
+        serving.kserve.io/autoscalerClass: none
+        serving.kserve.io/deploymentMode: Standard
+      creationTimestamp: "2026-12-07T19:51:44Z"
+      finalizers:
+      - inferenceservice.finalizers
+      generation: 1
+      labels:
+        networking.kserve.io/visibility: cluster-local
+      name: karta-e2e-kserve-std-xform
+      namespace: test-cvk74
+      uid: 10f5ee5d-80f9-4102-9f1c-81c5891f5793
+    spec:
+      predictor:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - python
+          - -m
+          - http.server
+          - "8080"
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+      transformer:
+        automountServiceAccountToken: false
+        containers:
+        - command:
+          - sh
+          - -c
+          - exec python -m http.server 8080
+          - --
+          image: docker.io/library/python:3.12.11-alpine
+          name: kserve-container
+          ports:
+          - containerPort: 8080
+            protocol: TCP
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+        minReplicas: 1
+    status:
+      address:
+        url: http://karta-e2e-kserve-std-xform-transformer.test-cvk74.svc.cluster.local
+      components:
+        predictor:
+          url: http://karta-e2e-kserve-std-xform-predictor-test-cvk74.example.com
+        transformer:
+          url: http://karta-e2e-kserve-std-xform-transformer-test-cvk74.example.com
+      conditions:
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        status: "True"
+        type: IngressReady
+      - lastTransitionTime: "2026-12-07T19:51:57Z"
+        message: ReplicaSet "karta-e2e-kserve-std-xform-predictor-5dfdbcc7" has successfully
+          progressed.
+        reason: NewReplicaSetAvailable
+        status: "True"
+        type: PredictorReady
+      - lastTransitionTime: "2026-12-07T19:51:57Z"
+        status: "True"
+        type: Ready
+      - lastTransitionTime: "2026-12-07T19:51:44Z"
+        severity: Info
+        status: "False"
+        type: Stopped
+      - lastTransitionTime: "2026-12-07T19:51:57Z"
+        message: ReplicaSet "karta-e2e-kserve-std-xform-transformer-7fc98987bb" has
+          successfully progressed.
+        reason: NewReplicaSetAvailable
+        severity: Info
+        status: "True"
+        type: TransformerReady
+      deploymentMode: Standard
+      modelStatus:
+        copies:
+          failedCopies: 0
+          totalCopies: 1
+        states:
+          activeModelState: Loaded
+          targetModelState: Loaded
+        transitionStatus: UpToDate
+      observedGeneration: 1
+      url: http://karta-e2e-kserve-std-xform-test-cvk74.example.com
+  phases:
+  - Running
+  resourceVersion: "6485"
+  state: Running
+flow: standard-with-transformer
+kartaFile: docs/catalog/serving-kserve-io-inferenceservice-v1beta1.yaml
+kartaName: serving-kserve-io-inferenceservice-v1beta1
+operator: kserve
+result:
+  succeeded: true
+schemaVersion: 1
+summary:
+- amount: 3
+  phases:
+  - Undefined
+- amount: 1
+  phases:
+  - Running
+version: v0.20.0
+want: Running

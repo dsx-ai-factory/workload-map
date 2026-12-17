@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Standard mode uses native Deployments. This CPU HTTP fixture only needs
+# to become ready for the recording and uses no model artifact or external ingress.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: karta-e2e-kserve-std-xform
+  namespace: default
+  annotations:
+    serving.kserve.io/deploymentMode: Standard
+    serving.kserve.io/autoscalerClass: none
+  labels:
+    networking.kserve.io/visibility: cluster-local
+spec:
+  predictor:
+    minReplicas: 1
+    automountServiceAccountToken: false
+    containers:
+      - name: kserve-container
+        image: docker.io/library/python:3.12.11-alpine
+        command: ["python", "-m", "http.server", "8080"]
+        ports:
+          - containerPort: 8080
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+  transformer:
+    minReplicas: 1
+    automountServiceAccountToken: false
+    containers:
+      - name: kserve-container
+        image: docker.io/library/python:3.12.11-alpine
+        # KServe appends model flags. The readiness fixture ignores them.
+        command: ["sh", "-c", "exec python -m http.server 8080", "--"]
+        ports:
+          - containerPort: 8080
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi

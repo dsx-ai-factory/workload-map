@@ -110,6 +110,75 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ printf "%s-%s" (include "karta.exporter.fullname" .) .Release.Namespace }}
 {{- end -}}
 
+{{/* Secret with the exporter's serving certificate. Empty serves plain HTTP. */}}
+{{- define "karta.exporter.tlsSecret" -}}
+{{- if kindIs "map" .Values.exporter.metrics -}}
+{{- dig "delivery" "prometheus" "tls" "existingSecret" "" .Values.exporter.metrics -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Kept out of the config directory: a mount point cannot be created inside its read-only ConfigMap volume. */}}
+{{- define "karta.exporter.tlsDir" -}}
+/etc/dsx-workload-exporter-tls
+{{- end -}}
+
+{{/* prometheus serves /metrics; otlp pushes and serves only the health probes. */}}
+{{- define "karta.exporter.deliveryMode" -}}
+{{- if kindIs "map" .Values.exporter.metrics -}}
+{{- dig "delivery" "mode" "prometheus" .Values.exporter.metrics -}}
+{{- else -}}
+prometheus
+{{- end -}}
+{{- end -}}
+
+{{/* The OTLP settings, as a YAML map. */}}
+{{- define "karta.exporter.otlp" -}}
+{{- if kindIs "map" .Values.exporter.metrics -}}
+{{- dig "delivery" "otlp" (dict) .Values.exporter.metrics | toYaml -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "karta.exporter.otlpDir" -}}
+/etc/dsx-workload-exporter-otlp
+{{- end -}}
+
+{{/* The CA certificates the ServiceMonitor gives Prometheus for the HTTPS scrape, as JSON with kind, name and key. Empty when the chart does not know them. */}}
+{{- define "karta.exporter.scrapeCA" -}}
+{{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
+{{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
+{{- $ca := dig "ca" dict ($monitor.tlsConfig | default dict) -}}
+{{- /* A source counts once its key is present, even as {}, as the ServiceMonitor passes it on. */ -}}
+{{- $kinds := list -}}
+{{- range $kind := list "configMap" "secret" -}}
+{{- if hasKey $ca $kind -}}
+{{- $kinds = append $kinds $kind -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $kinds) 1 -}}
+{{- fail "exporter.serviceMonitor.tlsConfig.ca sets both configMap and secret, counting an empty one: choose one. To switch between them, run helm upgrade with --reset-then-reuse-values, set the new one, and set the old one to null" -}}
+{{- end -}}
+{{- range $kind := $kinds -}}
+{{- $ref := index $ca $kind | default dict -}}
+{{- if not (and $ref.name $ref.key) -}}
+{{- fail (printf "exporter.serviceMonitor.tlsConfig.ca.%s needs a name and a key" $kind) -}}
+{{- end -}}
+{{- dict "kind" $kind "name" $ref.name "key" $ref.key | toJson -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The name the ServiceMonitor tells Prometheus to verify. Empty when not set. */}}
+{{- define "karta.exporter.scrapeServerName" -}}
+{{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
+{{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) -}}
+{{- dig "serverName" "" ($monitor.tlsConfig | default dict) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "karta.exporter.scrapeCADir" -}}
+/etc/dsx-workload-exporter-scrape-ca
+{{- end -}}
+
 {{/* Render GOMEMLIMIT in bytes. Auto reserves 10% of container memory outside Go. */}}
 {{- define "karta.exporter.goMemoryLimit" -}}
 {{- $setting := .Values.exporter.tuning.goMemoryLimit -}}

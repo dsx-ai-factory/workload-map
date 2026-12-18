@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -15,23 +16,37 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/otlptranslator"
+	"go.opentelemetry.io/otel"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	collector "github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/adapters/otel"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/controller"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/exportermetrics"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/store"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version"
 )
 
 // Application owns the runtime and HTTP/OTel lifecycle. Serve it once.
 type Application struct {
-	Handler    http.Handler
+	Handler http.Handler
+	// TLSConfig, when set, serves the listener over HTTPS only.
+	TLSConfig *tls.Config
+	// TLSValid, when set, must return nil for /readyz to succeed. The kubelet's
+	// HTTPS probe does not verify the certificate, so without it a Pod whose
+	// certificate Prometheus rejects would count as available in a rollout.
+	TLSValid   func() error
 	components Components
 	provider   *sdkmetric.MeterProvider
-	started    atomic.Bool
-	running    atomic.Bool
+	// registration keeps the gauges registered until the provider has shut down,
+	// so a push reader's final collection still includes them.
+	registration metric.Registration
+	started      atomic.Bool
+	running      atomic.Bool
 }
 
 // Components supplies the runtime, definition inventory and shared publication store.
@@ -40,6 +55,8 @@ type Components struct {
 	Store           store.PublicationStore
 	Definitions     DefinitionRunner
 	ExcludeStatuses []v1alpha1.ResourceStatus
+	// Push, when set, delivers the gauges through this reader instead of /metrics.
+	Push sdkmetric.Reader
 }
 
 const shutdownTimeout = 10 * time.Second
@@ -54,30 +71,57 @@ func New(components Components) (*Application, error) {
 	if components.Runtime == nil || components.Store == nil || components.Definitions == nil {
 		return nil, ErrIncompleteExporterComponents
 	}
-	registry := prometheus.NewRegistry()
-	if err := exportermetrics.Register(registry); err != nil {
-		return nil, fmt.Errorf("register exporter metrics: %w", err)
-	}
-	reader, err := otelprom.New(otelprom.WithRegisterer(registry), otelprom.WithTranslationStrategy(otlptranslator.NoTranslation), otelprom.WithoutScopeInfo(), otelprom.WithoutTargetInfo())
-	if err != nil {
-		return nil, fmt.Errorf("create Prometheus reader: %w", err)
+	mux := http.NewServeMux()
+	options := []sdkmetric.Option{sdkmetric.WithCardinalityLimit(0)}
+	if components.Push != nil {
+		options = append(options, sdkmetric.WithReader(components.Push), sdkmetric.WithResource(pushResource()))
+	} else {
+		registry := prometheus.NewRegistry()
+		if err := exportermetrics.Register(registry); err != nil {
+			return nil, fmt.Errorf("register exporter metrics: %w", err)
+		}
+		reader, err := otelprom.New(otelprom.WithRegisterer(registry), otelprom.WithTranslationStrategy(otlptranslator.NoTranslation), otelprom.WithoutScopeInfo(), otelprom.WithoutTargetInfo())
+		if err != nil {
+			return nil, fmt.Errorf("create Prometheus reader: %w", err)
+		}
+		options = append(options, sdkmetric.WithReader(reader))
+		mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	}
 	application := &Application{
 		components: components,
-		provider:   sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithCardinalityLimit(0)),
+		provider:   sdkmetric.NewMeterProvider(options...),
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		if !application.running.Load() || r.Context().Err() != nil || !components.Runtime.Ready() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if application.TLSValid != nil {
+			if err := application.TLSValid(); err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 	application.Handler = mux
 	return application, nil
+}
+
+// pushResource names the exporter to the receiver. OTEL_SERVICE_NAME and
+// OTEL_RESOURCE_ATTRIBUTES override or add attributes.
+func pushResource() *resource.Resource {
+	res, err := resource.New(context.Background(),
+		resource.WithAttributes(semconv.ServiceName("dsx-workload-exporter"), semconv.ServiceVersion(version.String())),
+		resource.WithFromEnv(), resource.WithTelemetrySDK())
+	if err != nil {
+		otel.Handle(err)
+	}
+	if res == nil {
+		return resource.Default()
+	}
+	return res
 }
 
 // Serve binds the metrics and health endpoint, then runs until cancellation or failure.
@@ -115,12 +159,14 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 	if ctx.Err() != nil {
 		return listener.Close()
 	}
+	if a.TLSConfig != nil {
+		listener = tls.NewListener(listener, a.TLSConfig)
+	}
 	registration, err := collector.Register(a.provider.Meter("dsx-workload-exporter"), a.components.Store, a.components.ExcludeStatuses)
 	if err != nil {
 		return errors.Join(fmt.Errorf("register collector: %w", err), listener.Close())
 	}
-	// This defer completes before the outer Serve/ServeListener shuts down the provider.
-	defer func() { err = errors.Join(err, registration.Unregister()) }()
+	a.registration = registration
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server := &http.Server{
@@ -172,8 +218,12 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 func (a *Application) shutdown() error {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := a.provider.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutdown meter provider: %w", err)
+	var err error
+	if shutdownErr := a.provider.Shutdown(ctx); shutdownErr != nil {
+		err = fmt.Errorf("shutdown meter provider: %w", shutdownErr)
 	}
-	return nil
+	if a.registration != nil {
+		err = errors.Join(err, a.registration.Unregister())
+	}
+	return err
 }

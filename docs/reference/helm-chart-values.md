@@ -37,6 +37,7 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 
 | Value | Default | Description |
 | --- | --- | --- |
+| `podLabels` | `{}` | Extra labels for Karta Operator Pods, for example `team: platform`. The Deployment selector stays the same. The chart reserves `app.kubernetes.io/name` and `app.kubernetes.io/instance` and ignores overrides for these keys. |
 | `podAnnotations` | `{}` | The annotations of the Karta Operator pod, for example Prometheus scrape hints. |
 | `serviceAccount.create` | `true` | Set it to `false` to use a service account that you manage. Then set `serviceAccount.name`. |
 | `serviceAccount.name` | `""` | The name of the service account. The chart uses it only when `serviceAccount.create` is `false`. |

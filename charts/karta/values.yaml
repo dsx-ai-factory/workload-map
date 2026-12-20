@@ -190,6 +190,9 @@ image:
 # Image pull secrets for private registries.
 imagePullSecrets: []
 
+# Extra labels for Karta Operator Pods. The Deployment selector labels take precedence.
+podLabels: {}
+
 # Pod annotations (e.g. Prometheus scrape hints).
 podAnnotations: {}
 

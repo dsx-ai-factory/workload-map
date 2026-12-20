@@ -85,6 +85,27 @@ func exporterConfigFile(t chartTest, manifests []byte) string {
 	return ""
 }
 
+func TestOperatorPodLabels(t *testing.T) {
+	values := `podLabels:
+  team: platform
+  app.kubernetes.io/name: custom
+  app.kubernetes.io/instance: custom
+`
+	out := renderExporterChart(t, values, "--show-only", "templates/deployment.yaml")
+	var deployment appsv1.Deployment
+	g := NewWithT(t)
+	g.Expect(sigsyaml.UnmarshalStrict(out, &deployment)).To(Succeed())
+	g.Expect(deployment.Spec.Selector).To(Equal(&metav1.LabelSelector{MatchLabels: map[string]string{
+		"app.kubernetes.io/name":     "karta",
+		"app.kubernetes.io/instance": "install",
+	}}))
+	g.Expect(deployment.Spec.Template.Labels).To(Equal(map[string]string{
+		"app.kubernetes.io/name":     "karta",
+		"app.kubernetes.io/instance": "install",
+		"team":                       "platform",
+	}))
+}
+
 func TestExporterInstallationValues(t *testing.T) {
 	values := `exporter:
   metricsPort: 9090

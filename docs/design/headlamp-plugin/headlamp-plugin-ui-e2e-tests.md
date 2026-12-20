@@ -22,7 +22,7 @@ The first version is manual. It has no CI job and no make target. Section 8.5 de
 The goals are:
 
 - Run the real, built plugin in a real Headlamp, not a mock of it.
-- Cover the Workloads and Definitions views for one cluster and for several clusters, and the error states of the Workload Details view.
+- Cover the Workloads and Definitions views for one cluster and for several clusters, and the Workload Details view for its status chips, its error states, and its refresh.
 - Cover a cluster with the Karta CRD installed and a cluster without it.
 - Check that the plugin renders every phase the WASM engine returns, quickly and without a cluster: one object per phase, several chips in severity order, and Undefined with and without the definition link. These tests do not check engine correctness. That stays with the replay suite and the WASM replay tier.
 - Run every catalog definition that has a recording through the built `karta.wasm`, without a browser, so a change to the Go code or to `docs/catalog` is checked on every change (8.6).
@@ -365,7 +365,7 @@ Each resource is recorded in the state file before it is created, so a create th
 
 ### 7.2 down and Failure Handling
 
-`down` reads only the state file and deletes the container, the clusters, the image, and the network it lists. It never matches by name alone and applies the ownership rule of 7.1, so an object that belongs to the developer is never touched. After every deletion succeeded, `down` deletes the generated files, except the exported logs, and deletes `state.json` last.
+`down` reads the state file and deletes the container, the clusters, the image, and the network it lists. It also lists the objects that carry the run label of the state file (7.1), so an object whose ID was not recorded is still found. It never matches by name alone and applies the ownership rule of 7.1, so an object that belongs to the developer is never touched. After every deletion succeeded, `down` deletes the generated files, except the exported logs, and deletes `state.json` last.
 
 - If `up` fails, it removes what it created, unless `--keep` is given.
 - On SIGINT or SIGTERM, `up` stops the step that is running, removes what it created, and exits with 130 or 143. A second signal exits immediately.
@@ -379,9 +379,9 @@ Each resource is recorded in the state file before it is created, so a create th
 After a plugin change, `reload` rebuilds the plugin and the image and replaces only the Headlamp container. The clusters, the stub, and the fixtures stay. `reload` is available in both flows, and the cluster-independent flow is the quick inner loop. It works in these steps:
 
 1. Build the plugin and the image. If the build fails, the running Headlamp stays.
-2. Start the new container on a temporary port, and wait until it is ready (5.4).
-3. Stop the old container, start the new one on the recorded port, and wait until it is ready.
-4. Update `state.json` with the image ID and with the ID, name, and port of the new container, and remove the entry of the old container after it is deleted. The temporary container in step 2 is named with the run suffix plus `-reload`, and it is recorded and labeled `karta-e2e-run=<run id>` before it starts, so an interrupted `reload` leaves nothing that `down` cannot find. After step 3 the final container has the normal per-run name, so `down` finds it by its recorded ID. `env.json` keeps the same address, because the port is the same.
+2. Start a check container on a temporary port, and wait until it is ready (5.4). This proves that the new build starts, and it is not kept.
+3. Stop and remove the old container and the check container, start the final container on the recorded port, and wait until it is ready.
+4. Update `state.json` with the image ID and with the ID, name, and port of the new container, and remove the entry of the old container after it is deleted. The check container of step 2 is named with the run suffix plus `-reload`, and it is recorded and labeled `karta-e2e-run=<run id>` before it starts, so an interrupted `reload` leaves nothing that `down` cannot find. The final container of step 3 has the normal per-run name, and `down` finds it by its recorded ID. `env.json` keeps the same address, because the port is the same.
 
 If a step after the old container stopped fails, `reload` reports it and leaves `state.json` pointing at the objects that exist.
 

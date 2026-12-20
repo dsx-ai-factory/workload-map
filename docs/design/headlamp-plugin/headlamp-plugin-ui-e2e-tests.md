@@ -7,11 +7,11 @@ The tool described here is planned and will live in `headlamp-plugin/e2e`. The s
 
 ## 1. Context and Background
 
-The Karta Headlamp plugin adds a Workloads view, a Definitions view, and a Workload Details view to Headlamp. The plugin has unit tests, but they mock the Headlamp hooks. A change can pass every unit test and still break what a user sees: a column, a filter, a status, a row count, or the way several clusters are combined.
+The Headlamp plugin of Workload Map (the plugin `workload-map`, shown as Workload Map in the Headlamp sidebar) adds a Workloads view, a Definitions view, and a Workload Details view to Headlamp. The plugin has unit tests, but they mock the Headlamp hooks. A change can pass every unit test and still break what a user sees: a column, a filter, a status, a row count, or the way several clusters are combined.
 
 This document proposes a UI end-to-end (e2e) tool that runs the built plugin in a real Headlamp and drives it in a browser the way a user does. It has two flows that differ in where the data comes from: one serves scripted data from a stub API and needs no cluster, the other uses real kind clusters. The aim is that every refactor or dependency update of the plugin can be checked for UI breaks before it is merged.
 
-The Karta engine runs in the plugin as WebAssembly (WASM) built from the Go code. A change to that code can break what the plugin shows, so it has to be checked on every change. That needs a flow that is quick and stable. Real clusters are slower and can be flaky on a loaded host, so they cannot gate each engine change. This is why there are two flows.
+The Workload Map engine runs in the plugin as WebAssembly (WASM) built from the Go code. A change to that code can break what the plugin shows, so it has to be checked on every change. That needs a flow that is quick and stable. Real clusters are slower and can be flaky on a loaded host, so they cannot gate each engine change. This is why there are two flows.
 
 `make test-replay` already proves, offline, that the engine reads the recorded state of every catalog definition that has a recording. It runs the Go code natively, so it does not cover the compiled `karta.wasm` or the way the plugin shows the engine's output. This tool covers that boundary in two parts. A WASM replay tier (8.6) runs the same recordings through the built `karta.wasm` in Node, with no Headlamp and no browser. The browser flows check only that the plugin renders what the engine returns. Engine correctness is proved by the replay suite and the WASM replay tier, never by the browser.
 
@@ -23,7 +23,7 @@ The goals are:
 
 - Run the real, built plugin in a real Headlamp, not a mock of it.
 - Cover the Workloads and Definitions views for one cluster and for several clusters, and the error states of the Workload Details view.
-- Cover a cluster with Karta installed and a cluster without it.
+- Cover a cluster with the Karta CRD installed and a cluster without it.
 - Check that the plugin renders every phase the WASM engine returns, quickly and without a cluster: one object per phase, several chips in severity order, and Undefined with and without the definition link. These tests do not check engine correctness. That stays with the replay suite and the WASM replay tier.
 - Run every catalog definition that has a recording through the built `karta.wasm`, without a browser, so a change to the Go code or to `docs/catalog` is checked on every change (8.6).
 - Cover failures a real cluster cannot produce on demand: a forbidden kind, an unreachable cluster, a stalled cluster.
@@ -53,7 +53,7 @@ The following terms have a fixed meaning in this document.
 | Flow | One of the two ways to run the tests: cluster-independent or cluster-backed. Each is its own package. |
 | Stub API | A small local server that answers Kubernetes API requests from scripted data. It is the data source of the cluster-independent flow. |
 | Scenario | A data file that tells the stub which objects to serve for each cluster and how each kind behaves. |
-| Engine | The Karta Go code, built to WASM as `karta-wasm`, that maps a workload to phases inside the plugin. |
+| Engine | The Workload Map Go code, built to WASM as `karta-wasm`, that maps a workload to phases inside the plugin. |
 | Phase | One of the nine statuses the engine returns: Failed, Degraded, Suspending, Resuming, Suspended, Initializing, Running, Completed, and Undefined. |
 | Unavailable | The label the plugin shows when evaluating the status of a workload returns an error. It is not a phase. |
 | Replay suite | `make test-replay`, which runs recorded cluster state through the engine offline, natively. |
@@ -65,12 +65,12 @@ The following terms have a fixed meaning in this document.
 
 The tool is an npm workspace with two flows and a shared package. Both flows run the same built plugin in the same Headlamp image and drive it with the same page objects. They differ in what Headlamp reads.
 
-| Flow | Package | Data comes from | Needs | Script |
+| Flow | Package | Data comes from | Needs | Test script (root) |
 |---|---|---|---|---|
 | Cluster-independent | `cluster-independent` | A stub API that serves scripted objects | Docker | `npm run test:independent` |
 | Cluster-backed | `cluster-backed` | Real kind clusters | Docker, kind, kubectl | `npm run test:backed` |
 
-Each flow has its own command-line interface (CLI) with `up` and `down`, its own Playwright config, and its own `.artifacts/` directory. The two can run at the same time and can be scheduled apart in CI. Every container, image, and network a flow creates is named with a per-run suffix taken from its state file, and every published port, including the stub control port, is a random port on `127.0.0.1`. Two runs of one flow from two worktrees therefore do not collide.
+Each flow has its own command-line interface (CLI) with `up` and `down`, run as `npm -w @karta-e2e/<flow> run up` and `run down` (section 6), its own Playwright config, and its own `.artifacts/` directory. The two can run at the same time and can be scheduled apart in CI. Every container, image, and network a flow creates is named with a per-run suffix taken from its state file, and every published port, including the stub control port, is a random port on `127.0.0.1`. Two runs of one flow from two worktrees therefore do not collide.
 
 Each flow has two parts:
 
@@ -80,18 +80,18 @@ Each flow has two parts:
 The cluster-independent flow runs these steps:
 
 ```
-npm run up
+npm -w @karta-e2e/cluster-independent run up
   |
   +-- build the plugin (dist) and the Headlamp image
   +-- create a Docker network and start the stub API container on it, one port per scripted cluster
   +-- start Headlamp (container) on the same network, with a kubeconfig whose contexts point at the stub
   +-- write .artifacts/env.json (Headlamp address, stub control address, cluster names)
 
-npm test
+npm run test:independent
   |
   +-- each test loads a scenario into the stub, opens Headlamp, and checks a view
 
-npm run down
+npm -w @karta-e2e/cluster-independent run down
   |
   +-- stop the containers and remove the network
 ```
@@ -99,19 +99,19 @@ npm run down
 The cluster-backed flow runs these steps:
 
 ```
-npm run up
+npm -w @karta-e2e/cluster-backed run up
   |
   +-- build the plugin (dist) and the Headlamp image
   +-- create kind clusters, one at a time, and apply fixtures
   +-- start Headlamp (container) with a kubeconfig that names every cluster
   +-- write .artifacts/env.json (Headlamp address, cluster names)
 
-npm test
+npm run test:backed
   |
   +-- Playwright reads env.json, opens Headlamp in Chromium
   +-- each test opens the clusters it needs and checks a view
 
-npm run down
+npm -w @karta-e2e/cluster-backed run down
   |
   +-- delete exactly what state.json lists
 ```
@@ -126,7 +126,7 @@ Sections 5.1 and 5.2 describe the cluster-backed flow. The fixtures in 5.3 and t
 
 The tool creates three kind clusters, named `<prefix>-<member>`. Each has one control-plane node and no workers, set by `clusters.workers` in `config.yaml` (6.1). The kind config of the repository's own e2e adds two workers because its suite runs real operators. These clusters only serve objects, so one node is enough:
 
-| Cluster | Karta | Workloads | Purpose |
+| Cluster | Karta CRD | Workloads | Purpose |
 |---|---|---|---|
 | `karta-ui-karta` | installed, with a Karta CR for each of the three kinds | 4 JobSets, 2 LeaderWorkerSets, 1 RayCluster | The Karta path: Origin and Ready columns, cluster-installed definitions. |
 | `karta-ui-plain` | not installed | 3 JobSets, 2 RayClusters | The embedded-catalog path, and a second cluster for the multi-cluster cases. |
@@ -193,7 +193,7 @@ Only an object without a controller owner reference is a row in the Workloads ta
 
 ### 5.4 Headlamp
 
-Headlamp runs as a container from the official image, pinned by digest in `packages/shared/pins.yaml`. The tool builds a thin image on top of it that copies `headlamp-plugin/dist` and `package.json` into `/headlamp/plugins/karta/`. This is the same layout a deployed Headlamp uses, so the plugin loads the way it does for a user.
+Headlamp runs as a container from the official image, pinned by digest in `packages/shared/pins.yaml`. The tool builds a thin image on top of it that copies `headlamp-plugin/dist` and `package.json` into `/headlamp/plugins/workload-map/`. The directory name is the `name` in `package.json`, so it follows the plugin id. This is the same layout a deployed Headlamp uses, so the plugin loads the way it does for a user.
 
 The image is the same in both flows. The kubeconfig below is the cluster-backed one. In the cluster-independent flow, each context points at a stub port, by the stub's container name, with a plain `http://` server and no credentials (5.5).
 
@@ -209,7 +209,7 @@ One kubeconfig serves all clusters. The tool builds it from `kind get kubeconfig
 
 The container runs the Headlamp backend in non-in-cluster mode, with `-kubeconfig` pointing at the mounted kubeconfig file and `-plugins-dir` pointing at `/headlamp/plugins`. The exact arguments are fixed when the image is built and checked against the version in `pins.yaml`. Only the single kubeconfig file is mounted, read-only, and not its directory.
 
-Headlamp is ready when its `/plugins` endpoint lists `karta` and `/clusters/<name>/version` answers for every context. `up` waits for both before it writes `env.json`.
+Headlamp is ready when its `/plugins` endpoint lists `workload-map` and `/clusters/<name>/version` answers for every context. `up` waits for both before it writes `env.json`.
 
 The container publishes `127.0.0.1` on a random port. A restart (`reload`) reuses the same port, so the address in `env.json` stays valid.
 
@@ -333,7 +333,7 @@ The setting `workers` is the number of worker nodes in each cluster. It is 0 whi
 
 The `up` command runs these steps:
 
-1. Preflight. `up` refuses to start when a state file exists, when Docker is not running, when `kind` is not the version pinned in `global.env`, when `kubectl` is missing, or when a cluster, container, image tag or network with a target name already exists. It prints a warning when the host load is high.
+1. Preflight. `up` refuses to start when a state file exists, when Docker is not running, when `kind` is not the version pinned in `global.env`, when `kubectl` is missing, or when a cluster, container, image tag or network with a target name already exists. The `kind` network is the one exception. Kind creates it and the developer's own clusters use it, so the preflight does not check it, the state file never records it, and `down` never deletes it. The flow only joins its Headlamp container to it. It prints a warning when the host load is high.
 2. Build the plugin (`make karta-wasm`, then `npm run build`), unless `--skip-build`.
 3. For each member, one at a time, create the cluster as described in the sub-steps below.
 4. Build the Headlamp image, write the kubeconfig, start the container, and wait until Headlamp is ready (5.4).
@@ -381,7 +381,7 @@ After a plugin change, `reload` rebuilds the plugin and the image and replaces o
 1. Build the plugin and the image. If the build fails, the running Headlamp stays.
 2. Start the new container on a temporary port, and wait until it is ready (5.4).
 3. Stop the old container, start the new one on the recorded port, and wait until it is ready.
-4. Update the image ID in `state.json`. `env.json` keeps the same address, because the port is the same.
+4. Update `state.json` with the image ID and with the ID, name, and port of the new container, and remove the entry of the old container after it is deleted. The temporary container in step 2 is named with the run suffix plus `-reload`, and it is recorded and labeled `karta-e2e-run=<run id>` before it starts, so an interrupted `reload` leaves nothing that `down` cannot find. After step 3 the final container has the normal per-run name, so `down` finds it by its recorded ID. `env.json` keeps the same address, because the port is the same.
 
 If a step after the old container stopped fails, `reload` reports it and leaves `state.json` pointing at the objects that exist.
 
@@ -409,19 +409,19 @@ The cluster-independent flow has the tests below. The tag says when each test mu
 | ui | The chooser on Headlamp's Home page selects the clusters a user ticks and opens the same views as a direct URL. |
 | ui | The filters, the pagination, and the Cluster column work with a scripted 200 workloads across three clusters, including cluster names that contain a `/`. |
 
-Workload Details, first version. The view opens as a page or a drawer for one workload. The first version covers its error states and its refresh, which need only scripted data. All of these are in the cluster-independent flow, tagged `ui`.
+Workload Details, first version. The view opens as a page or a drawer for one workload. The first version covers its error states and its refresh, which need only scripted data. All of these are in the cluster-independent flow. The status chips come from the engine, so the first case is tagged `engine`. The rest depend on the plugin code only and are tagged `ui`. A case that checks engine output is always tagged `engine`, even when it sits in a view with other `ui` cases.
 
-| What it checks |
-|---|
-| Opening a workload from the table shows its name, kind, cluster, and status chips. |
-| A workload that does not exist shows "Workload not found", and a read that is denied shows "Access denied", each with a link back to the workloads. |
-| A kind that the cluster does not serve shows "Kind not served" or "Discovery failed", and a kind with no Karta definition shows "No Karta definition". |
-| A reference with an unsafe name or a namespace that is not allowed shows "Invalid workload reference" or "Namespace not allowed". |
-| When a later read fails while the workload is shown, the last known state stays with a "Could not refresh" warning. |
+| Tag | What it checks |
+|---|---|
+| engine | Opening a workload from the table shows its name, kind, cluster, and status chips. |
+| ui | A workload that does not exist shows "Workload not found", and a read that is denied shows "Access denied", each with a link back to the workloads. |
+| ui | A kind that the cluster does not serve shows "Kind not served" or "Discovery failed", and a kind with no Karta definition shows "No Karta definition". |
+| ui | A reference with an unsafe name or a namespace that is not allowed shows "Invalid workload reference" or "Namespace not allowed". |
+| ui | When a later read fails while the workload is shown, the last known state stays with a "Could not refresh" warning. |
 
 Workload Details, deferred. These need pods or child objects, so they wait for the pod fixtures (13.1):
 
-- The workload map: the tree of child objects the engine computes for a workload.
+- The workload tree: the child objects the engine computes for a workload, shown in the Workload Tree section.
 - The vitals: resource figures read from the pods.
 - The YAML link and the header actions.
 - The drawer mode, which depends on a Headlamp setting the tests do not toggle yet.
@@ -458,10 +458,10 @@ These rules keep the tests stable on a loaded host:
 
 ### 8.5 Which Flow Runs When
 
-The WASM replay tier (8.6) and the cluster-independent flow are the quick and stable checks, so they gate changes to the Karta Go code that goes into the WASM build. The tests of the cluster-independent flow carry one of two Playwright tags:
+The WASM replay tier (8.6) and the cluster-independent flow are the quick and stable checks, so they gate changes to the Workload Map Go code that goes into the WASM build. The tests of the cluster-independent flow carry one of two Playwright tags:
 
 - `engine`: the result depends on how the plugin renders what the WASM engine returns for scripted objects. These tests check rendering, not the mapping of a kind.
-- `ui`: the result depends on the plugin code only, such as the failure alerts and the filters.
+- `ui`: the result depends on the plugin code only, such as the failure alerts and the filters. A test that checks engine output is tagged `engine`, even when it sits in a view of `ui` tests.
 
 The following table shows which suites run for a change under each path.
 
@@ -469,11 +469,12 @@ The following table shows which suites run for a change under each path.
 |---|---|
 | `karta/sdk` | replay suite (`make test-replay`), WASM replay tier and the UI `engine` tests |
 | `karta-wasm` | WASM replay tier and the UI `engine` tests |
-| `docs/catalog`, `test/e2e/recorded_data` | replay suite and WASM replay tier |
-| `charts/karta/crds`, `docs/catalog`, `hack/e2e/global.env` | cluster-backed flow, because it applies or reads them |
+| `docs/catalog` | replay suite, WASM replay tier, the UI `engine` tests, and the cluster-backed flow |
+| `test/e2e/recorded_data` | replay suite and WASM replay tier |
+| `charts/karta/crds`, `hack/e2e/global.env` | cluster-backed flow, because it applies or reads them |
 | `headlamp-plugin` | both UI flows in full |
 
-The `karta/sdk` row includes the `engine` tests because the WASM binding marshals SDK types, so a field change in the SDK changes the output the plugin renders. The cluster-backed flow does not run on a change that only touches the WASM source. A test belongs in the cluster-independent flow when its result depends on the engine output for scripted objects, and in the WASM replay tier when it checks the engine's mapping of a recorded workload. It belongs in the cluster-backed flow only when it needs real Kubernetes behavior. CI follows the practice of the repository's own e2e jobs:
+The `karta/sdk` row includes the `engine` tests because the WASM binding marshals SDK types, so a field change in the SDK changes the output the plugin renders. The `docs/catalog` row includes them because the catalog is embedded in the WASM engine, and the `engine` tests use catalog definitions (8.2), so a catalog edit can change what the Definitions and Workloads views show. The cluster-backed flow does not run on a change that only touches the WASM source. A test belongs in the cluster-independent flow when its result depends on the engine output for scripted objects, and in the WASM replay tier when it checks the engine's mapping of a recorded workload. It belongs in the cluster-backed flow only when it needs real Kubernetes behavior. CI follows the practice of the repository's own e2e jobs:
 
 - A change-detection step compares the pull request with its base with `git diff` on named paths, and the job runs only when something changed. The paths are the ones in the table above, and the table is the single list of them.
 - The cluster-backed job installs kind and kubectl with `helm/kind-action` in `install_only` mode, at the versions in `hack/e2e/global.env`.
@@ -583,7 +584,7 @@ The table lists the alternatives that were weighed and why each was not chosen.
 | One package with a Playwright config per flow, as Headlamp does | Simpler to start, but "needs no cluster" would be a sentence in a README. Separate packages give each flow its own scripts and artifacts for CI. |
 | Cypress | Refer to 9.1. |
 | Shell scripts for setup | Harder to validate, test, and keep portable than a typed CLI. |
-| One cluster with and without Karta in turn | Cannot test the multi-cluster cases, which are a main risk. |
+| One cluster with and without the Karta CRD in turn | Cannot test the multi-cluster cases, which are a main risk. |
 
 ## 13. Future Work
 

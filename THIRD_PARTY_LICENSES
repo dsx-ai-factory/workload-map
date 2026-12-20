@@ -8,17 +8,17 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/itchyny/gojq
 - Name: github.com/itchyny/gojq
-- Version: v0.12.20
+- Version: v0.12.21
 - License: MIT
 
 ### github.com/onsi/ginkgo/v2
 - Name: github.com/onsi/ginkgo/v2
-- Version: v2.36.0
+- Version: v2.38.0
 - License: MIT
 
 ### github.com/onsi/gomega
 - Name: github.com/onsi/gomega
-- Version: v1.45.0
+- Version: v1.46.0
 - License: MIT
 
 ### github.com/samber/lo
@@ -83,7 +83,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/google/pprof
 - Name: github.com/google/pprof
-- Version: v0.0.0-20261207092506-5fc685c84086
+- Version: v0.0.0-20261211224611-a146631e369a
 - License: Apache-2.0
 
 ### github.com/itchyny/timefmt-go
@@ -118,12 +118,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/mod
 - Name: golang.org/x/mod
-- Version: v0.43.0
+- Version: v0.44.0
 - License: BSD-3-Clause
 
 ### golang.org/x/net
 - Name: golang.org/x/net
-- Version: v0.64.0
+- Version: v0.65.0
 - License: BSD-3-Clause
 
 ### golang.org/x/sync
@@ -133,17 +133,17 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/sys
 - Name: golang.org/x/sys
-- Version: v0.50.0
+- Version: v0.51.0
 - License: BSD-3-Clause
 
 ### golang.org/x/text
 - Name: golang.org/x/text
-- Version: v0.44.0
+- Version: v0.45.0
 - License: BSD-3-Clause
 
 ### golang.org/x/tools
 - Name: golang.org/x/tools
-- Version: v0.53.0
+- Version: v0.54.0
 - License: BSD-3-Clause
 
 ### gopkg.in/inf.v0
@@ -393,7 +393,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/term
 - Name: golang.org/x/term
-- Version: v0.48.0
+- Version: v0.49.0
 - License: BSD-3-Clause
 
 ### golang.org/x/time

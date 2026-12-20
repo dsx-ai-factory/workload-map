@@ -3,7 +3,7 @@ module github.com/dsx-ai-factory/workload-map
 go 1.26.12
 
 require (
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/onsi/ginkgo/v2 v2.32.2
 	github.com/onsi/gomega v1.43.1
 	github.com/samber/lo v1.53.0

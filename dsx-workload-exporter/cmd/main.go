@@ -40,6 +40,7 @@ func run() error {
 	address := fs.String("metrics-bind-address", ":8080", "Listen address for metrics and health probes.")
 	pprofAddress := fs.String("pprof-bind-address", "", "Listen address for Go pprof profiles; empty disables them. Bind to localhost and reach it with kubectl port-forward.")
 	showVersion := fs.Bool("version", false, "Print the exporter version and exit.")
+	validateConfig := fs.Bool("validate-config", false, "Check local configuration and exit. Does not check cluster resources or RBAC.")
 	loader := config.NewLoader(fs, os.LookupEnv)
 	switch err := fs.Parse(os.Args[1:]); {
 	case errors.Is(err, flag.ErrHelp):
@@ -62,6 +63,13 @@ func run() error {
 	_, err = labelresolver.New(cfg.Metrics.Config, labelresolver.Dependencies{Compiler: labelevaluator.NewCompiler()})
 	if err != nil {
 		return fmt.Errorf("invalid exporter configuration: %w", err)
+	}
+	if *validateConfig {
+		if err := cfg.KartaDefinitionSource.InventoryConfig().ValidateNames(); err != nil {
+			return fmt.Errorf("invalid exporter configuration: %w", err)
+		}
+		fmt.Println("Exporter configuration is valid.")
+		return nil
 	}
 
 	// Falls back to the in-cluster service account when no kubeconfig is found.

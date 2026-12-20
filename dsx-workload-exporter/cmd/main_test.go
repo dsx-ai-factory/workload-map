@@ -46,7 +46,7 @@ var _ = Describe("startup rejects invalid expressions", func() {
 			Expect(os.WriteFile(path, []byte(contents), 0o600)).To(Succeed())
 			ctx, cancel := context.WithTimeout(specCtx, 5*time.Second)
 			defer cancel()
-			output, err := runExporterCommand(ctx, "--config", path)
+			output, err := runExporterCommand(ctx, nil, "--config", path)
 			Expect(ctx.Err()).To(Succeed(), "command waited for a signal instead of rejecting configuration")
 			var exit *exec.ExitError
 			Expect(errors.As(err, &exit)).To(BeTrue())
@@ -56,12 +56,55 @@ var _ = Describe("startup rejects invalid expressions", func() {
 	}
 })
 
+var _ = Describe("offline configuration validation", func() {
+	It("checks the effective settings without a kubeconfig or listeners", func(specCtx SpecContext) {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "config.yaml")
+		Expect(os.WriteFile(path, []byte("tuning:\n  workers:\n    default: 0\n"), 0o600)).To(Succeed())
+		ctx, cancel := context.WithTimeout(specCtx, 5*time.Second)
+		defer cancel()
+		output, err := runExporterCommand(ctx, []string{
+			"KUBECONFIG=" + filepath.Join(dir, "missing"),
+			"DSX_WORKLOAD_EXPORTER_WORKERS=2",
+			"DSX_WORKLOAD_EXPORTER_API_QPS=0",
+		}, "--config", path, "--validate-config", "--api-qps=10", "--metrics-bind-address=invalid", "--pprof-bind-address=invalid")
+		Expect(err).To(Succeed(), string(output))
+		Expect(string(output)).To(Equal("Exporter configuration is valid.\n"))
+	})
+
+	DescribeTable("reports the local error before startup", func(specCtx SpecContext, contents, want string) {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "config.yaml")
+		Expect(os.WriteFile(path, []byte(contents), 0o600)).To(Succeed())
+		ctx, cancel := context.WithTimeout(specCtx, 5*time.Second)
+		defer cancel()
+		output, err := runExporterCommand(ctx, []string{"KUBECONFIG=" + dir},
+			"--validate-config", "--config", path, "--metrics-bind-address=invalid", "--pprof-bind-address=invalid")
+		var exit *exec.ExitError
+		Expect(errors.As(err, &exit)).To(BeTrue(), string(output))
+		Expect(exit.ExitCode()).To(Equal(1))
+		Expect(string(output)).To(ContainSubstring(want))
+	},
+		Entry("worker count", "tuning: {workers: {default: 0}}", "tuning.workers.default must be positive"),
+		Entry("label expression", `metrics:
+  labelRules:
+  - name: team
+    metrics: [dsx_workload_status]
+    sources: [workload]
+    expression: 'object['`, "compiling label expression"),
+		Entry("unknown catalog name", "kartaDefinitionSource: {catalog: {include: [no-such-definition]}}", "catalog.include: unknown definition"),
+		Entry("duplicate cluster name", "kartaDefinitionSource: {cluster: {exclude: [team, team]}}", "cluster.exclude: duplicate definition name"),
+	)
+})
+
 var _ = Describe("command help", func() {
 	It("documents only the three public label evaluation limits", func(specCtx SpecContext) {
 		ctx, cancel := context.WithTimeout(specCtx, 5*time.Second)
 		defer cancel()
-		output, err := runExporterCommand(ctx, "--help")
+		output, err := runExporterCommand(ctx, nil, "--help")
 		Expect(err).To(Succeed(), string(output))
+		Expect(string(output)).To(ContainSubstring("validate-config"))
+		Expect(string(output)).To(ContainSubstring("Does not check cluster resources or RBAC."))
 		Expect(string(output)).To(ContainSubstring("metrics-bind-address"))
 		Expect(string(output)).To(ContainSubstring("pprof-bind-address"))
 		for _, name := range []string{
@@ -102,7 +145,7 @@ var _ = Describe("pprof server", func() {
 	})
 })
 
-func runExporterCommand(ctx context.Context, args ...string) ([]byte, error) {
+func runExporterCommand(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestCommand$", "--"}, args...)...)
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "DSX_WORKLOAD_EXPORTER_") && !strings.HasPrefix(entry, "KARTA_TEST_COMMAND_PROCESS=") {
@@ -110,5 +153,6 @@ func runExporterCommand(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	cmd.Env = append(cmd.Env, "KARTA_TEST_COMMAND_PROCESS=1")
+	cmd.Env = append(cmd.Env, env...)
 	return cmd.CombinedOutput()
 }

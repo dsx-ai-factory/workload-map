@@ -357,7 +357,9 @@ Each resource is recorded in the state file before it is created, so a create th
   - A start time cannot prove ownership. Another actor can create the same name after the recorded start time and before `kind create` runs.
   - The proof is the certificate authority. Each `kind create` generates a new one and writes it into the private kubeconfig of this run.
   - The tool deletes the cluster only if the private kubeconfig exists and its certificate authority equals `/etc/kubernetes/pki/ca.crt` in the control-plane container.
-  - If the file is missing, because the create stopped before it was written, or the two differ, ownership cannot be proved. The tool then leaves the cluster untouched, drops the entry, and reports the cluster name in the `down` output for manual cleanup.
+  - Kind writes the kubeconfig only at the end of `kind create`, after it provisioned the nodes and ran every setup action. A create that fails before that point, for example on a kubeadm timeout, leaves no file.
+  - If the file is missing or the two differ, ownership cannot be proved. The tool then leaves the retained cluster untouched, drops the entry, and prints the cluster name with the command `kind delete cluster --name <cluster>` in the `down` output for manual cleanup.
+  - No other proof is available in that case. The control-plane container of a cluster that another actor created in the same window has the same name and looks the same, so the tool prefers a leftover cluster to a deleted one that is not its own.
 - The other objects follow the same rule. Every container, image, and network the tool creates carries the label `karta-e2e-run=<run id>`, and its ID is recorded after the create. `down` deletes an object only if its recorded ID still matches, never by name alone.
   - An object created before its ID was recorded (the process stopped between the create and the write) is found by the run label.
   - `down` lists the objects that carry `karta-e2e-run=<run id>` for the run id in the state file, records each ID, and then deletes it.
@@ -365,10 +367,10 @@ Each resource is recorded in the state file before it is created, so a create th
 
 ### 7.2 down and Failure Handling
 
-`down` reads the state file and deletes the container, the clusters, the image, and the network it lists. It also lists the objects that carry the run label of the state file (7.1), so an object whose ID was not recorded is still found. It never matches by name alone and applies the ownership rule of 7.1, so an object that belongs to the developer is never touched. After every deletion succeeded, `down` deletes the generated files, except the exported logs, and deletes `state.json` last.
+`down` reads the state file and deletes the container, the clusters, the image, and the network it lists. It also lists the objects that carry the run label of the state file (7.1), so an object whose ID was not recorded is still found. It never matches by name alone and applies the ownership rule of 7.1, so an object that belongs to the developer is never touched. It deletes a cluster with `kind delete cluster --name <cluster> --kubeconfig .artifacts/<cluster>.kubeconfig`. Without that flag, kind removes the cluster from the default kubeconfig of the developer, which the tool must never edit. After every deletion succeeded, `down` deletes the generated files, except the exported logs, and deletes `state.json` last.
 
-- If `up` fails, it removes what it created, unless `--keep` is given.
-- On SIGINT or SIGTERM, `up` stops the step that is running, removes what it created, and exits with 130 or 143. A second signal exits immediately.
+- If `up` fails, it removes what it created, unless `--keep` is given. The exception is a cluster whose `kind create` failed before its ownership could be proved (7.1). That cluster stays, and `up` prints its name for manual cleanup.
+- On SIGINT or SIGTERM, `up` stops the step that is running, removes what it created, and exits with 130 or 143. A second signal exits immediately. A signal during `kind create` has the same exception as a failed create: kind is stopped before it writes its kubeconfig, so the cluster is removed only if ownership can be proved (7.1), and otherwise it stays and `up` prints its name.
 - If a deletion fails, the state file is kept, with the entries that are left, so `down` can be run again.
 - On failure, `up` exports the kind logs of its clusters into `.artifacts/` (`kind export logs`), so CI can upload them.
 - The state file is written atomically, so a crash never leaves a half-written file.
@@ -565,6 +567,7 @@ The tool follows these rules:
 The first version has these limits:
 
 - Manual only. There is no CI job and no make target.
+- A `kind create` that fails or is interrupted before it writes its kubeconfig leaves a retained cluster for manual cleanup, because the tool cannot prove it owns it (7.1). The tool prints the name and the delete command.
 - A saturated host makes API servers slow. Headlamp then shows "Failed to get authentication information", and the control-plane containers can restart. Stop other clusters and run again. The tool warns when the host load is high.
 - The stub can drift from the real API. One cluster-backed test checks the 403 shape, and the other stub behaviors have no check yet.
 - The fixtures have no pods. Three kind clusters use more memory and start slower than simulated ones.

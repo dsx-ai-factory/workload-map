@@ -62,34 +62,34 @@ describe('plugin registration', () => {
 
   it('registers the workloads route and its sidebar entries', () => {
     expect(loadCalls.registerRoute).toContainEqual([
-      expect.objectContaining({ path: '/karta/workloads', exact: true }),
+      expect.objectContaining({ path: '/workload-map/workloads', exact: true }),
     ]);
     expect(loadCalls.registerSidebarEntry).toContainEqual([
-      expect.objectContaining({ name: 'karta-workloads', url: '/karta/workloads' }),
+      expect.objectContaining({ name: 'workload-map-workloads', url: '/workload-map/workloads' }),
     ]);
   });
 
   it('registers the workload detail route under the workloads sidebar entry', () => {
     expect(loadCalls.registerRoute).toContainEqual([
       expect.objectContaining({
-        path: '/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name',
-        name: 'karta-workload',
-        sidebar: 'karta-workloads',
+        path: '/workload-map/workloads/:clusterName/:group/:version/:kind/:namespace/:name',
+        name: 'workload-map-workload',
+        sidebar: 'workload-map-workloads',
         exact: true,
       }),
     ]);
   });
 
   it('registers settings with Headlamp saving enabled', () => {
-    expect(loadCalls.registerPluginSettings).toContainEqual(['karta', expect.any(Function), true]);
+    expect(loadCalls.registerPluginSettings).toContainEqual(['workload-map', expect.any(Function), true]);
   });
 
   it('registers the definitions route and its sidebar entry', () => {
     expect(loadCalls.registerRoute).toContainEqual([
-      expect.objectContaining({ path: '/karta/definitions', exact: true }),
+      expect.objectContaining({ path: '/workload-map/definitions', exact: true }),
     ]);
     expect(loadCalls.registerSidebarEntry).toContainEqual([
-      expect.objectContaining({ name: 'karta-definitions', url: '/karta/definitions' }),
+      expect.objectContaining({ name: 'workload-map-definitions', url: '/workload-map/definitions' }),
     ]);
   });
 });

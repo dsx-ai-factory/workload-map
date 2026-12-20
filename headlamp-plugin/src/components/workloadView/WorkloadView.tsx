@@ -47,7 +47,7 @@ function BackToWorkloads({ onBack }: { onBack?: () => void }) {
       </MuiLink>
     );
   }
-  return <Link routeName="karta-workloads">Back to workloads</Link>;
+  return <Link routeName="workload-map-workloads">Back to workloads</Link>;
 }
 
 // Every state that is not the workload ends the same way: what is wrong, and

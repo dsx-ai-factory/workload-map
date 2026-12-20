@@ -1,5 +1,5 @@
 {
-  "name": "karta",
+  "name": "workload-map",
   "version": "0.1.0",
   "description": "Headlamp plugin that visualizes Karta workload trees",
   "scripts": {

@@ -3,7 +3,7 @@
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 
-const PLUGIN_NAME = 'karta';
+const PLUGIN_NAME = 'workload-map';
 const WASM_EXPORTS_TIMEOUT_MS = 3000;
 
 export interface Envelope {

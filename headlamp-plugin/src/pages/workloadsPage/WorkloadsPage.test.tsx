@@ -41,7 +41,7 @@ function givenRows(result: Partial<ReturnType<typeof useWorkloadRows>> = {}) {
     error: null,
     engineError: null,
     retryEngine: vi.fn(),
-    errorsByKind: {},
+    kindFailures: [],
     errorsByCluster: {},
     warningsByCluster: {},
     fetchers: null,
@@ -106,51 +106,95 @@ describe('WorkloadsPage', () => {
     expect(retryEngine).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a failing kind beside the table rather than in place of it', () => {
-    givenRows({
-      rows: [{ id: 'local/api', name: 'api' }] as any,
-      errorsByKind: { 'cluster-a/rayjob': new Error('rayjobs is forbidden') },
-    });
+  // The table owns the kind failures, so its filters cannot hide them. The
+  // page only hands them over.
+  it('hands the kind failures to the table beside the rows, not in place of them', () => {
+    const failure = {
+      key: 'cluster-a/ray.io/v1, Kind=RayJob',
+      cluster: 'cluster-a',
+      kind: 'RayJob',
+      apiVersion: 'ray.io/v1',
+      message: 'rayjobs is forbidden',
+    };
+    givenRows({ rows: [{ id: 'local/api', name: 'api' }] as any, kindFailures: [failure] });
 
     render(<WorkloadsPage />);
 
-    expect(screen.getByText(/Unable to list cluster-a\/rayjob/)).toBeDefined();
-    expect(screen.getByTestId('table')).toBeDefined();
+    expect(workloadsTableProps.slice(-1)[0]?.kindFailures).toEqual([failure]);
     expect(workloadsTableProps.slice(-1)[0]?.errorMessage).toBeUndefined();
   });
 
-  // A cluster that still produced rows explains nothing about a kind that
-  // failed under it.
-  it('reports a kind failure under a cluster that only warned', () => {
-    givenRows({
-      rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
-      warningsByCluster: { 'cluster-a': new Error('kartas forbidden') },
-      errorsByKind: { 'cluster-a/rayjob': new Error('rayjobs is forbidden') },
-    });
+  it('hands the table no failures when every kind listed', () => {
+    givenRows({ rows: [] });
 
     render(<WorkloadsPage />);
 
-    expect(screen.getByText(/Partial results for cluster cluster-a/)).toBeDefined();
-    expect(screen.getByText(/Unable to list cluster-a\/rayjob/)).toBeDefined();
+    expect(workloadsTableProps.slice(-1)[0]?.kindFailures).toEqual([]);
+    expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(false);
   });
 
-  // An unreachable cluster explains every kind missing under it, so repeating
-  // the message per kind would bury the one line that matters.
-  it('reports an unreachable cluster once, not once per kind beneath it', () => {
+  it('reports every unreachable cluster in one error alert and counts them for the table', () => {
     givenRows({
-      rows: [{ id: 'cluster-b/api', name: 'api' }] as any,
-      errorsByCluster: { 'cluster-a': new Error('unreachable') },
-      errorsByKind: {
-        'cluster-a/deployment': new Error('unreachable'),
-        'cluster-b/rayjob': new Error('rayjobs is forbidden'),
+      rows: [],
+      error: new Error('unreachable'),
+      errorsByCluster: {
+        'cluster-a': new Error('unreachable'),
+        'cluster-b': new Error('timed out'),
       },
     });
 
     render(<WorkloadsPage />);
 
-    expect(screen.getByText(/Unable to read cluster cluster-a/)).toBeDefined();
-    expect(screen.queryByText(/cluster-a\/deployment/)).toBeNull();
-    // A kind failing on a cluster that is otherwise fine still reports.
-    expect(screen.getByText(/Unable to list cluster-b\/rayjob/)).toBeDefined();
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain('Unable to read cluster cluster-a: unreachable');
+    expect(alerts[0].textContent).toContain('Unable to read cluster cluster-b: timed out');
+    expect(alerts[0].className).toContain('MuiAlert-standardError');
+    expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(true);
+  });
+
+  it('keeps a failed cluster a warning while another cluster still returns rows', () => {
+    givenRows({
+      rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
+      errorsByCluster: { 'cluster-b': new Error('unreachable') },
+    });
+
+    render(<WorkloadsPage />);
+
+    const alert = screen.getByText(/Unable to read cluster cluster-b/).closest('[role="alert"]');
+    expect(alert?.className).toContain('MuiAlert-standardWarning');
+  });
+
+  it('reports a cluster that only warned apart from one that failed', () => {
+    givenRows({
+      rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
+      warningsByCluster: { 'cluster-a': new Error('kartas forbidden') },
+      errorsByCluster: { 'cluster-b': new Error('unreachable') },
+    });
+
+    render(<WorkloadsPage />);
+
+    const partial = screen
+      .getByText(/Partial results for cluster cluster-a/)
+      .closest('[role="alert"]');
+    const failed = screen.getByText(/Unable to read cluster cluster-b/).closest('[role="alert"]');
+    expect(partial?.className).toContain('MuiAlert-standardWarning');
+    expect(failed?.className).toContain('MuiAlert-standardWarning');
+    expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(true);
+  });
+
+  // Rows are all there is to show, so a warning is no failure to the table.
+  it('shows only a warning alert when a cluster produced rows despite a failure', () => {
+    givenRows({
+      rows: [{ id: 'cluster-a/api', name: 'api' }] as any,
+      warningsByCluster: { 'cluster-a': new Error('kartas forbidden') },
+    });
+
+    render(<WorkloadsPage />);
+
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].className).toContain('MuiAlert-standardWarning');
+    expect(workloadsTableProps.slice(-1)[0]?.hasClusterFailure).toBe(false);
   });
 });

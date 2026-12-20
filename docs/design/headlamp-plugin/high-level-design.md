@@ -48,7 +48,7 @@ Map integration (R3) and Custom Resources page enrichment (R4) are out of scope 
 
 Headlamp supports two deployment modes: **desktop app** and **in-cluster**. This plugin targets the desktop app — the Plugin Catalog (through which the plugin is distributed via Artifact Hub) is supported only in this mode. In-cluster mode supports plugins but via a different installation process that is out of scope for this document.
 
-**Plugin installation** ([guide](https://headlamp.dev/docs/latest/installation/desktop/plugins-install-desktop)) — installed via the Plugin Catalog UI (Settings → Plugins → search "Karta") or by manually extracting the tarball to `~/.config/Headlamp/plugins` (macOS/Linux) or `%APPDATA%/Headlamp/Config/plugins` (Windows). Updates require manual reinstall.
+**Plugin installation** ([guide](https://headlamp.dev/docs/latest/installation/desktop/plugins-install-desktop)) — installed via the Plugin Catalog UI (Settings → Plugins → search "Workload Map") or by manually extracting the tarball to `~/.config/Headlamp/plugins` (macOS/Linux) or `%APPDATA%/Headlamp/Config/plugins` (Windows). Updates require manual reinstall.
 
 ### 3.2 Technology stack
 

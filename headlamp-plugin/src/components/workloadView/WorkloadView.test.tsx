@@ -305,7 +305,7 @@ describe('WorkloadView', () => {
     render(<WorkloadView workload={routeRef()} />);
 
     expect(screen.getByText('Back to workloads').closest('a')?.dataset.route).toBe(
-      'karta-workloads'
+      'workload-map-workloads'
     );
   });
 
@@ -820,7 +820,7 @@ describe('WorkloadView', () => {
 
       const link = screen.getByRole('link', { name: 'Back to workloads' });
 
-      expect(link.getAttribute('data-route')).toBe('karta-workloads');
+      expect(link.getAttribute('data-route')).toBe('workload-map-workloads');
       expect(screen.queryByRole('button', { name: 'Back to workloads' })).toBeNull();
     });
 

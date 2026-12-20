@@ -78,7 +78,7 @@ export function WorkloadsTable({
           </Alert>
         )}
         <DataTable
-          id="karta-workloads"
+          id="workload-map-workloads"
           data={rows}
           columns={columns}
           getRowId={row => row.id}

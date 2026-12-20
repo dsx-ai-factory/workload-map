@@ -2,19 +2,68 @@
   "$comment": "SPDX-License-Identifier: Apache-2.0\nCopyright (c) 2026 NVIDIA Corporation",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
+  "definitions": {
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "image": {
+      "type": "object",
+      "required": ["pullPolicy"],
+      "properties": {
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    }
+  },
+  "required": ["replicaCount", "ports", "image", "webhook", "crdUpgrader"],
   "properties": {
+    "global": {
+      "type": "object",
+      "properties": {
+        "fipsMode": { "enum": ["off", "on", "only", true, false] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "ports": {
+      "type": "object",
+      "required": ["metrics", "health"],
+      "properties": {
+        "metrics": { "$ref": "#/definitions/port" },
+        "health": { "$ref": "#/definitions/port" }
+      }
+    },
+    "image": { "$ref": "#/definitions/image" },
+    "webhook": {
+      "type": "object",
+      "required": ["port", "cert"],
+      "properties": {
+        "port": { "$ref": "#/definitions/port" },
+        "cert": {
+          "type": "object",
+          "required": ["provisionMode"],
+          "properties": {
+            "provisionMode": { "enum": ["auto", "manual"] }
+          }
+        }
+      }
+    },
+    "crdUpgrader": {
+      "type": "object",
+      "required": ["image"],
+      "properties": {
+        "image": { "$ref": "#/definitions/image" }
+      }
+    },
     "exporter": {
       "type": ["object", "null"],
       "additionalProperties": false,
+      "required": ["metricsPort", "image"],
       "properties": {
         "enabled": {},
         "selection": {},
         "kartaDefinitionSource": {},
         "metrics": {},
-        "metricsPort": {},
+        "metricsPort": { "$ref": "#/definitions/port" },
         "serviceMonitor": {},
         "rbac": {},
-        "image": {},
+        "image": { "$ref": "#/definitions/image" },
         "resources": {},
         "nodeSelector": {},
         "tolerations": {},
@@ -22,7 +71,17 @@
         "podLabels": {},
         "podAnnotations": {},
         "service": {},
-        "tuning": {}
+        "tuning": {
+          "type": "object",
+          "properties": {
+            "pprof": {
+              "type": ["object", "null"],
+              "properties": {
+                "port": { "$ref": "#/definitions/port" }
+              }
+            }
+          }
+        }
       }
     }
   }

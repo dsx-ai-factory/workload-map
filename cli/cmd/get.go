@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -54,11 +55,13 @@ covers each type.
 Type matching is lenient: case-insensitive, singular or plural, and kubectl short names
 all resolve.
 
---all-types lists the top-level workloads of every covered type, with a TYPE column.
+--all-types lists the top-level workloads of every covered type; the table adds a TYPE column.
 
 The phase comes from the workload spec, so no pods are listed. -o wide adds the ORIGIN
 of the resolving definition; the component breakdown, requested GPUs and a NODES column
-arrive with the describe command.`
+arrive with the describe command.
+
+-o name prints one TYPE/NAME line per workload, which get and describe accept back.`
 
 	getExample = `  # All JobSets in the current namespace
   kli get jobset
@@ -71,6 +74,9 @@ arrive with the describe command.`
 
   # Every running workload in the namespace, whatever its type
   kli get --all-types --phase Running
+
+  # Describe every failed JobSet
+  kli get jobset --phase Failed -o name | while IFS= read -r w; do kli describe "$w"; done
 
   # JobSets in alphabetical order
   kli get jobset --sort-by name`
@@ -174,7 +180,7 @@ func newGetCommand() *cobra.Command {
 		},
 	}
 
-	output = withOutput(cmd, cmd.Flags(), true)
+	output = withOutput(cmd, cmd.Flags(), generator.OutputWide, generator.OutputName)
 	phase = withPhase(cmd, cmd.Flags())
 	cmd.Flags().StringVarP(&opts.selector, flagSelector, "l", "", usageSelector)
 	cmd.Flags().Int64Var(&opts.chunkSize, flagChunkSize, defaultChunkSize, usageChunkSize)
@@ -267,6 +273,9 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 
 	sortViews(views, opts.sortBy)
 
+	if format == generator.OutputName {
+		return printNames(cmd.OutOrStdout(), views)
+	}
 	return generator.RenderWorkloads(cmd.OutOrStdout(), cmd.ErrOrStderr(), views, generator.Options{
 		Output:    format,
 		ByName:    opts.name != "",
@@ -277,6 +286,27 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 		TypeOf:        typeOf,
 		NoHeaders:     opts.noHeaders,
 	})
+}
+
+// printNames writes one TYPE/NAME token per view. An empty result writes
+// nothing, so a script receives no identifiers.
+func printNames(out io.Writer, views []workload.View) error {
+	for _, view := range views {
+		if _, err := fmt.Fprintf(out, "%s/%s\n", nameType(view), view.Name); err != nil {
+			return fmt.Errorf("write names: %w", err)
+		}
+	}
+	return nil
+}
+
+// nameType renders a view's type in a form get and describe resolve to exactly
+// one definition. A core kind stays bare: kind.version. would end in a dot.
+func nameType(view workload.View) string {
+	gvk := schema.FromAPIVersionAndKind(view.APIVersion, view.Kind)
+	if gvk.Group == "" {
+		return strings.ToLower(gvk.Kind)
+	}
+	return qualifiedToken(gvk)
 }
 
 // sortViews orders views by key. Age is newest first, so a freshly submitted

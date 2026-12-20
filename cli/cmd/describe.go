@@ -179,7 +179,7 @@ func newDescribeCommand() *cobra.Command {
 
 	// A single workload renders no extra columns, so wide is rejected at parse
 	// time rather than silently treated as the table.
-	output = withOutput(cmd, cmd.Flags(), false)
+	output = withOutput(cmd, cmd.Flags())
 	// Zero is the default rather than ShowAllPods: both mean no limit, and only
 	// zero keeps pflag from advertising a value the flag then rejects.
 	cmd.Flags().IntVar(&opts.podLimit, flagPodLimit, 0, usagePodLimit)

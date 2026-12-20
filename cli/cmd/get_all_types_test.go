@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -130,6 +131,15 @@ func discoveryServer(t *testing.T, groups []schema.GroupVersion, failed ...schem
 // InferenceService and Kueue Workload. Every other covered type is absent.
 func fakeMixedCluster(t *testing.T, objects ...runtime.Object) (*dynamicfake.FakeDynamicClient, *metadatafake.FakeMetadataClient) {
 	t.Helper()
+	return fakeMixedClusterServing(t, nil, objects...)
+}
+
+// fakeMixedClusterServing is fakeMixedCluster also serving extra, a resource
+// name by kind.
+func fakeMixedClusterServing(
+	t *testing.T, extra map[schema.GroupVersionKind]string, objects ...runtime.Object,
+) (*dynamicfake.FakeDynamicClient, *metadatafake.FakeMetadataClient) {
+	t.Helper()
 
 	served := map[schema.GroupVersionKind]string{
 		jobSetGVK:                               "jobsets",
@@ -140,6 +150,7 @@ func fakeMixedCluster(t *testing.T, objects ...runtime.Object) (*dynamicfake.Fak
 		inferenceServiceGVK:                     "inferenceservices",
 		catalog.RootKey(kartas.KueueWorkload()): "workloads",
 	}
+	maps.Copy(served, extra)
 	listKinds := map[schema.GroupVersionResource]string{}
 	// Default versions let an unversioned lookup find a kind, as discovery does.
 	var groupVersions []schema.GroupVersion

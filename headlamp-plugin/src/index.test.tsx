@@ -81,7 +81,11 @@ describe('plugin registration', () => {
   });
 
   it('registers settings with Headlamp saving enabled', () => {
-    expect(loadCalls.registerPluginSettings).toContainEqual(['workload-map', expect.any(Function), true]);
+    expect(loadCalls.registerPluginSettings).toContainEqual([
+      'workload-map',
+      expect.any(Function),
+      true,
+    ]);
   });
 
   it('registers the definitions route and its sidebar entry', () => {
@@ -89,7 +93,10 @@ describe('plugin registration', () => {
       expect.objectContaining({ path: '/workload-map/definitions', exact: true }),
     ]);
     expect(loadCalls.registerSidebarEntry).toContainEqual([
-      expect.objectContaining({ name: 'workload-map-definitions', url: '/workload-map/definitions' }),
+      expect.objectContaining({
+        name: 'workload-map-definitions',
+        url: '/workload-map/definitions',
+      }),
     ]);
   });
 });

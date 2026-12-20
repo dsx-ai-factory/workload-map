@@ -15,7 +15,7 @@ bindings land in follow-up work.
 ## Experimental definitions
 
 Definitions with `spec.experimental: true` are excluded by default, from both
-the catalog and the cluster. To include them, open Settings > Plugins > Workload Map,
+the catalog and the cluster. To include them, open Settings > Plugins > workload-map,
 enable "Enable experimental definitions", and save. Headlamp stores this
 setting in the current browser profile. Disabling it removes their workloads
 from the table.
@@ -56,6 +56,11 @@ install, or whenever the set of files in Headlamp's plugin directory
 `~/.config/Headlamp/plugins/workload-map` on Linux) changes (not just their
 contents), fully quit and reopen the Headlamp desktop app to pick it up. It
 does not hot-reload plugins.
+
+If you ran `npm start` before the plugin was renamed from `karta`, delete the
+old plugin directory once (`~/Library/Application Support/Headlamp/plugins/karta`
+on macOS, `~/.config/Headlamp/plugins/karta` on Linux), then restart Headlamp.
+Otherwise Headlamp loads the old copy next to the new one.
 
 Lint, type-check, and test with:
 

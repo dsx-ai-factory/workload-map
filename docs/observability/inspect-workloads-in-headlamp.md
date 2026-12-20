@@ -74,7 +74,7 @@ For the Status filter, a row matches when it has any of the selected statuses.
 
 ## Include Experimental Definitions
 
-A definition with `spec.experimental: true` is excluded by default, from both the catalog and the cluster. To include experimental definitions, open **Settings** > **Plugins** > **Workload Map**, turn on **Enable experimental definitions**, and save. Headlamp stores this setting in the profile of your current browser. If you turn the setting off, the workloads of experimental definitions leave the table.
+A definition with `spec.experimental: true` is excluded by default, from both the catalog and the cluster. To include experimental definitions, open **Settings** > **Plugins** > **workload-map**, turn on **Enable experimental definitions**, and save. Headlamp stores this setting in the profile of your current browser. If you turn the setting off, the workloads of experimental definitions leave the table.
 
 <Note title="Setting in newer builds">
 The experimental setting is available in builds after v0.3.0.
@@ -101,7 +101,7 @@ To run the plugin in Headlamp, build it from a clone of the repository. You need
 
    The `npm start` command watches `src/` and rebuilds the plugin when a file changes. It copies the build files of `karta-wasm/` into the plugin directory of Headlamp.
 
-Headlamp reads its plugin directory only at startup. After the first install, and whenever the set of files in the plugin directory changes, quit the Headlamp desktop app and open it again. Headlamp does not reload plugins while it runs. The plugin directory is `~/Library/Application Support/Headlamp/plugins/karta` on macOS and `~/.config/Headlamp/plugins/karta` on Linux.
+Headlamp reads its plugin directory only at startup. After the first install, and whenever the set of files in the plugin directory changes, quit the Headlamp desktop app and open it again. Headlamp does not reload plugins while it runs. The plugin directory is `~/Library/Application Support/Headlamp/plugins/workload-map` on macOS and `~/.config/Headlamp/plugins/workload-map` on Linux.
 
 If you edit `karta-wasm/main.go`, run `make karta-wasm` from the root of the repository again. Then save any file in `src/`, or restart `npm start`, to load the new binary. `npm start` does not watch the Go source.
 

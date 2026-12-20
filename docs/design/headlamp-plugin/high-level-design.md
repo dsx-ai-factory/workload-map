@@ -35,11 +35,11 @@ The plugin is a standard Headlamp JS bundle loaded at runtime with no server-sid
 The plugin adds three views for v1:
 
 
-| View            | Route                                      | Description                                                                                                            |
-| --------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Workloads       | `/workload-map/workloads`                         | Unified table across all Karta-described kinds: Name, Kind, Namespace, Status chips, Age                               |
+| View            | Route                                                                         | Description                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Workloads       | `/workload-map/workloads`                                                     | Unified table across all Karta-described kinds: Name, Kind, Namespace, Status chips, Age                               |
 | Workload Detail | `/workload-map/workloads/:clusterName/:group/:version/:kind/:namespace/:name` | Header with status chips, vitals tiles (pods, GPUs, CPU, memory, runtime), interactive flow graph, flat resource table |
-| Definitions     | `/workload-map/definitions`                       | Karta CRs table: Name, Workload Kind, Components, Instances (live count), Ready (operator condition), Age              |
+| Definitions     | `/workload-map/definitions`                                                   | Karta CRs table: Name, Workload Kind, Components, Instances (live count), Ready (operator condition), Age              |
 
 
 Map integration (R3) and Custom Resources page enrichment (R4) are out of scope for v1 — both are P2 (post-v1).

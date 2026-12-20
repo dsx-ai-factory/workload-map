@@ -119,7 +119,7 @@ describe('DefinitionsTable', () => {
     const rows = [{ id: 'r' } as any];
     render(<DefinitionsTable rows={rows} discoveryByCluster={new Map()} hasKartaCRD loading />);
     expect(tableProps[tableProps.length - 1]).toMatchObject({
-      id: 'karta-definitions',
+      id: 'workload-map-definitions',
       data: rows,
       loading: true,
       initialSortColumnId: 'name',

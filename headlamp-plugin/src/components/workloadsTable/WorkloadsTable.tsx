@@ -38,7 +38,7 @@ export function WorkloadsTable({ rows, loading, errorMessage }: WorkloadsTablePr
           <KartaCRDFetcher key={cluster} cluster={cluster} onReadable={onCRDReadable} />
         ))}
         <DataTable
-          id="karta-workloads"
+          id="workload-map-workloads"
           data={rows}
           columns={columns}
           getRowId={row => row.id}

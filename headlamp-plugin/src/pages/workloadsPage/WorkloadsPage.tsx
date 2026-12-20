@@ -11,7 +11,7 @@ import { EngineLoadError } from '../../components/engineLoadError/EngineLoadErro
 import { WorkloadsTable } from '../../components/workloadsTable/WorkloadsTable';
 import { useWorkloadRows } from '../../hooks/useWorkloadRows/useWorkloadRows';
 
-// Route target for /karta/workloads: owns fetching, delegates rendering.
+// Route target for /workload-map/workloads: owns fetching, delegates rendering.
 export function WorkloadsPage() {
   const {
     rows,

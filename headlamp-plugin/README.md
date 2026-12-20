@@ -8,14 +8,14 @@ Copyright (c) 2026 NVIDIA Corporation
 A [Headlamp](https://headlamp.dev) plugin scaffold for visualizing Karta
 workload trees: the components, instances, and normalized status of any
 workload described by a Karta definition (`kartas.run.ai`). Currently this
-is a placeholder setup, a `/karta/workloads` route and a WASM engine
+is a placeholder setup, a `/workload-map/workloads` route and a WASM engine
 exporting only `kartaVersion`. The real tree visualization and engine
 bindings land in follow-up work.
 
 ## Experimental definitions
 
 Definitions with `spec.experimental: true` are excluded by default, from both
-the catalog and the cluster. To include them, open Settings > Plugins > karta,
+the catalog and the cluster. To include them, open Settings > Plugins > Workload Map,
 enable "Enable experimental definitions", and save. Headlamp stores this
 setting in the current browser profile. Disabling it removes their workloads
 from the table.
@@ -52,8 +52,8 @@ under `src/` (or restart `npm start`) to pick up the new binary.
 
 Headlamp only reads its plugin directory at startup, so after the very first
 install, or whenever the set of files in Headlamp's plugin directory
-(`~/Library/Application Support/Headlamp/plugins/karta` on macOS,
-`~/.config/Headlamp/plugins/karta` on Linux) changes (not just their
+(`~/Library/Application Support/Headlamp/plugins/workload-map` on macOS,
+`~/.config/Headlamp/plugins/workload-map` on Linux) changes (not just their
 contents), fully quit and reopen the Headlamp desktop app to pick it up. It
 does not hot-reload plugins.
 

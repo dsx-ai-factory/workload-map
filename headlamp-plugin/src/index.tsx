@@ -12,49 +12,49 @@ import { DefinitionsPage } from './pages/definitionsPage/DefinitionsPage';
 import { WorkloadPage } from './pages/workloadPage/WorkloadPage';
 import { WorkloadsPage } from './pages/workloadsPage/WorkloadsPage';
 
-registerPluginSettings('karta', Settings, true);
+registerPluginSettings('workload-map', Settings, true);
 
 registerSidebarEntry({
   parent: null,
-  name: 'karta',
-  label: 'Karta',
+  name: 'workload-map',
+  label: 'Workload Map',
   icon: 'mdi:graph-outline',
 });
 
 registerSidebarEntry({
-  parent: 'karta',
-  name: 'karta-workloads',
+  parent: 'workload-map',
+  name: 'workload-map-workloads',
   label: 'Workloads',
-  url: '/karta/workloads',
+  url: '/workload-map/workloads',
 });
 
 registerRoute({
-  path: '/karta/workloads',
-  sidebar: 'karta-workloads',
-  name: 'karta-workloads',
+  path: '/workload-map/workloads',
+  sidebar: 'workload-map-workloads',
+  name: 'workload-map-workloads',
   exact: true,
   component: WorkloadsPage,
 });
 
 registerRoute({
   path: WORKLOAD_ROUTE_PATH,
-  sidebar: 'karta-workloads',
+  sidebar: 'workload-map-workloads',
   name: WORKLOAD_ROUTE_NAME,
   exact: true,
   component: WorkloadPage,
 });
 
 registerSidebarEntry({
-  parent: 'karta',
-  name: 'karta-definitions',
+  parent: 'workload-map',
+  name: 'workload-map-definitions',
   label: 'Definitions',
-  url: '/karta/definitions',
+  url: '/workload-map/definitions',
 });
 
 registerRoute({
-  path: '/karta/definitions',
-  sidebar: 'karta-definitions',
-  name: 'karta-definitions',
+  path: '/workload-map/definitions',
+  sidebar: 'workload-map-definitions',
+  name: 'workload-map-definitions',
   exact: true,
   component: DefinitionsPage,
 });

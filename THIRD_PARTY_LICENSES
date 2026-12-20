@@ -38,12 +38,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/api
 - Name: k8s.io/api
-- Version: v0.37.4
+- Version: v0.38.0
 - License: Apache-2.0
 
 ### k8s.io/apimachinery
 - Name: k8s.io/apimachinery
-- Version: v0.37.4
+- Version: v0.38.0
 - License: Apache-2.0
 
 ### k8s.io/utils
@@ -63,7 +63,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/fxamacker/cbor/v2
 - Name: github.com/fxamacker/cbor/v2
-- Version: v2.9.1
+- Version: v2.9.4
 - License: MIT
 
 ### github.com/go-logr/logr
@@ -90,21 +90,6 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Name: github.com/itchyny/timefmt-go
 - Version: v0.1.9
 - License: MIT
-
-### github.com/json-iterator/go
-- Name: github.com/json-iterator/go
-- Version: v1.1.12
-- License: MIT
-
-### github.com/modern-go/concurrent
-- Name: github.com/modern-go/concurrent
-- Version: v0.0.0-20180306012644-bacd9c7ef1dd
-- License: Apache-2.0
-
-### github.com/modern-go/reflect2
-- Name: github.com/modern-go/reflect2
-- Version: v1.0.3-0.20250322232337-35a7c28c31ee
-- License: Apache-2.0
 
 ### github.com/x448/float16
 - Name: github.com/x448/float16
@@ -156,11 +141,6 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Version: v2.140.0
 - License: Apache-2.0
 
-### k8s.io/kube-openapi
-- Name: k8s.io/kube-openapi
-- Version: v0.0.0-20260721132016-d427ff9ee9ad
-- License: Apache-2.0
-
 ### sigs.k8s.io/json
 - Name: sigs.k8s.io/json
 - Version: v0.0.0-20260909141634-11ed52e25bc5
@@ -171,9 +151,9 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Version: v1.0.0
 - License: Apache-2.0
 
-### sigs.k8s.io/structured-merge-diff/v6
-- Name: sigs.k8s.io/structured-merge-diff/v6
-- Version: v6.4.2
+### sigs.k8s.io/structured-merge-diff/v7
+- Name: sigs.k8s.io/structured-merge-diff/v7
+- Version: v7.0.1
 - License: Apache-2.0
 
 ### github.com/spf13/cobra
@@ -193,12 +173,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/cli-runtime
 - Name: k8s.io/cli-runtime
-- Version: v0.37.4
+- Version: v0.38.0
 - License: Apache-2.0
 
 ### k8s.io/client-go
 - Name: k8s.io/client-go
-- Version: v0.37.4
+- Version: v0.38.0
 - License: Apache-2.0
 
 ### github.com/Azure/go-ansiterm
@@ -216,11 +196,6 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Version: v1.1.2-0.20180830191138-d8f796af33cc
 - License: ISC
 
-### github.com/emicklei/go-restful/v3
-- Name: github.com/emicklei/go-restful/v3
-- Version: v3.13.0
-- License: MIT
-
 ### github.com/fsnotify/fsnotify
 - Name: github.com/fsnotify/fsnotify
 - Version: v1.9.0
@@ -228,77 +203,37 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/go-errors/errors
 - Name: github.com/go-errors/errors
-- Version: v1.4.2
+- Version: v1.5.1
 - License: MIT
 
 ### github.com/go-openapi/jsonpointer
 - Name: github.com/go-openapi/jsonpointer
-- Version: v1.0.0
+- Version: v1.0.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/jsonreference
 - Name: github.com/go-openapi/jsonreference
-- Version: v1.0.0
-- License: Apache-2.0
-
-### github.com/go-openapi/swag
-- Name: github.com/go-openapi/swag
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/cmdutils
-- Name: github.com/go-openapi/swag/cmdutils
-- Version: v0.27.1
+- Version: v1.0.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/conv
 - Name: github.com/go-openapi/swag/conv
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/fileutils
-- Name: github.com/go-openapi/swag/fileutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/jsonutils
 - Name: github.com/go-openapi/swag/jsonutils
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/loading
-- Name: github.com/go-openapi/swag/loading
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/mangling
-- Name: github.com/go-openapi/swag/mangling
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/netutils
-- Name: github.com/go-openapi/swag/netutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/pools
 - Name: github.com/go-openapi/swag/pools
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/stringutils
-- Name: github.com/go-openapi/swag/stringutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-openapi/swag/typeutils
 - Name: github.com/go-openapi/swag/typeutils
-- Version: v0.27.1
-- License: Apache-2.0
-
-### github.com/go-openapi/swag/yamlutils
-- Name: github.com/go-openapi/swag/yamlutils
-- Version: v0.27.1
+- Version: v0.29.2
 - License: Apache-2.0
 
 ### github.com/go-viper/mapstructure/v2
@@ -313,7 +248,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/google/gnostic-models
 - Name: github.com/google/gnostic-models
-- Version: v0.7.0
+- Version: v0.7.1
 - License: Apache-2.0
 
 ### github.com/google/uuid
@@ -351,9 +286,9 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Version: v2.2.4
 - License: MIT
 
-### github.com/peterbourgon/diskv
-- Name: github.com/peterbourgon/diskv
-- Version: v2.0.1+incompatible
+### github.com/peterbourgon/diskv/v3
+- Name: github.com/peterbourgon/diskv/v3
+- Version: v3.0.1
 - License: MIT
 
 ### github.com/sagikazarmark/locafero
@@ -398,7 +333,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### golang.org/x/time
 - Name: golang.org/x/time
-- Version: v0.15.0
+- Version: v0.16.0
 - License: BSD-3-Clause
 
 ### google.golang.org/protobuf
@@ -411,14 +346,19 @@ For complete license texts, please refer to the source repositories or the LICEN
 - Version: v4.13.0
 - License: BSD-3-Clause
 
+### k8s.io/kube-openapi
+- Name: k8s.io/kube-openapi
+- Version: v0.0.0-20261014044854-ca3452a79603
+- License: Apache-2.0
+
 ### sigs.k8s.io/kustomize/api
 - Name: sigs.k8s.io/kustomize/api
-- Version: v0.21.1
+- Version: v0.21.3
 - License: Apache-2.0
 
 ### sigs.k8s.io/kustomize/kyaml
 - Name: sigs.k8s.io/kustomize/kyaml
-- Version: v0.21.1
+- Version: v0.21.3
 - License: Apache-2.0
 
 ### github.com/google/cel-go

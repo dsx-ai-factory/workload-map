@@ -57,11 +57,6 @@ install, or whenever the set of files in Headlamp's plugin directory
 contents), fully quit and reopen the Headlamp desktop app to pick it up. It
 does not hot-reload plugins.
 
-If you ran `npm start` before the plugin was renamed from `karta`, delete the
-old plugin directory once (`~/Library/Application Support/Headlamp/plugins/karta`
-on macOS, `~/.config/Headlamp/plugins/karta` on Linux), then restart Headlamp.
-Otherwise Headlamp loads the old copy next to the new one.
-
 Lint, type-check, and test with:
 
 ```bash

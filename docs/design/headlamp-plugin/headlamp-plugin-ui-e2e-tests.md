@@ -70,7 +70,7 @@ The tool is an npm workspace with two flows and a shared package. Both flows run
 | Cluster-independent | `cluster-independent` | A stub API that serves scripted objects | Docker | `npm run test:independent` |
 | Cluster-backed | `cluster-backed` | Real kind clusters | Docker, kind, kubectl | `npm run test:backed` |
 
-Each flow has its own command-line interface (CLI) with `up` and `down`, run as `npm -w @karta-e2e/<flow> run up` and `run down` (section 6), its own Playwright config, and its own `.artifacts/` directory. The two can run at the same time and can be scheduled apart in CI. Every container, image, and network a flow creates is named with a per-run suffix taken from its state file, and every published port, including the stub control port, is a random port on `127.0.0.1`. Two runs of one flow from two worktrees therefore do not collide.
+Each flow has its own command-line interface (CLI) with `up` and `down`, run as `npm -w @karta-e2e/<flow> run up` and `run down` (section 6), its own Playwright config, and its own `.artifacts/` directory. The two can run at the same time and can be scheduled apart in CI. Every container, image, and network a flow creates is named with a per-run suffix taken from its state file, and every published port, including the stub control port, is a random port on `127.0.0.1`. Two runs of the cluster-independent flow from two worktrees therefore do not collide. The cluster-backed flow names its kind clusters `<prefix>-<member>` with no run suffix (5.1), so it allows one run per host, and the preflight of 7.1 refuses a second run.
 
 Each flow has two parts:
 
@@ -343,7 +343,7 @@ The sub-steps of step 3 are:
 
 1. Check again that the cluster name is free.
 2. Record the member in the state file as `creating`, with the start time, and remove any file at the run's private kubeconfig path `.artifacts/<cluster>.kubeconfig`.
-3. Run `kind create cluster --name <cluster> --image $KIND_NODE_IMAGE --kubeconfig .artifacts/<cluster>.kubeconfig`.
+3. Run `kind create cluster --name <cluster> --image $KIND_NODE_IMAGE --kubeconfig .artifacts/<cluster>.kubeconfig --retain`. Without `--retain`, kind deletes a failed cluster by name, so it could delete a cluster that another actor created between its own name check and the failure. With `--retain`, kind leaves what it created, and the tool removes it only after the ownership check below.
 4. Record the ID of the control-plane container and mark the member `created`.
 5. Wait for the nodes to be Ready and for `/readyz`.
 6. Apply the fixtures in this order: the CRDs, then wait until each CRD is Established, then the namespaces, then the objects with server-side apply. Then read the generation of each Karta CR and apply the statuses.
@@ -381,7 +381,7 @@ After a plugin change, `reload` rebuilds the plugin and the image and replaces o
 1. Build the plugin and the image. If the build fails, the running Headlamp stays.
 2. Start a check container on a temporary port, and wait until it is ready (5.4). This proves that the new build starts, and it is not kept.
 3. Stop and remove the old container and the check container, start the final container on the recorded port, and wait until it is ready.
-4. Update `state.json` with the image ID and with the ID, name, and port of the new container, and remove the entry of the old container after it is deleted. The check container of step 2 is named with the run suffix plus `-reload`, and it is recorded and labeled `karta-e2e-run=<run id>` before it starts, so an interrupted `reload` leaves nothing that `down` cannot find. The final container of step 3 has the normal per-run name, and `down` finds it by its recorded ID. `env.json` keeps the same address, because the port is the same.
+4. Update `state.json` with the image ID and with the ID, name, and port of the new container, and remove the entries of the old container and of the check container after both are deleted. The check container of step 2 is named with the run suffix plus `-reload`, and it is recorded and labeled `karta-e2e-run=<run id>` before it starts, so an interrupted `reload` leaves nothing that `down` cannot find. The final container of step 3 has the normal per-run name, and `down` finds it by its recorded ID. `env.json` keeps the same address, because the port is the same.
 
 If a step after the old container stopped fails, `reload` reports it and leaves `state.json` pointing at the objects that exist.
 

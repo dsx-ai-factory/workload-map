@@ -965,6 +965,7 @@ spec:
                               description: |-
                                 ResumeActions is an ordered list of path/value assignments applied on resume.
                                 Actions are applied in sequence; later actions may overwrite earlier ones.
+                                An absent or empty list means that resume is unsupported.
                               items:
                                 description: SuspendAction is a single field assignment
                                   applied during a suspend or resume operation.
@@ -983,7 +984,6 @@ spec:
                                 - path
                                 - value
                                 type: object
-                              minItems: 1
                               type: array
                               x-kubernetes-list-type: atomic
                             suspendActions:
@@ -1012,7 +1012,6 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                           required:
-                          - resumeActions
                           - suspendActions
                           type: object
                       required:
@@ -1740,6 +1739,7 @@ spec:
                             description: |-
                               ResumeActions is an ordered list of path/value assignments applied on resume.
                               Actions are applied in sequence; later actions may overwrite earlier ones.
+                              An absent or empty list means that resume is unsupported.
                             items:
                               description: SuspendAction is a single field assignment
                                 applied during a suspend or resume operation.
@@ -1758,7 +1758,6 @@ spec:
                               - path
                               - value
                               type: object
-                            minItems: 1
                             type: array
                             x-kubernetes-list-type: atomic
                           suspendActions:
@@ -1787,7 +1786,6 @@ spec:
                             type: array
                             x-kubernetes-list-type: atomic
                         required:
-                        - resumeActions
                         - suspendActions
                         type: object
                     required:

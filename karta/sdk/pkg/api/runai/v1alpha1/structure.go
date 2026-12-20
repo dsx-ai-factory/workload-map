@@ -71,10 +71,10 @@ type SuspendDefinition struct {
 
 	// ResumeActions is an ordered list of path/value assignments applied on resume.
 	// Actions are applied in sequence; later actions may overwrite earlier ones.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinItems=1
+	// An absent or empty list means that resume is unsupported.
+	// +kubebuilder:validation:Optional
 	// +listType=atomic
-	ResumeActions []SuspendAction `json:"resumeActions"`
+	ResumeActions []SuspendAction `json:"resumeActions,omitempty"`
 }
 
 // SuspendAction is a single field assignment applied during a suspend or resume operation.

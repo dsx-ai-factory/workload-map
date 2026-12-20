@@ -83,6 +83,23 @@ var _ = Describe("Suspend and Resume (integration)", func() {
 	})
 
 	Describe("Resume", func() {
+		DescribeTable("rejects resume for a suspend-only component without changing its state",
+			func(actions []v1alpha1.SuspendAction) {
+				karta.Spec.StructureDefinition.RootComponent.SuspendDefinition.ResumeActions = actions
+				accessor, component = sharedSetup(karta, pyflow, "pyflow")
+				Expect(component.Suspend(ctx)).To(Succeed())
+				before, err := accessor.GetObject()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(component.Resume(ctx)).To(MatchError(resource.ErrResumeNotSupported))
+				after, err := accessor.GetObject()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after).To(Equal(before))
+				Expect(after["spec"]).To(HaveKeyWithValue("suspend", true))
+			},
+			Entry("omitted", nil),
+			Entry("empty", []v1alpha1.SuspendAction{}),
+		)
+
 		It("should set .spec.suspend = false on the underlying object", func() {
 			Expect(component.Suspend(ctx)).To(Succeed())
 			Expect(component.Resume(ctx)).To(Succeed())

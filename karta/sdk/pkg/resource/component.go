@@ -307,7 +307,8 @@ func (c *Component) GetExtractedInstances(ctx context.Context) (map[string]Extra
 	return result, nil
 }
 
-// HasSuspendDefinition returns true if this component supports native suspend/resume
+// HasSuspendDefinition returns true if this component has a suspend definition.
+// Resume is supported only when that definition has resume actions.
 func (c *Component) HasSuspendDefinition() bool {
 	return c.definition.SuspendDefinition != nil
 }
@@ -325,7 +326,8 @@ func (c *Component) Suspend(ctx context.Context) error {
 }
 
 // Resume applies the component's ResumeActions in sequence against the manifest.
-// It is a no-op if the component has no SuspendDefinition.
+// It is a no-op if the component has no SuspendDefinition, and returns ErrResumeNotSupported
+// if the definition has no resume actions.
 func (c *Component) Resume(ctx context.Context) error {
 	if err := c.accessor.ApplyResumeActions(ctx, c.definition); err != nil {
 		if isDefinitionNotFoundError(err) {

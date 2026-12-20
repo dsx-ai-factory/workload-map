@@ -6,6 +6,7 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ import (
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/jq/execution"
 )
+
+// ErrResumeNotSupported indicates that a component can be suspended but cannot be resumed.
+var ErrResumeNotSupported = errors.New("resume is not supported")
 
 // DefinitionNotFoundError represents an error when a requested definition is not found
 type DefinitionNotFoundError string
@@ -348,11 +352,16 @@ func (a *Accessor) ApplySuspendActions(ctx context.Context, definition v1alpha1.
 
 // ApplyResumeActions applies the component's ResumeActions in sequence against the manifest.
 // Each action's path is used as the JQ selector and its value is decoded from JSON and
-// assigned via Assign. Returns DefinitionNotFoundError if the component has no SuspendDefinition.
+// assigned via Assign. Returns DefinitionNotFoundError if the component has no SuspendDefinition,
+// or ErrResumeNotSupported if its ResumeActions are empty.
 func (a *Accessor) ApplyResumeActions(ctx context.Context, definition v1alpha1.ComponentDefinition) error {
 	if definition.SuspendDefinition == nil {
 		return DefinitionNotFoundError(fmt.Sprintf("component %s does not have suspendDefinition", definition.Name))
 	}
+	if len(definition.SuspendDefinition.ResumeActions) == 0 {
+		return fmt.Errorf("component %s: %w", definition.Name, ErrResumeNotSupported)
+	}
+
 	for i, action := range definition.SuspendDefinition.ResumeActions {
 		var value any
 		if err := json.Unmarshal([]byte(action.Value), &value); err != nil {

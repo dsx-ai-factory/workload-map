@@ -1972,6 +1972,27 @@ var _ = Describe("Accessor", func() {
 	})
 
 	Describe("ApplyResumeActions", func() {
+		DescribeTable("rejects resume without resume actions and preserves the suspended object",
+			func(actions []v1alpha1.SuspendAction) {
+				definition := types.ReactorKarta()
+				definition.Spec.StructureDefinition.RootComponent.SuspendDefinition = &v1alpha1.SuspendDefinition{
+					SuspendActions: []v1alpha1.SuspendAction{{Path: ".spec.suspend", Value: "true"}},
+					ResumeActions:  actions,
+				}
+				accessor, component := accessorForObject(definition, types.NewReactorObject(), "reactor")
+				Expect(accessor.ApplySuspendActions(ctx, component.definition)).To(Succeed())
+				before, err := accessor.GetObject()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(accessor.ApplyResumeActions(ctx, component.definition)).To(MatchError(ErrResumeNotSupported))
+				after, err := accessor.GetObject()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after).To(Equal(before))
+				Expect(after["spec"]).To(HaveKeyWithValue("suspend", true))
+			},
+			Entry("omitted", nil),
+			Entry("empty", []v1alpha1.SuspendAction{}),
+		)
+
 		It("should apply each resume action in sequence and mutate the object", func() {
 			reactorObject := types.NewReactorObject()
 			reactorKarta := types.ReactorKarta()

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: karta-pytorch-worker-images
+spec:
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kubeflow.org]
+        apiVersions: [v1]
+        resources: [pytorchjobs]
+        operations: [CREATE, UPDATE]
+  failurePolicy: Fail
+  validationActions: [Deny]
+  validations:
+    - expression: >-
+        karta.podTemplate(object, 'worker', '').spec.containers.all(c, c.image.startsWith('ghcr.io/example/'))
+      message: Worker images must come from ghcr.io/example/.

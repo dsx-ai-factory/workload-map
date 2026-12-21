@@ -108,6 +108,10 @@ status, _ := rootComponent.GetStatus(ctx)
 
 For the module path change and the import paths, refer to [Installation](docs/getting-started/installation.md#install-the-go-library). To write code against the library, refer to [Use the Go Library](docs/building-on-workload-map/build-a-controller/use-the-go-library.md).
 
+### Check worker images with Kyverno
+
+Run `make kyverno-cel-image` to build the experimental [Karta CEL provider](karta/sdk/examples/kyverno-cel/README.md). The example shows how a plugin-enabled Kyverno build loads the image's library and checks PyTorchJob workers at admission.
+
 ### Install the CLI
 
 Inspect workloads with `kli`. You need Homebrew or a release archive. Inspecting live workloads also needs a cluster and a `kubectl` context.

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 NVIDIA Corporation
+
+// The code that decides what a teardown deletes, run against a fake docker on
+// the PATH, so nothing real is touched.
+
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, test } from 'node:test';
+import { type FakeDocker, installFakeDocker } from '../utils/fake-docker.js';
+import { removeOwned, teardownDocker } from './docker.js';
+
+const RUN = 'run1';
+
+// Answers inspect with the label the state gives an ID, lists by the state, and
+// logs every call.
+const SCRIPT = `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_DOCKER_LOG, args.join(' ') + '\\n');
+const state = JSON.parse(readFileSync(process.env.FAKE_DOCKER_STATE, 'utf8'));
+if (args.includes('inspect')) {
+  const id = args[args.length - 1];
+  if (!(id in state.labels)) { process.exit(1); }
+  console.log(state.labels[id]);
+} else if (args.includes('--filter')) {
+  const kind = args[0] === 'ps' ? 'container' : args[0] === 'images' ? 'image' : 'network';
+  console.log((state.listed[kind] || []).join('\\n'));
+}
+`;
+
+let docker: FakeDocker;
+
+function fake(labels: Record<string, string>, listed: Record<string, string[]> = {}): void {
+  docker.setState({ labels, listed });
+}
+
+function removals(): string[] {
+  return docker.calls().filter(call => /^(rm|rmi|network rm) /.test(call));
+}
+
+before(() => {
+  docker = installFakeDocker(SCRIPT);
+});
+
+after(() => docker.restore());
+
+beforeEach(() => fake({}));
+
+test('an object with this run label is removed', async () => {
+  fake({ c1: RUN });
+  assert.equal(await removeOwned('container', 'c1', RUN), true);
+  assert.deepEqual(removals(), ['rm --force --volumes c1']);
+});
+
+test('an object of another run, or one that is gone, is left alone', async () => {
+  fake({ c1: 'other' });
+  assert.equal(await removeOwned('container', 'c1', RUN), false);
+  assert.equal(await removeOwned('container', 'gone', RUN), false);
+  assert.deepEqual(removals(), []);
+});
+
+test('a teardown removes labeled objects it never recorded, containers first', async () => {
+  fake(
+    { c1: RUN, c2: RUN, i1: RUN, n1: RUN, c3: 'other' },
+    { container: ['c2'], image: ['i1'], network: ['n1'] }
+  );
+  const failures = await teardownDocker(RUN, [
+    { kind: 'container', name: 'a', state: 'created', id: 'c1', startedAt: '' },
+    { kind: 'container', name: 'b', state: 'created', id: 'c3', startedAt: '' },
+  ]);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(removals(), [
+    'rm --force --volumes c1',
+    'rm --force --volumes c2',
+    'rmi --force i1',
+    'network rm n1',
+  ]);
+});

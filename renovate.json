@@ -80,9 +80,30 @@
       ],
       "depNameTemplate": "go",
       "datasourceTemplate": "golang-version"
+    },
+    {
+      "description": "Headlamp and Node images of the Headlamp plugin UI e2e tool, each pinned by version and digest in image-versions.yaml.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^headlamp-plugin/e2e/packages/shared/image-versions\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image: (?<depName>\\S+)\\s*\\n\\s*version: (?<currentValue>\\S+)\\s*\\n\\s*digest: (?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
+    {
+      "description": "Keep the Node image of the Headlamp plugin UI e2e stub on an even, long-term support line.",
+      "matchFileNames": [
+        "headlamp-plugin/e2e/packages/shared/image-versions.yaml"
+      ],
+      "matchDepNames": [
+        "docker.io/library/node"
+      ],
+      "allowedVersions": "/^\\d*[02468]\\./"
+    },
     {
       "description": "Keep Go toolchain patches available on main when a newer minor release also exists.",
       "matchBaseBranches": [
@@ -545,6 +566,13 @@
         "helm"
       ],
       "groupName": "build tools"
+    },
+    {
+      "description": "Headlamp and Node images of the Headlamp plugin UI e2e tool get their own pull request: a Headlamp release can change the UI the tests read.",
+      "matchFileNames": [
+        "headlamp-plugin/e2e/packages/shared/image-versions.yaml"
+      ],
+      "groupName": "headlamp plugin e2e images"
     }
   ]
 }

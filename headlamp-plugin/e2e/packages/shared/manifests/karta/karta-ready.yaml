@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# The Ready conditions of the Karta CRs of the karta cluster. No operator runs,
+# so nothing else would ever set one. Each document carries only a name and a
+# status: the CR itself comes from docs/catalog, and the tool sets
+# observedGeneration to the generation of the CR when it applies the status.
+# The RayCluster definition has no document, so it gets no condition and shows
+# Unknown with the operator hint.
+apiVersion: run.ai/v1alpha1
+kind: Karta
+metadata:
+  name: jobset-x-k8s-io-jobset-v1alpha2
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Ready
+      message: The definition is valid
+      lastTransitionTime: "2026-01-01T00:00:00Z"
+---
+apiVersion: run.ai/v1alpha1
+kind: Karta
+metadata:
+  name: leaderworkerset-x-k8s-io-leaderworkerset-v1
+status:
+  conditions:
+    - type: Ready
+      status: "False"
+      reason: InvalidSpec
+      message: the definition does not compile
+      lastTransitionTime: "2026-01-01T00:00:00Z"

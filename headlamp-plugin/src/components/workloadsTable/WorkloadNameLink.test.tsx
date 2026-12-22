@@ -78,7 +78,7 @@ describe('WorkloadNameLink', () => {
     const link = screen.getByRole('link', { name: 'bert' });
 
     expect(link.getAttribute('href')).toBe(
-      '/c/prod/karta-workload/kubeflow.org/v1/PyTorchJob/ml/bert'
+      '/c/prod/workload-map-workload/kubeflow.org/v1/PyTorchJob/ml/bert'
     );
     fireEvent.click(link);
     expect(launch).not.toHaveBeenCalled();
@@ -104,7 +104,7 @@ describe('WorkloadNameLink', () => {
     render(<WorkloadNameLink workload={workload} />);
 
     expect(screen.getByRole('link', { name: 'bert' }).getAttribute('href')).toBe(
-      '/c/prod/karta-workload/kubeflow.org/v1/PyTorchJob/ml/bert'
+      '/c/prod/workload-map-workload/kubeflow.org/v1/PyTorchJob/ml/bert'
     );
   });
 

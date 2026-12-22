@@ -4,6 +4,7 @@
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { gvkKey } from '../../../k8s/gvkKey';
+import { readyCondition } from '../../../status/readyCondition';
 import { useKartaDefinitions } from '../../useKartaDefinitions/useKartaDefinitions';
 import { groupVersionOf, servedKindKey, useServedKinds } from '../../useServedKinds/useServedKinds';
 import { KindFetcher } from '../KindFetcher/KindFetcher';
@@ -21,6 +22,11 @@ export interface ClusterState {
   expectedKinds: string[];
   // Definition name to the reason its group could not be asked about.
   discoveryFailures: Record<string, Error>;
+  // Kind key to the reason its cluster Karta reports not Ready, empty when the
+  // operator gave none. Absent for a catalog definition and wherever no
+  // operator has reported: it only helps tell an operator problem from a
+  // listing failure, never required.
+  notReadyByKind?: Record<string, string>;
 }
 
 export interface ClusterFetcherProps {
@@ -126,8 +132,21 @@ export function ClusterFetcher({
   // Keys contain commas, so they are joined by something that cannot occur.
   const expectedKey = [...expectedKinds].sort().join('\n');
   const failuresKey = Object.keys(discoveryFailures).sort().join('\n');
-  const latest = useRef({ expectedKinds, discoveryFailures });
-  latest.current = { expectedKinds, discoveryFailures };
+  const notReadyByKind: Record<string, string> = {};
+  for (const definition of definitions) {
+    if (definition.origin === 'cluster') {
+      const ready = readyCondition(definition.karta);
+      if (ready.state === 'not-ready') {
+        notReadyByKind[gvkKey(definition.rootKind)] = ready.reason ?? '';
+      }
+    }
+  }
+  const notReadyKey = Object.entries(notReadyByKind)
+    .map(([key, reason]) => `${key}=${reason}`)
+    .sort()
+    .join('\n');
+  const latest = useRef({ expectedKinds, discoveryFailures, notReadyByKind });
+  latest.current = { expectedKinds, discoveryFailures, notReadyByKind };
 
   const loading = definitionsLoading || discoveryLoading;
   // Failing to read the cluster's Karta CRs is not fatal while the catalog
@@ -144,8 +163,9 @@ export function ClusterFetcher({
       warning,
       expectedKinds: latest.current.expectedKinds,
       discoveryFailures: latest.current.discoveryFailures,
+      notReadyByKind: latest.current.notReadyByKind,
     });
-  }, [cluster, loading, error, warning, expectedKey, failuresKey, onState]);
+  }, [cluster, loading, error, warning, expectedKey, failuresKey, notReadyKey, onState]);
 
   // Tagging with the cluster here keeps KindFetcher unaware of it, and the
   // callbacks stable so its effect does not re-run every render.

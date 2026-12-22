@@ -235,6 +235,96 @@ describe('ClusterFetcher', () => {
     );
   });
 
+  function notReadyCluster(reason: string) {
+    const cluster = definition('RayJob', 'ray.io', 'v1');
+    cluster.origin = 'cluster';
+    cluster.karta.status = {
+      conditions: [{ type: 'Ready', status: 'False', reason }],
+    } as any;
+    return cluster;
+  }
+
+  const notReady = (reason?: string) =>
+    ({ conditions: [{ type: 'Ready', status: 'False', ...(reason ? { reason } : {}) }] } as any);
+
+  it('reports the not-ready reason of a cluster definition', async () => {
+    givenDefinitions([notReadyCluster('InvalidSpec')]);
+    givenDiscovery(deploymentServed);
+
+    const states = renderCluster();
+
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states.slice(-1)[0]?.notReadyByKind).toEqual({
+      'ray.io/v1, Kind=RayJob': 'InvalidSpec',
+    });
+  });
+
+  // A built-in definition has no cluster resource for an operator to report on.
+  it('does not flag a catalog definition even when it carries a False Ready condition', async () => {
+    const catalog = definition('Deployment', 'apps', 'v1');
+    catalog.karta.status = notReady('X');
+    givenDefinitions([catalog]);
+    givenDiscovery(deploymentServed);
+
+    const states = renderCluster();
+
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states.slice(-1)[0]?.notReadyByKind).toEqual({});
+  });
+
+  it('reports an empty reason when the operator gave none', async () => {
+    const cluster = definition('RayJob', 'ray.io', 'v1');
+    cluster.origin = 'cluster';
+    cluster.karta.status = notReady();
+    givenDefinitions([cluster]);
+    givenDiscovery(deploymentServed);
+
+    const states = renderCluster();
+
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states.slice(-1)[0]?.notReadyByKind).toEqual({ 'ray.io/v1, Kind=RayJob': '' });
+  });
+
+  it('reports a ready cluster definition as not flagged', async () => {
+    const cluster = definition('RayJob', 'ray.io', 'v1');
+    cluster.origin = 'cluster';
+    cluster.karta.status = { conditions: [{ type: 'Ready', status: 'True' }] } as any;
+    givenDefinitions([cluster]);
+    givenDiscovery(deploymentServed);
+
+    const states = renderCluster();
+
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states.slice(-1)[0]?.notReadyByKind).toEqual({});
+  });
+
+  // The callback is stable across both renders, as useWorkloadRows passes it,
+  // so only the changed verdict can trigger the second report.
+  it('reports again when a definition turns not Ready', async () => {
+    const ready = definition('RayJob', 'ray.io', 'v1');
+    ready.origin = 'cluster';
+    ready.karta.status = { conditions: [{ type: 'Ready', status: 'True' }] } as any;
+    givenDefinitions([ready]);
+    givenDiscovery(deploymentServed);
+    const states: ClusterState[] = [];
+    const onState = (_cluster: string, state: ClusterState) => states.push(state);
+    const element = () => (
+      <ClusterFetcher cluster="cluster-a" onRows={vi.fn()} onError={vi.fn()} onState={onState} />
+    );
+    const { rerender } = render(element());
+    await waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states.slice(-1)[0]?.notReadyByKind).toEqual({});
+
+    givenDefinitions([notReadyCluster('InvalidSpec')]);
+    rerender(element());
+
+    await waitFor(() =>
+      expect(states.slice(-1)[0]?.notReadyByKind).toEqual({
+        'ray.io/v1, Kind=RayJob': 'InvalidSpec',
+      })
+    );
+  });
+
   it('reports a kind whose group never answered rather than omitting it', async () => {
     givenDefinitions([definition('RayJob', 'ray.io', 'v1')]);
     givenDiscovery(new Map(), { failedGroupVersions: new Set(['ray.io/v1']) });

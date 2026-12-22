@@ -923,7 +923,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_REPORT_DIR),-args $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows -args -ginkgo.fail-on-empty $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)")
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)

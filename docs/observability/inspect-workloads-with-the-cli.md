@@ -23,7 +23,7 @@ The `kli` CLI shows which workloads run in a cluster and how each one is structu
 The `kli definitions` and `kli validate` commands, and `kli describe -f`, do not need a cluster. Without a reachable cluster, they use the built-in catalog only.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` is available in CLI builds after v0.4.1.
 </Note>
 
 ## Connect to a Cluster
@@ -35,6 +35,14 @@ kli get jobsets --context <context> -n <namespace>
 ```
 
 If the Karta Operator is not installed, the commands print the warning `the kartas.run.ai CRD is not installed; showing built-in definitions only`. It means that the cluster has no custom definitions, and you can ignore it.
+
+To limit how long a read can spend on Kubernetes requests, set `--timeout` on `get`, `describe`, or `definitions`. For example, the following command allows 10 seconds for discovery and all the reads across workload types combined.
+
+```bash
+kli get --all-types --timeout=10s
+```
+
+Use `--request-timeout` to limit each request separately. For details, refer to [Read Timeout](../reference/cli-command-reference.md#read-timeout).
 
 ## List Workloads
 
@@ -55,11 +63,11 @@ The following options narrow or extend the list:
 
 | Option | What it does | Example |
 | --- | --- | --- |
-| `--all-types` | Lists the top-level workloads of every type that a definition covers, with a `TYPE` column. | `kli get --all-types --phase Running` |
+| `--all-types` | Lists the top-level workloads of every type that a definition covers. The table output has a `TYPE` column. | `kli get --all-types --phase Running` |
 | `--phase` | Keeps only the workloads in a phase. Repeat the option for more than one phase. | `kli get jobset --phase Degraded --phase Failed` |
 | `-l`, `--selector` | Keeps only the workloads that match a label selector on the workload. | `kli get jobset -l team=nlp` |
 | `-o wide` | Adds an `ORIGIN` column that shows where the definition came from, the catalog or the cluster. | `kli get jobset -o wide` |
-| `--no-headers` | Omits the header row of the table. It has no effect on JSON or YAML output. | `kli get jobset --no-headers` |
+| `--no-headers` | Omits the header row of table and wide output. It has no effect on other formats. | `kli get jobset --no-headers` |
 
 The phase is one of `Undefined`, `Initializing`, `Running`, `Completed`, `Failed`, `Degraded`, `Suspending`, `Suspended`, and `Resuming`.
 
@@ -143,7 +151,7 @@ The following options narrow the list or change what it shows:
 | `--component-limit <n>` | Lists at most `n` child components for each definition. The default is 3. Use `0` to list all of them. | `kli definitions --component-limit 0` |
 | `-o wide` | Adds an `APIVERSION` column. | `kli definitions -o wide` |
 | `-o yaml` or `-o json` | Prints the definitions themselves, under an `items` key. | `kli definitions -o yaml` |
-| `--no-headers` | Omits the header row of the table. It has no effect on JSON or YAML output. | `kli definitions --no-headers` |
+| `--no-headers` | Omits the header row of table and wide output. It has no effect on other formats. | `kli definitions --no-headers` |
 
 When you name a definition, the YAML and JSON output contains that definition alone, so you can apply it or validate it as it is. For example, the following command validates a catalog definition:
 
@@ -174,11 +182,11 @@ The `-o` or `--output` option sets the output format. Each command accepts the f
 
 | Command | Formats |
 | --- | --- |
-| `kli get` | `table`, `wide`, `json`, `yaml` |
+| `kli get` | `table`, `wide`, `name`, `json`, `yaml` |
 | `kli describe` | `table`, `json`, `yaml` |
 | `kli definitions` | `table`, `wide`, `json`, `yaml` |
 
-Use `json` or `yaml` when a script or another tool reads the output.
+Use `json` or `yaml` when a script or another tool reads the output. Use `name` with `kli get` to print one `TYPE/NAME` line per workload, which `kli get` and `kli describe` accept back.
 
 To change the default format, set `output` in a config file, or set the `KARTA_OUTPUT` environment variable:
 

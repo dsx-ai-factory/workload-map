@@ -86,7 +86,7 @@ export function DefinitionsTable({
                 />
               ))}
               <DataTable
-                id="karta-definitions"
+                id="workload-map-definitions"
                 data={rows}
                 columns={columns}
                 getRowId={row => row.id}

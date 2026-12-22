@@ -3,7 +3,7 @@
 
 import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 
-const PLUGIN_NAME = 'karta';
+const PLUGIN_NAME = 'workload-map';
 const WASM_EXPORTS_TIMEOUT_MS = 3000;
 
 export interface Envelope {
@@ -18,6 +18,12 @@ export interface Envelope {
 export interface KartaWasm {
   /** Builds the workload tree. Returns a WorkloadTree, including the root status. */
   buildTree(definitionJSON: string, workloadJSON: string): Envelope;
+  /**
+   * Matches pods to the components and instances of a tree, using the pod
+   * selectors of the definition. Takes the definition, the WorkloadTree and a Pod[].
+   * Returns a PodAttribution.
+   */
+  attributePods(definitionJSON: string, treeJSON: string, podsJSON: string): Envelope;
   /** Returns the definitions built into the module, as Karta[]. */
   listCatalog(): Envelope;
 }

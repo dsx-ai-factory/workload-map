@@ -1,5 +1,5 @@
 {
-  "name": "karta",
+  "name": "workload-map",
   "version": "0.1.0",
   "description": "Headlamp plugin that visualizes Karta workload trees",
   "scripts": {
@@ -37,18 +37,20 @@
   },
   "overrides": {
     "typescript": "6.0.3",
-    "webpack-dev-middleware": "^8.8.0",
+    "webpack-dev-middleware": "^8.9.1",
     "vitest": "$vitest",
     "@vitest/mocker": "^5.1.2",
     "@vitest/coverage-istanbul": "^5.1.2",
     "yargs": "^18.2.1",
-    "tar": "^8.1.8",
+    "tar": "^8.1.10",
     "terser": "^5.51.4",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.13"
+      "minimatch": "^11.0.19"
     },
     "glob@10": "^15.0.0",
-    "i18next": "^26.7.2"
+    "i18next": "^26.7.2",
+    "vite": "^6.4.6",
+    "css-what": "^8.1.0"
   },
   "devDependencies": {
     "@kinvolk/headlamp-plugin": "^0.14.0",

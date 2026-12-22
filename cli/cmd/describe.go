@@ -183,9 +183,10 @@ func newDescribeCommand() *cobra.Command {
 		},
 	}
 
+	withReadTimeout(cmd)
 	// A single workload renders no extra columns, so wide is rejected at parse
 	// time rather than silently treated as the table.
-	output = withOutput(cmd, cmd.Flags(), false)
+	output = withOutput(cmd, cmd.Flags())
 	// Zero is the default rather than ShowAllPods: both mean no limit, and only
 	// zero keeps pflag from advertising a value the flag then rejects.
 	cmd.Flags().IntVar(&opts.podLimit, flagPodLimit, 0, usagePodLimit)
@@ -227,14 +228,20 @@ func resolveView(
 	if opts.file != "" {
 		return describeManifest(ctx, cmd, opts)
 	}
-	return describeLive(ctx, cmd, opts)
+	ctx, cancel := readContext(cmd)
+	defer cancel()
+	view, warnings, err := describeLive(ctx, cmd, opts)
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, nil, cause
+	}
+	return view, warnings, err
 }
 
 // describeLive reads the named workload and its pods from the cluster.
 func describeLive(
 	ctx context.Context, cmd *cobra.Command, opts *describeOptions,
 ) (*workload.DescribeView, []string, error) {
-	look, warnings, err := resolveLookup(cmd, &opts.getOptions)
+	look, warnings, err := resolveLookup(ctx, cmd, &opts.getOptions)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -273,15 +280,11 @@ func describeManifest(
 		return nil, nil, err
 	}
 
-	var resolver *definitions.Resolver
-	var warnings []string
-	if opts.catalogOnly {
-		resolver = definitions.LoadCatalog(isExperimentalEnabled(cmd))
-	} else {
-		var loadWarnings []definitions.Warning
-		resolver, loadWarnings = loadDefinitionsForCommand(cmd, clusterAccess())
-		warnings = warningMessages(loadWarnings)
+	resolver, loadWarnings, err := readDefinitions(cmd, opts.catalogOnly, clusterAccess)
+	if err != nil {
+		return nil, nil, err
 	}
+	warnings := warningMessages(loadWarnings)
 
 	gvk := obj.GroupVersionKind()
 	if gvk.Kind == "" || gvk.Version == "" {
@@ -448,7 +451,7 @@ func getOne(
 ) (*unstructured.Unstructured, error) {
 	gvk := catalog.RootKey(target.Karta)
 
-	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	mapping, err := meta.ToRESTMapperWithContext(mapper).RESTMappingWithContext(ctx, gvk.GroupKind(), gvk.Version)
 	switch {
 	case err == nil:
 	case meta.IsNoMatchError(err):

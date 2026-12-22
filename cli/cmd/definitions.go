@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -143,14 +144,11 @@ func newDefinitionsCommand(rcg genericclioptions.RESTClientGetter) *cobra.Comman
 			return err
 		},
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			var (
-				resolver *definitions.Resolver
-				warnings []definitions.Warning
-			)
-			if catalogOnly {
-				resolver = definitions.LoadCatalog(isExperimentalEnabled(cmd))
-			} else {
-				resolver, warnings = loadDefinitionsForCommand(cmd, rcg)
+			resolver, warnings, err := readDefinitions(cmd, catalogOnly, func() genericclioptions.RESTClientGetter {
+				return rcg
+			})
+			if err != nil {
+				return err
 			}
 			// Warnings go out last, after the table and before main reports any
 			// error, so a long table cannot scroll them out of view.
@@ -196,12 +194,13 @@ func newDefinitionsCommand(rcg genericclioptions.RESTClientGetter) *cobra.Comman
 		},
 	}
 
-	output = withOutput(cmd, cmd.Flags(), true)
+	output = withOutput(cmd, cmd.Flags(), generator.OutputWide)
 	cmd.Flags().StringVar(&group, flagGroup, "", usageGroup)
 	cmd.Flags().StringVar(&kind, flagKind, "", usageKind)
 	cmd.Flags().StringVar(&version, flagVersion, "", usageVersion)
 	cmd.Flags().IntVar(&componentLimit, flagComponentLimit, defaultComponentLimit, usageDefinitionsComponentLimit)
 	cmd.Flags().BoolVar(&catalogOnly, flagCatalogOnly, false, usageCatalogOnly)
+	withReadTimeout(cmd)
 	withNoHeaders(cmd.Flags(), &noHeaders)
 	for _, flag := range []string{flagGroup, flagKind, flagVersion} {
 		cobra.CheckErr(cmd.RegisterFlagCompletionFunc(flag,
@@ -215,6 +214,21 @@ func newDefinitionsCommand(rcg genericclioptions.RESTClientGetter) *cobra.Comman
 
 func loadDefinitionsForCommand(cmd *cobra.Command, access genericclioptions.RESTClientGetter) (*definitions.Resolver, []definitions.Warning) {
 	return loadDefinitions(cmd.Context(), access, isExperimentalEnabled(cmd))
+}
+
+// readDefinitions is for commands whose only cluster read is the definitions
+// lookup. Live workloads share their timer with subsequent reads instead.
+func readDefinitions(
+	cmd *cobra.Command, catalogOnly bool, access func() genericclioptions.RESTClientGetter,
+) (*definitions.Resolver, []definitions.Warning, error) {
+	if catalogOnly {
+		return definitions.LoadCatalog(isExperimentalEnabled(cmd)), nil, nil
+	}
+	ctx, cancel := readContext(cmd)
+	defer cancel()
+	resolver, warnings := loadDefinitions(ctx, access(), isExperimentalEnabled(cmd))
+	// A command deadline must not turn into a successful catalog fallback.
+	return resolver, warnings, context.Cause(ctx)
 }
 
 // definitionFilterFrom rejects a combination that addresses nothing: a kind

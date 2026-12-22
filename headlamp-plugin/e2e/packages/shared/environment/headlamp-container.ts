@@ -86,11 +86,15 @@ export async function waitForHeadlamp(
       runSignal()
     );
   } catch (error) {
-    const logs = await run('docker', ['logs', '--tail', '30', container], { allowFailure: true });
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n` +
-        (logs.stdout + logs.stderr).trim()
+    // The logs only help explain the failure: when they cannot be read, for
+    // example after an interrupt, the readiness error is kept as it is.
+    const logs = await run('docker', ['logs', '--tail', '30', container], {
+      allowFailure: true,
+    }).then(
+      ({ stdout, stderr }) => `\n${(stdout + stderr).trim()}`,
+      () => ''
     );
+    throw new Error(`${error instanceof Error ? error.message : String(error)}${logs}`);
   }
 }
 

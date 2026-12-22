@@ -77,6 +77,8 @@ export function logToFile(path: string, title: string): void {
   if (fileTransport) {
     logger.remove(fileTransport);
   }
+  partial.stdout = '';
+  partial.stderr = '';
   fileTransport = new SyncFileTransport(path);
   fileTransport.format = formats.timestamp();
   logger.add(fileTransport);
@@ -96,13 +98,23 @@ export const log = {
     logger.log('error', format(...args));
   },
   // The output of a child process streamed to the terminal, such as kind's.
-  output(stream: 'stdout' | 'stderr', chunk: string | Buffer): void {
+  output(stream: 'stdout' | 'stderr', chunk: string): void {
     process[stream].write(chunk);
-    const text = partial[stream] + String(chunk);
+    const text = partial[stream] + chunk;
     const end = text.lastIndexOf('\n');
     partial[stream] = text.slice(end + 1);
     if (end >= 0) {
       logger.log('output', text.slice(0, end));
+    }
+  },
+  // Writes what a child left after its last newline, so it is not lost and
+  // the next child's output does not join it.
+  endOutput(): void {
+    for (const stream of ['stdout', 'stderr'] as const) {
+      if (partial[stream]) {
+        logger.log('output', partial[stream]);
+        partial[stream] = '';
+      }
     }
   },
 };

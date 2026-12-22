@@ -107,6 +107,12 @@ export async function runContainer(spec: ContainerSpec): Promise<{ id: string; p
   return { id, port: await publishedPort(spec.name, containerPort) };
 }
 
+// Docker's answer to an inspect of an object that does not exist.
+const NOT_FOUND = /no such|not found/i;
+
+// The run label of an object, or undefined when the object is gone. Any other
+// failed inspect throws: it proves neither that the object is gone nor that it
+// belongs to another run.
 async function runLabelOf(kind: DockerKind, id: string): Promise<string | undefined> {
   const labels = kind === 'network' ? '.Labels' : '.Config.Labels';
   const result = await run(
@@ -114,7 +120,13 @@ async function runLabelOf(kind: DockerKind, id: string): Promise<string | undefi
     [kind, 'inspect', '--format', `{{index ${labels} "${RUN_LABEL}"}}`, id],
     { allowFailure: true }
   );
-  return result.code === 0 ? result.stdout.trim() : undefined;
+  if (result.code === 0) {
+    return result.stdout.trim();
+  }
+  if (NOT_FOUND.test(result.stderr)) {
+    return undefined;
+  }
+  throw new Error(`could not read the labels of ${kind} ${id}: ${result.stderr.trim()}`);
 }
 
 // The objects that carry the run label, whether or not their ID was recorded:
@@ -146,43 +158,64 @@ export async function removeOwned(kind: DockerKind, id: string, runId: string): 
   return true;
 }
 
-// Deletes the docker objects the run recorded and every one that carries its
-// label: containers first, then images, then networks. Returns what failed.
 // A container's own output, such as the stub's or Headlamp's, is gone once the
 // container is removed, so teardown saves it next to the command logs. The run
 // ID is left out of the file name, so the next run replaces the file.
-async function saveContainerLogs(runId: string, resources: Resource[]): Promise<void> {
-  for (const resource of resources) {
-    if (resource.kind !== 'container' || !resource.id) {
-      continue;
-    }
-    const { stdout, stderr, code } = await run('docker', ['logs', resource.id], {
-      allowFailure: true,
-    });
-    if (code !== 0) {
-      continue;
-    }
-    const name = resource.name.replace(new RegExp(`-${runId}$`), '');
-    mkdirSync(logsDir(), { recursive: true });
-    writeFileSync(resolve(logsDir(), `${name}-container.log`), stdout + stderr);
-    log.info(`Saved the ${name} container log`);
+async function saveContainerLog(id: string, runId: string): Promise<void> {
+  const inspect = await run('docker', ['container', 'inspect', '--format', '{{.Name}}', id], {
+    allowFailure: true,
+  });
+  const logs = await run('docker', ['logs', id], { allowFailure: true });
+  if (inspect.code !== 0 || logs.code !== 0) {
+    return;
   }
+  const name = inspect.stdout
+    .trim()
+    .replace(/^\//, '')
+    .replace(new RegExp(`-${runId}$`), '');
+  mkdirSync(logsDir(), { recursive: true });
+  writeFileSync(resolve(logsDir(), `${name}-container.log`), logs.stdout + logs.stderr);
+  log.info(`Saved the ${name} container log`);
 }
 
+// The objects of one kind the run recorded, and every one that carries its
+// label.
+async function candidates(
+  kind: DockerKind,
+  runId: string,
+  resources: Resource[]
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const resource of resources) {
+    if (resource.kind === kind && resource.id) {
+      ids.add(resource.id);
+    }
+  }
+  for (const id of await listByRunLabel(kind, runId)) {
+    ids.add(id);
+  }
+  return ids;
+}
+
+// Deletes the docker objects the run recorded and every one that carries its
+// label: containers first, then images, then networks. Saves the log of each
+// container this run owns before removing it. Returns what failed.
 export async function teardownDocker(runId: string, resources: Resource[]): Promise<string[]> {
-  await saveContainerLogs(runId, resources).catch(error =>
-    log.warn(`Could not save the container logs: ${String(error)}`)
-  );
   const failures: string[] = [];
   for (const kind of ['container', 'image', 'network'] as const) {
-    const ids = new Set<string>();
-    for (const resource of resources) {
-      if (resource.kind === kind && resource.id) {
-        ids.add(resource.id);
+    const ids = await candidates(kind, runId, resources);
+    if (kind === 'container') {
+      for (const id of ids) {
+        const owned = await runLabelOf(kind, id).then(
+          label => label === runId,
+          () => false
+        );
+        if (owned) {
+          await saveContainerLog(id, runId).catch(error =>
+            log.warn(`Could not save the log of container ${id}: ${String(error)}`)
+          );
+        }
       }
-    }
-    for (const id of await listByRunLabel(kind, runId)) {
-      ids.add(id);
     }
     for (const id of ids) {
       try {

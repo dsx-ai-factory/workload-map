@@ -28,6 +28,14 @@ test('a state file that cannot be read is named, not ignored', () => {
   store.create();
   writeFileSync(store.statePath, '{');
   assert.throws(() => store.open(), /cannot be read/);
+  // Valid JSON of the wrong shape is refused the same way, and the file stays.
+  for (const content of ['null', '[]', '{"runId":"r1"}', '{"runId":"r1","resources":[{}]}']) {
+    writeFileSync(store.statePath, content);
+    assert.throws(() => store.open(), /cannot be read \(Error: it is not a run state\)/);
+    assert.equal(existsSync(store.statePath), true);
+  }
+  writeFileSync(store.statePath, '{"runId":"r1","resources":[]}');
+  assert.equal(store.open()?.runId, 'r1');
 });
 
 test('a teardown that left something keeps the state file', () => {

@@ -9,6 +9,15 @@ export type Row = Record<string, string>;
 
 const MAX_TRY_AGAIN = 3;
 
+// The range label of the pager, such as "1-15 of 200". Material React Table
+// formats the numbers for the locale, so "991-1,005 of 1,020" matches too.
+const PAGER = /^[\d,.\s]+[-\u2013][\d,.\s]+ of [\d,.\s]+$/;
+
+// The messages the plugin's tables show in place of a table when a load
+// succeeds with no rows.
+const EMPTY =
+  /^(No workloads found\.|No workloads to show: .*|No definitions found\.|Select a cluster to list definitions\.)$/;
+
 // A Headlamp table, read the way a user sees it.
 export class Table {
   constructor(readonly page: Page) {}
@@ -64,17 +73,24 @@ export class Table {
   }
 
   private async pagerText(): Promise<string> {
-    const pager = await this.page
-      .locator('main')
-      .getByText(/\d+-\d+ of \d+/)
-      .allInnerTexts();
+    const pager = await this.page.locator('main').getByText(PAGER).allInnerTexts();
     return pager[0] ?? '';
+  }
+
+  // Whether the table loaded with no rows: Headlamp then shows a message in
+  // place of the table.
+  async isEmpty(): Promise<boolean> {
+    return (await this.page.locator('main').getByText(EMPTY).count()) > 0;
   }
 
   // The table shows 15 rows at a time, so a read walks every page from the first
   // one and returns one object per row, keyed by the column header.
   async read(): Promise<Row[]> {
     return step('read the table', async () => {
+      if ((await this.page.locator('main table').count()) === 0 && (await this.isEmpty())) {
+        note('no rows: the table shows its empty message');
+        return [];
+      }
       const headers = await this.headers();
       await this.firstPage();
       const all: Row[] = [];
@@ -163,13 +179,14 @@ export class Table {
         await this.pressTryAgain();
         const loading = await this.isLoading();
         const table = await this.page.locator('main table').count();
-        const seen = `loading: ${loading}, tables: ${table}`;
+        const empty = await this.isEmpty();
+        const seen = `loading: ${loading}, tables: ${table}, empty: ${empty}`;
         // Only changes, so a long wait stays short in the log.
         if (seen !== last) {
           note(seen);
           last = seen;
         }
-        return !loading && table > 0 ? undefined : seen;
+        return !loading && (table > 0 || empty) ? undefined : seen;
       });
     });
   }
@@ -191,17 +208,23 @@ export class Table {
     });
   }
 
-  // Done when the pager shows another total, so a read that follows never pages
-  // through the rows from before the filter. Every filter the tests choose
-  // removes rows.
+  // The pager range and the number of rows shown. A filter that removes rows
+  // changes the pager of a paged table, and the row count of a table too small
+  // to have a pager.
+  private async shown(): Promise<string> {
+    return `pager: ${(await this.pagerText()) || '(none)'}, rows shown: ${await this.rows.count()}`;
+  }
+
+  // Done when the rows shown change, so a read that follows never sees the
+  // rows from before the filter. Every filter the tests choose removes rows.
   async chooseFilterOption(option: string): Promise<void> {
     await step(`choose the filter option ${option}`, async () => {
-      const before = await this.pagerText();
-      note(`pager before: ${before || '(none)'}`);
+      const before = await this.shown();
+      note(`before: ${before}`);
       await this.page.getByRole('option', { name: option, exact: true }).click();
       await this.page.keyboard.press('Escape');
-      await expect.poll(() => this.pagerText()).not.toBe(before);
-      note(`pager after: ${await this.pagerText()}`);
+      await expect.poll(() => this.shown()).not.toBe(before);
+      note(`after: ${await this.shown()}`);
     });
   }
 }

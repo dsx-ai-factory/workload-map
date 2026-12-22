@@ -5,14 +5,17 @@
 // the PATH, so nothing real is touched.
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { type FakeDocker, installFakeDocker } from '../utils/fake-docker.js';
 import { removeOwned, teardownDocker } from './docker.js';
 
 const RUN = 'run1';
 
-// Answers inspect with the label the state gives an ID, lists by the state, and
-// logs every call.
+// Answers inspect with the label the state gives an ID (or the name, for the
+// name format), fails the inspect of an ID listed as broken, lists by the state,
+// and logs every call.
 const SCRIPT = `#!/usr/bin/env node
 const { appendFileSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
@@ -20,8 +23,17 @@ appendFileSync(process.env.FAKE_DOCKER_LOG, args.join(' ') + '\\n');
 const state = JSON.parse(readFileSync(process.env.FAKE_DOCKER_STATE, 'utf8'));
 if (args.includes('inspect')) {
   const id = args[args.length - 1];
-  if (!(id in state.labels)) { process.exit(1); }
-  console.log(state.labels[id]);
+  if ((state.broken || []).includes(id)) {
+    console.error('Error response from daemon: permission denied');
+    process.exit(1);
+  }
+  if (!(id in state.labels)) {
+    console.error('Error: No such object: ' + id);
+    process.exit(1);
+  }
+  console.log(args.includes('{{.Name}}') ? '/' + id + '-' + 'run1' : state.labels[id]);
+} else if (args[0] === 'logs') {
+  console.log('log of ' + args[1]);
 } else if (args.includes('--filter')) {
   const kind = args[0] === 'ps' ? 'container' : args[0] === 'images' ? 'image' : 'network';
   console.log((state.listed[kind] || []).join('\\n'));
@@ -30,8 +42,12 @@ if (args.includes('inspect')) {
 
 let docker: FakeDocker;
 
-function fake(labels: Record<string, string>, listed: Record<string, string[]> = {}): void {
-  docker.setState({ labels, listed });
+function fake(
+  labels: Record<string, string>,
+  listed: Record<string, string[]> = {},
+  broken: string[] = []
+): void {
+  docker.setState({ labels, listed, broken });
 }
 
 function removals(): string[] {
@@ -75,4 +91,22 @@ test('a teardown removes labeled objects it never recorded, containers first', a
     'rmi --force i1',
     'network rm n1',
   ]);
+});
+
+test('an object whose labels cannot be read is a failure, not left as foreign', async () => {
+  fake({ c2: RUN }, { container: ['c1', 'c2'] }, ['c1']);
+  const failures = await teardownDocker(RUN, []);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /^container c1: .*permission denied/);
+  assert.deepEqual(removals(), ['rm --force --volumes c2']);
+});
+
+test('a teardown saves the log of a container it found only by its label', async () => {
+  fake({ c2: RUN, c3: 'other' }, { container: ['c2'] });
+  await teardownDocker(RUN, [
+    { kind: 'container', name: 'b', state: 'created', id: 'c3', startedAt: '' },
+  ]);
+  const logs = join(docker.dir, 'logs');
+  assert.equal(readFileSync(join(logs, 'c2-container.log'), 'utf8'), 'log of c2\n');
+  assert.equal(existsSync(join(logs, 'c3-container.log')), false);
 });

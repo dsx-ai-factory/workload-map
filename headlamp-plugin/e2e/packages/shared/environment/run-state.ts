@@ -35,6 +35,38 @@ export interface State {
   headlampPort?: number;
 }
 
+const KINDS: readonly string[] = ['cluster', 'container', 'image', 'network'];
+const STATES: readonly string[] = ['creating', 'created'];
+
+function isResource(value: unknown): value is Resource {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const r = value as Record<string, unknown>;
+  return (
+    KINDS.includes(r.kind as string) &&
+    typeof r.name === 'string' &&
+    STATES.includes(r.state as string) &&
+    typeof r.startedAt === 'string' &&
+    (r.id === undefined || typeof r.id === 'string')
+  );
+}
+
+// Checks the shape of a parsed state file, since a cast of JSON checks nothing.
+function isState(value: unknown): value is State {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const s = value as Record<string, unknown>;
+  return (
+    typeof s.runId === 'string' &&
+    s.runId !== '' &&
+    Array.isArray(s.resources) &&
+    s.resources.every(isResource) &&
+    (s.headlampPort === undefined || Number.isInteger(s.headlampPort))
+  );
+}
+
 export const RUN_LABEL = 'karta-e2e-run';
 
 // The label every docker object of the run carries, as key=value.
@@ -65,7 +97,11 @@ export class StateStore {
       return undefined;
     }
     try {
-      return new RunRecord(this, JSON.parse(readFileSync(this.statePath, 'utf8')) as State);
+      const parsed: unknown = JSON.parse(readFileSync(this.statePath, 'utf8'));
+      if (!isState(parsed)) {
+        throw new Error('it is not a run state');
+      }
+      return new RunRecord(this, parsed);
     } catch (error) {
       throw new Error(
         `${this.statePath} cannot be read (${String(error)}). ` +

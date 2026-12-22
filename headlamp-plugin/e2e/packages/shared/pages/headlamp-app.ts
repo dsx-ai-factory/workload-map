@@ -47,14 +47,15 @@ export class HeadlampApp {
   }
 
   // The Workload Details page of one workload, by the fields of its route. An
-  // empty API group is written as "_", as the plugin writes it.
+  // empty API group, and the empty namespace of a cluster-scoped workload, are
+  // written as "_", as the plugin writes them.
   async openWorkload(key: string, ref: WorkloadRef): Promise<void> {
     const segments = [
       this.clusterName(key),
       ref.group || '_',
       ref.version,
       ref.kind,
-      ref.namespace,
+      ref.namespace || '_',
       ref.name,
     ].map(encodeURIComponent);
     await step(`open Workload Details (${key}: ${ref.kind} ${ref.namespace}/${ref.name})`, () =>

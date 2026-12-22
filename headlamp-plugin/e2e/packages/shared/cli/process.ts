@@ -81,11 +81,14 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
     running.add(child);
     let stdout = '';
     let stderr = '';
-    child.stdout?.on('data', chunk => {
+    // Decodes across chunks, so a character split between two chunks stays whole.
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
       stdout += chunk;
       if (options.inherit) log.output('stdout', chunk);
     });
-    child.stderr?.on('data', chunk => {
+    child.stderr?.on('data', (chunk: string) => {
       stderr += chunk;
       if (options.inherit) log.output('stderr', chunk);
     });
@@ -95,6 +98,7 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
     child.stdin?.on('error', () => {});
     child.on('close', code => {
       running.delete(child);
+      if (options.inherit) log.endOutput();
       const result = { stdout, stderr, code: code ?? 1 };
       if (result.code !== 0 && !options.allowFailure) {
         reject(

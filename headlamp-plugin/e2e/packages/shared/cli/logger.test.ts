@@ -37,6 +37,10 @@ test('each message and each line of child output gets its own line, with its lev
     'OUTPUT Creating cluster',
     'OUTPUT Ready',
   ]);
+  // The end of the child writes the rest, and the next child starts a new line.
+  log.endOutput();
+  log.output('stdout', 'next\n');
+  assert.deepEqual(lines(path).slice(-2), ['OUTPUT half', 'OUTPUT next']);
 });
 
 test('a new run replaces the file of the last one', () => {

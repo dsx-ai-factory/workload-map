@@ -107,8 +107,11 @@ export async function runContainer(spec: ContainerSpec): Promise<{ id: string; p
   return { id, port: await publishedPort(spec.name, containerPort) };
 }
 
-// Docker's answer to an inspect of an object that does not exist.
-const NOT_FOUND = /no such|not found/i;
+// Docker's answers to an inspect of an object that does not exist. Other
+// errors, such as "connect: no such file or directory" when the daemon socket
+// is missing, are not matched.
+const NOT_FOUND =
+  /^(Error|Error response from daemon): (No such (container|image|network|object): |network \S+ not found)/m;
 
 // The run label of an object, or undefined when the object is gone. Any other
 // failed inspect throws: it proves neither that the object is gone nor that it

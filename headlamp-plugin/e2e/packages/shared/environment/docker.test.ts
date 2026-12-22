@@ -27,8 +27,12 @@ if (args.includes('inspect')) {
     console.error('Error response from daemon: permission denied');
     process.exit(1);
   }
+  if ((state.unreachable || []).includes(id)) {
+    console.error('Cannot connect to the Docker daemon: dial unix /var/run/docker.sock: connect: no such file or directory');
+    process.exit(1);
+  }
   if (!(id in state.labels)) {
-    console.error('Error: No such object: ' + id);
+    console.error('Error response from daemon: No such container: ' + id);
     process.exit(1);
   }
   console.log(args.includes('{{.Name}}') ? '/' + id + '-' + 'run1' : state.labels[id]);
@@ -45,9 +49,10 @@ let docker: FakeDocker;
 function fake(
   labels: Record<string, string>,
   listed: Record<string, string[]> = {},
-  broken: string[] = []
+  broken: string[] = [],
+  unreachable: string[] = []
 ): void {
-  docker.setState({ labels, listed, broken });
+  docker.setState({ labels, listed, broken, unreachable });
 }
 
 function removals(): string[] {
@@ -109,4 +114,11 @@ test('a teardown saves the log of a container it found only by its label', async
   const logs = join(docker.dir, 'logs');
   assert.equal(readFileSync(join(logs, 'c2-container.log'), 'utf8'), 'log of c2\n');
   assert.equal(existsSync(join(logs, 'c3-container.log')), false);
+});
+
+test('a daemon error that says "no such" is a failure, not a gone object', async () => {
+  fake({}, { container: ['c1'] }, [], ['c1']);
+  const failures = await teardownDocker(RUN, []);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /^container c1: .*connect: no such file or directory/);
 });

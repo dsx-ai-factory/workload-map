@@ -42,31 +42,9 @@ Each command also writes a log to `logs/`, with a time and a level on each line.
 
 Tracing is off by default. It slows every test, and on a busy host it can stall the test's teardown. To record a full trace for one run, add `--trace on` to the flow's test command, then open `trace.zip` from the test's results with `npx playwright show-trace`.
 
-## Commands of a Flow
-
-Each flow package has the same three commands, run as `npm -w <flow package> run <command>`:
-
-- `up` builds the plugin, creates the environment, and writes the Headlamp address to the flow's `.artifacts/env.json`.
-- `reload` rebuilds the plugin and replaces only the Headlamp container, so the address does not change.
-- `down` removes what `up` created.
-
-Options:
-
-- `--skip-build` reuses `headlamp-plugin/dist` for `up` and `reload`.
-- `--keep` leaves a half-created environment in place when `up` fails.
-
-An unknown option is an error.
-
 ## Cleanup and Ownership
 
-`down` deletes only what the state file of its flow lists, and only what this run can prove it created:
-
-- A docker object must carry the label `karta-e2e-run=<run id>`.
-- A kind cluster must be proved the same way by the flow that creates it.
-
-A cluster that cannot be proved is left alone, and `down` names it. The developer's own clusters, and the `kind` network they share, are never touched.
-
-If `down` fails, the state file is kept, so `down` can run again.
+Teardown deletes only what the state file of its flow lists, and only the docker objects that carry the label `karta-e2e-run=<run id>` of that run. A name never proves ownership. If teardown fails, the state file is kept, so it can run again.
 
 ## Add a Test
 

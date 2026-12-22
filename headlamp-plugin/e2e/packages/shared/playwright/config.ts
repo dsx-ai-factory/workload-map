@@ -41,6 +41,9 @@ export function playwrightConfig({ artifactsDir, upCommand, timeout }: FlowConfi
     reporter: [['list'], ['html', { open: 'never' }]],
     use: {
       ...devices['Desktop Chrome'],
+      // The tables format numbers for the locale, such as the pager's
+      // "1-15 of 1,020", so the browser locale does not follow the host's.
+      locale: 'en-US',
       baseURL: env.headlampUrl,
       storageState: storageState(env.headlampUrl),
       // Off: a failed test gets its browser log instead (see testFor).

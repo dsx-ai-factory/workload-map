@@ -87,11 +87,12 @@ export async function waitForHeadlamp(
     );
   } catch (error) {
     // The logs only help explain the failure: when they cannot be read, for
-    // example after an interrupt, the readiness error is kept as it is.
+    // example after an interrupt or a failed docker logs, the readiness error is
+    // kept as it is.
     const logs = await run('docker', ['logs', '--tail', '30', container], {
       allowFailure: true,
     }).then(
-      ({ stdout, stderr }) => `\n${(stdout + stderr).trim()}`,
+      ({ stdout, stderr, code }) => (code === 0 ? `\n${(stdout + stderr).trim()}` : ''),
       () => ''
     );
     throw new Error(`${error instanceof Error ? error.message : String(error)}${logs}`);

@@ -232,6 +232,12 @@ lint-karta-wasm: golangci-lint ## Lint the karta-wasm module
 test-karta-wasm: ## Run the karta-wasm module tests on the host
 	go -C karta-wasm test ./...
 
+.PHONY: test-wasm-replay
+test-wasm-replay: karta-wasm ## Replay the recorded fixtures through the built karta.wasm in Node (requires Node.js >= 22.6)
+	npm --prefix karta-wasm/test ci
+	npm --prefix karta-wasm/test run format:check
+	npm --prefix karta-wasm/test test
+
 .PHONY: check-karta-wasm
 check-karta-wasm: fmt-check-karta-wasm vet-karta-wasm lint-karta-wasm test-karta-wasm ## Full karta-wasm presubmit
 

@@ -6,24 +6,21 @@
     "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
     "image": {
       "type": "object",
-      "required": ["pullPolicy"],
       "properties": {
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }
     }
   },
-  "required": ["replicaCount", "ports", "image", "webhook", "crdUpgrader"],
   "properties": {
     "global": {
       "type": "object",
       "properties": {
-        "fipsMode": { "enum": ["off", "on", "only", true, false] }
+        "fipsMode": { "enum": ["off", "on", "only", "", true, false] }
       }
     },
     "replicaCount": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
     "ports": {
       "type": "object",
-      "required": ["metrics", "health"],
       "properties": {
         "metrics": { "$ref": "#/definitions/port" },
         "health": { "$ref": "#/definitions/port" }
@@ -32,12 +29,10 @@
     "image": { "$ref": "#/definitions/image" },
     "webhook": {
       "type": "object",
-      "required": ["port", "cert"],
       "properties": {
         "port": { "$ref": "#/definitions/port" },
         "cert": {
           "type": "object",
-          "required": ["provisionMode"],
           "properties": {
             "provisionMode": { "enum": ["auto", "manual"] }
           }
@@ -46,7 +41,6 @@
     },
     "crdUpgrader": {
       "type": "object",
-      "required": ["image"],
       "properties": {
         "image": { "$ref": "#/definitions/image" }
       }
@@ -54,7 +48,6 @@
     "exporter": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["metricsPort", "image"],
       "properties": {
         "enabled": {},
         "selection": {},

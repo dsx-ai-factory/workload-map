@@ -8,11 +8,13 @@ description: Look up the values of the Workload Map Helm chart, with the default
 
 This page lists the values of the `karta` Helm chart, which installs the Karta Operator and the `Karta` CRD. To install the chart, refer to [Installation](../getting-started/installation.md). To override a value, use `--set key=value` or `-f my-values.yaml` with `helm upgrade --install`.
 
+Use integers for replica counts and ports. The chart rejects quoted numbers such as `"8080"`.
+
 ## Global and Karta Operator
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode can be `off`, `on`, or `only`. The chart also accepts `true` for `on` and `false` for `off`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
+| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode can be `off`, `on`, or `only`. The chart treats `true` as `on` and both `false` and `""` as `off`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
 | `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use it when `affinity` is empty, and the exporter uses it when `exporter.affinity` is empty. |
 | `global.tolerations` | `[]` | The tolerations for the same pods. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use them when `tolerations` is empty, and the exporter uses them when `exporter.tolerations` is empty. |
 | `inheritGlobalScheduling` | `false` | Set it to `true` to use `global.affinity` and `global.tolerations`. A parent chart that embeds this chart can then set them once for all of its components. |
@@ -40,8 +42,8 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | `podAnnotations` | `{}` | The annotations of the Karta Operator pod, for example Prometheus scrape hints. |
 | `serviceAccount.create` | `true` | Set it to `false` to use a service account that you manage. Then set `serviceAccount.name`. |
 | `serviceAccount.name` | `""` | The name of the service account. The chart uses it only when `serviceAccount.create` is `false`. |
-| `ports.metrics` | `8080` | The metrics port must be an integer from 1 through 65535. |
-| `ports.health` | `8081` | The health port must be an integer from 1 through 65535. |
+| `ports.metrics` | `8080` | The port of the metrics endpoint. It must be an integer from 1 through 65535. |
+| `ports.health` | `8081` | The port of the health endpoints. It must be an integer from 1 through 65535. |
 | `podSecurityContext` | `runAsNonRoot: true`, `runAsUser: 65532`, `runAsGroup: 0`, and a `RuntimeDefault` seccomp profile | The security context of the pod. |
 | `securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and `drop: [ALL]` capabilities | The security context of the Karta Operator container. |
 | `resources` | Requests of `50m` CPU and `64Mi` memory. Limits of `200m` CPU and `2Gi` memory. | The resource requests and limits of the Karta Operator container. |
@@ -56,7 +58,7 @@ The webhook is the admission webhook that validates `Karta` definitions. For how
 | Value | Default | Description |
 | --- | --- | --- |
 | `webhook.enabled` | `true` | Enables the admission webhook and all its resources. |
-| `webhook.port` | `9443` | The webhook server port must be an integer from 1 through 65535. |
+| `webhook.port` | `9443` | The port that the webhook server binds to. It must be an integer from 1 through 65535. |
 | `webhook.cert.provisionMode` | `auto` | `auto`, where the Karta Operator self-signs and rotates the serving certificate, or `manual`, where you supply the certificate. |
 | `webhook.cert.caBundle` | `""` | Manual mode only. A static, base64-encoded CA bundle that the chart stamps on the webhook configurations. |
 | `webhook.cert.annotations` | `{}` | Manual mode only. Annotations for the webhook configurations. Use it to connect cert-manager, for example `cert-manager.io/inject-ca-from: <namespace>/<certificate-name>`. |

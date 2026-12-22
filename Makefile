@@ -787,7 +787,10 @@ helm-validate: ## Validate the chart renders and the CRD ConfigMap fits in etcd
 	helm template $(KARTA_CHART_DIR) --set global.fipsMode=true --set exporter.enabled=true \
 		--set exporter.podLabels.team=example --set exporter.selection.podSelector.matchLabels.team=example \
 		--set exporter.resources.requests.ephemeral-storage=1Gi >/dev/null
-	@set -e; for setting in replicaCount=-1 replicaCount=1.5 replicaCount=2147483648 replicaCount=null 'ports.metrics="8080"' ports.health=70000 \
+	helm template $(KARTA_CHART_DIR) --set replicaCount=null --set image.pullPolicy=null >/dev/null
+	helm template $(KARTA_CHART_DIR) --set global.fipsMode= >/dev/null
+	helm template $(KARTA_CHART_DIR) --set webhook.enabled=false --set webhook.cert=null >/dev/null
+	@set -e; for setting in replicaCount=-1 replicaCount=1.5 replicaCount=2147483648 'ports.metrics="8080"' ports.health=70000 \
 		webhook.port=0 exporter.metricsPort=65536 exporter.tuning.pprof.port=-1 \
 		'image.pullPolicy="Sometimes"' 'crdUpgrader.image.pullPolicy="always"' 'exporter.image.pullPolicy="Bad"' \
 		'webhook.cert.provisionMode="unknown"' 'global.fipsMode="invalid"'; do \

@@ -36,6 +36,14 @@ kli get jobsets --context <context> -n <namespace>
 
 If the Karta Operator is not installed, the commands print the warning `the kartas.run.ai CRD is not installed; showing built-in definitions only`. It means that the cluster has no custom definitions, and you can ignore it.
 
+To limit how long a read can spend on Kubernetes requests, set `--timeout` on `get`, `describe`, or `definitions`. For example, the following command allows 10 seconds for discovery and all the reads across workload types combined.
+
+```bash
+kli get --all-types --timeout=10s
+```
+
+Use `--request-timeout` to limit each request separately. For details, refer to [Read Timeout](../reference/cli-command-reference.md#read-timeout).
+
 ## List Workloads
 
 To list the workloads of one type, run `kli get` with the type. The type match is lenient. It is not case-sensitive, and it accepts the singular, the plural, and the `kubectl` short names.

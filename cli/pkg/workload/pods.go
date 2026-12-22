@@ -47,6 +47,9 @@ func (a *PodAttributor) Filter(
 			func(refs []metav1.OwnerReference) bool {
 				return slices.ContainsFunc(refs, func(ref metav1.OwnerReference) bool { return ref.UID == rootUID })
 			})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, ctxErr
+		}
 		if err != nil {
 			failures.Add(err, pods[i].GetName())
 			continue

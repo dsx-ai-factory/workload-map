@@ -23,17 +23,15 @@ refuses.
 
 What replaces each repository command:
 
-- Step 2: `kli definitions --context karta-none` lists the catalog alone:
-  no context of that name exists, so `kli` warns once and reads no cluster.
-  Its names are the `docs/catalog/` file names. Without that flag `kli` reads the current
-  context and merges in the cluster's definitions (origin `cluster`); inside
-  a pod it falls back to the pod's service account, so there run
-  `env -u KUBERNETES_SERVICE_HOST kli definitions --context karta-none`.
-  `--group <g> --kind <k>` shows whether the kind is already covered, and
-  `kli definitions <name> --context karta-none -o yaml > <scratch>/sample.yaml`
-  writes the catalog skeleton, never a cluster override (in a pod, with the
-  same `env -u`). The catalog is the one in the installed release; a
-  sample newer than it is fetched from
+- Step 2: `kli definitions --catalog-only` (kli v0.4.0 or later) lists the
+  catalog alone, without reading any cluster, in a pod too. Its names are the
+  `docs/catalog/` file names. Without that flag `kli` reads the current
+  context, or a pod's service account, and merges in the cluster's
+  definitions (origin `cluster`). `--group <g> --kind <k>` shows whether the
+  kind is already covered, and
+  `kli definitions <name> --catalog-only -o yaml > <scratch>/sample.yaml`
+  writes the catalog skeleton, never a cluster override. The catalog is the
+  one in the installed release; a sample newer than it is fetched from
   `https://raw.githubusercontent.com/dsx-ai-factory/workload-map/main/docs/catalog/<name>.yaml`.
 - Step 6: `kli validate <definition.yaml>`, exit 0 valid, 1 invalid, 2 not
   YAML. It checks the same schema and jq rules as karta-verify without a

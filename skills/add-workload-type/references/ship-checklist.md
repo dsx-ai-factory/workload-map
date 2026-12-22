@@ -94,7 +94,8 @@ Operator install under `hack/e2e/`:
 - A temp dir in `install.sh` must not be `local`; assign it before
   `trap 'rm -rf "${tmp}"' EXIT`.
 - While fixing, run `install.sh` and `verify.sh` directly, with the shell
-  pointed at the test cluster (Named clusters in `hack/e2e/README.md`). Run `make e2e-up` once at the end; it writes
+  pointed at the test cluster (Named clusters in `hack/e2e/README.md`).
+  Run `make e2e-up` once at the end; it writes
   `.installed-versions-<cluster>`.
 - `make lint-shell` must pass on the new scripts. Run `make test-e2e-updates`
   for the offline Go tests, including executable checker and aggregate
@@ -192,8 +193,8 @@ make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>
 make record-e2e CLUSTER_NAME=<name> WORKLOADS=<operator>
 ```
 
-- Use the same `CLUSTER_NAME` on every `make` call. The cluster stays up until the checks after recording are
-  done; teardown is the last step below.
+- Use the same `CLUSTER_NAME` on every `make` call. The cluster stays up
+  until the checks after recording are done; teardown is the last step below.
 - Before recording, `kubectl apply --dry-run=server -f` every testdata
   manifest. Retry a connection refused.
 - A new kind on a multi-kind operator passes the kind label to `record-e2e`

@@ -132,8 +132,9 @@ Sources:
 
 Proceed without a CR if there is none. For a catalog definition, take the CR
 from the step 8 cluster: install the operator, point the shell at that cluster
-(Record, step 8), run `make e2e-up`, `kubectl apply` a running manifest, save
-the CR (`-o yaml`) and one pod (`-o json`), and delete it before recording.
+(Named clusters in `hack/e2e/README.md`), run `make e2e-up`, `kubectl apply`
+a running manifest, save the CR (`-o yaml`) and one pod (`-o json`), and
+delete it before recording.
 
 Establish:
 
@@ -205,6 +206,7 @@ Detail: Spec definitions, Read-only projections, Multi-instance components in
   prediction and name the controller default in the builder comment. A count
   derived from several fields stays a read-only formula.
 - Iterate an optional list with `[]?`: `[]` on null fails the whole tree.
+  A spec or scale path through `[]?` is still plain and writable.
   Test an optional boolean with `== false` or `has`, never `//`, which treats
   `false` as missing (`.spec.active // true` reads `false` as active).
 - No assignment or update operators, `del`, `..`, `range`, `paths`, `recurse`,

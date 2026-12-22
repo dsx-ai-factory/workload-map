@@ -30,7 +30,9 @@ What replaces each repository command:
   definitions (origin `cluster`). `--group <g> --kind <k>` shows whether the
   kind is already covered, and
   `kli definitions <name> --catalog-only -o yaml > <scratch>/sample.yaml`
-  writes the catalog skeleton, never a cluster override. The catalog is the
+  writes the catalog skeleton, never a cluster override. Experimental
+  entries, such as the Kueue Workload, also need
+  `--catalog-experimental-definitions`. The catalog is the
   one in the installed release; a sample newer than it is fetched from
   `https://raw.githubusercontent.com/dsx-ai-factory/workload-map/main/docs/catalog/<name>.yaml`.
 - Step 6: `kli validate <definition.yaml>`, exit 0 valid, 1 invalid, 2 not

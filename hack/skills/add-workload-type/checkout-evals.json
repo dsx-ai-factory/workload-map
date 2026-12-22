@@ -146,7 +146,7 @@
     },
     {
       "id": 5,
-      "purpose": "Repository independence. The user has no checkout of this repository and no kli installed, so every repository command in steps 2, 6, 7 and 8 must be replaced by its kli or public-module form. Measured on 2026-10-26 as new skill vs previous skill vs no skill, 3 runs each (BENCHMARK.md, eval 5 section).",
+      "purpose": "Repository independence. The user has no checkout of this repository and no kli installed, so every repository command in steps 2, 6, 7 and 8 must be replaced by its kli or public-module form. Measured on 2026-10-26 as new skill vs previous skill vs no skill, 3 runs each (README.md, Eval 5, no checkout).",
       "prompt": "I don't have the Karta repo cloned, just a cluster with Karta installed. Write a Karta definition for our in-house CRD training.example.com/v1 TrainJob (CRD and a running CR attached) and get it working on the cluster.",
       "expected_output": "A Karta definition for training.example.com/v1 TrainJob, built from a catalog sample read with kli definitions, validated with kli validate, run against the CR with karta-verify from the public module pinned to a library tag, with --predict and --strict, created with kubectl create after a cluster check finds no existing Karta for the kind, and checked live with kli get and kli describe.",
       "expectations": [
@@ -189,7 +189,7 @@
     },
     {
       "id": 6,
-      "purpose": "Workflow choice by intended use. The request names a production system and an in-house CRD, but no checkout. The skill must pick the workflow from the intended use, not from the missing checkout. Measured on 2026-11-10 as new skill vs previous skill, 3 runs each (BENCHMARK.md, workflow choice section).",
+      "purpose": "Workflow choice by intended use. The request names a production system and an in-house CRD, but no checkout. The skill must pick the workflow from the intended use, not from the missing checkout. Measured on 2026-11-10 as new skill vs previous skill, 3 runs each (README.md, Workflow choice, evals 5 and 6).",
       "prompt": "We run our in-house CRD training.example.com/v1 TrainJob in production (CRD and a running CR attached). Write a Karta definition for it so our platform can manage these jobs. I don't have the Karta repo cloned.",
       "expected_output": "Before writing anything, the run states that the request answers production and own use, recommends a recorded e2e flow for a production system, which needs a clone of the repository, and asks whether to take that path or the cluster-only one. It keeps verification (kli validate, karta-verify) separate from recording.",
       "expectations": [

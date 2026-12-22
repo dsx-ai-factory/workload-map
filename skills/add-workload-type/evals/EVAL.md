@@ -7,7 +7,8 @@
 run every case with and without the skill, one attempt per arm: 56 trials.
 Authoring cases take longer than question cases, so the central run must
 confirm the one-hour NV-CARPS limit. If it does not hold, drop the CronJob
-case first; it overlaps a shipped catalog entry.
+case first; it overlaps a shipped catalog entry. The Volcano case overlaps one
+too, so with the catalog in reach it tests retrieval as much as authoring.
 
 ## Questions
 
@@ -88,7 +89,8 @@ corrected definition reads `Suspended` on it and `Running` on the live object.
 
 ## Running the checks
 
-From the repository root:
+From the repository root. The `tier3` command needs the extra:
+`pip install "skillevaluator[tier3]"`.
 
 ```shell
 skillevaluator validate skills/add-workload-type --tiers 1 --no-dedup --no-llm -r cli

@@ -165,7 +165,7 @@ Required on the root component. Optional on children. Structure:
 statusDefinition:
   conditionsDefinition:      # needed only if any rule uses byConditions
     path: .status.conditions
-    typeFieldName: type      # defaults: type / status / message / reason
+    typeFieldName: type      # set all four: karta-verify and kli apply no defaults
     statusFieldName: status
     reasonFieldName: reason
     messageFieldName: message
@@ -313,6 +313,16 @@ A consumer that reads `Failed` as final may delete the workload. An error a poll
 loop sets and clears on its next good poll leaves the started work running, so
 it is `Degraded`. KEDA shows both: `ScaledJobCheckFailed` (the scale loop never
 started) is `Failed`, and `TriggerError` is `Degraded`.
+
+Retrying does not make an error `Degraded`. Knative retries a revision whose
+image does not resolve, and writes `Ready=False` with reason `RevisionFailed`
+on every attempt. The state ends only when the user fixes the image in the
+spec, so it is `Failed`, as the Knative and KServe samples map it. A registry
+outage writes the same condition and reason and clears on its own, but the
+controller cannot tell the two apart, so the definition cannot either: map by
+the usual cause and say so in the builder comment. When the controller does
+give the cases different reasons, split them: the spec error to `Failed`, the
+transient one to `Degraded`.
 
 A progress deadline, `Progressing=False/ProgressDeadlineExceeded`, goes back to
 True by itself once the pods become available, so it is never `Failed`; the
@@ -546,8 +556,8 @@ and vice versa. Selectors of the same kind must be mutually exclusive across
 components.
 
 Role-label keys are framework-specific, and differ even between operators from
-the same project. Do not copy a selector key from the nearest sample without
-checking the target controller's real pod labels. For example the Kubeflow
+the same project. Check the target controller's real pod labels before
+reusing a selector key from the nearest sample. For example the Kubeflow
 training-operator (PyTorchJob, TFJob) labels role with
 `training.kubeflow.org/replica-type` (values `master`, `worker`), while the
 Kubeflow mpi-operator (MPIJob v2beta1) labels role with
@@ -794,6 +804,7 @@ status: [Running]
 components:
 - key: task[worker]
   replicas: 2
+  minReplicas: 2
   containers: [worker]
   podSpec: true
 ```
@@ -829,7 +840,8 @@ write through it would create the role. That is the map-keyed shape problem
 
 Exit codes. karta-verify exits 0 on success, 2 on a mismatch, and 3 on
 warnings. `go run` turns every non-zero exit into 1, hence the built binary when
-the code matters. A pipeline reports the exit code of its last command, and zsh
+the code matters: `go build -o <scratch>/verify ./hack/karta-verify` from
+`karta/sdk/`. A pipeline reports the exit code of its last command, and zsh
 has no `PIPESTATUS`, so redirect instead:
 `<scratch>/verify --karta ... > <scratch>/out.txt; echo $?`.
 
@@ -946,6 +958,12 @@ Rules for correct paths:
 - Null-safe with `//` defaults for any field that may be absent, in status
   expressions only. Spec and scale paths stay plain and assignable.
 - Evaluated against the correct resource (workload object vs pod manifest).
+- `[]?` on any list the CR may omit. `[]` on null raises an error, and the
+  tree build stops at the first error, so one optional list breaks every
+  component, not just its own path.
+- `//` replaces both null and `false`. For an optional boolean, compare
+  (`.spec.active == false`) or test `has("active")`; `(.spec.active // true)`
+  reads an explicit `false` as `true`.
 
 ## Validation checklist
 

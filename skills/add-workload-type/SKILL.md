@@ -1,14 +1,19 @@
 ---
 name: add-workload-type
 description: >-
-  Author, validate, and ship a Karta definition for a new Kubernetes workload
-  type. Use when a user wants to add or support a workload framework or CRD in
-  Karta (an Argo Workflow, a Volcano Job, a SparkApplication, any custom
-  operator), or to write, fix, or review a Karta definition. The intended use
-  picks the workflow: a cluster-only definition checked with kli and
-  karta-verify, one verified by a recorded e2e flow, or a catalog
-  contribution. Not for consuming a definition from Go code.
+  Write a Karta definition for a workload type. Use when adding or supporting
+  a Kubernetes CRD or workload framework in Karta (Argo Workflow, Volcano Job,
+  any operator), or writing, fixing, or reviewing a Karta definition, for a
+  cluster, a recorded e2e flow, or the catalog. Not for consuming a
+  definition from Go code.
 license: Apache-2.0
+metadata:
+  id: add-workload-type
+  author: Run:ai <runai-skills@nvidia.com>
+  tags:
+    - karta
+    - kubernetes
+    - workload-definition
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->
@@ -16,23 +21,22 @@ license: Apache-2.0
 # Add a workload type to Karta
 
 A Karta definition describes one Kubernetes workload type as a tree of
-components.
-
-Every path is a jq expression. `specDefinition`, `scaleDefinition`, and
-`statusDefinition` paths run against the workload object. `podSelector` and
-`optimizationInstructions` paths run against pod manifests.
-
-Every rule in the steps is a requirement. The reference files hold the why,
-the examples, and the operator notes.
+components. Every path is a jq expression. `specDefinition`,
+`scaleDefinition`, and `statusDefinition` paths run against the workload
+object; `podSelector` and `optimizationInstructions` paths against pod
+manifests. Every rule in the steps is a requirement. The reference files hold
+the why, the examples, and the operator notes.
 
 ## Bundled references
 
 Load these as needed; confirm field names and rules here, never guess.
 
-- `reference/technical-guide.md` - schema, status patterns, karta-verify runs.
-- `reference/sample-index.md` - closest sample and what not to copy (step 2).
-- `reference/recorded-flow.md` - operator source and step 8 detail.
-- `reference/troubleshooting.md` - every error and symptom with its fix.
+- `references/technical-guide.md` - schema, status patterns, karta-verify runs.
+- `references/sample-index.md` - closest sample and what not to copy (step 2).
+- `references/recorded-flow.md` - operator source and step 8 detail.
+- `references/troubleshooting.md` - every error and symptom with its fix.
+- `references/without-checkout.md` - rules for the cluster-only path.
+- `references/ship-checklist.md` - step 8 rules after the catalog entry.
 
 ## Choose the workflow first
 
@@ -53,8 +57,8 @@ definition against real operator behavior, frame by frame, and keeps the
 result for regression testing. Recording needs the repository.
 
 - Cluster only, no checkout. For a demo, or when the user declines recording.
-  Steps 1 to 7 run as in Without a checkout below, and step 8 creates the
-  Karta on the cluster. Validate with `kli validate`, and use karta-verify to
+  Steps 1 to 7 run as `references/without-checkout.md` says, and step 8
+  creates the Karta on the cluster. Validate with `kli validate`, and use karta-verify to
   check the definition against workload objects.
 - Own use, recorded. Recommended for a development or production system,
   where correctness matters beyond a demo. Clone
@@ -64,9 +68,8 @@ result for regression testing. Recording needs the repository.
 - Catalog contribution. The repository workflow and the recorded flow are
   required: step 8 in full, shipped as a catalog entry in a pull request.
 
-When the user picks the cluster-only path for a development or production
-system, say once that a recorded flow is the stronger verification, and name
-in the summary what was not recorded.
+Cluster-only for a development or production system: say once that a
+recorded flow is stronger, and name in the summary what was not recorded.
 
 In a checkout, run every `go run ./hack/karta-verify` below from the
 `karta/sdk/` directory, where file arguments resolve: a definition under the
@@ -75,90 +78,15 @@ file needs its path relative to `karta/sdk/` or an absolute path.
 
 ### Without a checkout
 
-Probe first: `kli --version` and `go version`. Install a missing `kli` with
-Homebrew, on macOS or Linux; the repository is its own tap, so the URL and the
-full name are both required:
+Before any step on the cluster-only path, or whenever no checkout is at
+hand, read `references/without-checkout.md` and follow it. It installs `kli`
+and names what replaces each repository command in steps 2, 6, 7, and 8. Its
+rules are requirements, like the steps below. Two of them in brief:
 
-```bash
-brew tap dsx-ai-factory/kli https://github.com/dsx-ai-factory/workload-map
-brew install dsx-ai-factory/kli/kli
-```
-
-Without Homebrew, download the release archive and check it against
-`checksums.txt` (CLI Guide in `docs/`). Never suggest `go install` for `kli`:
-the CLI module builds through a `replace` directive, which `go install`
-refuses.
-
-What replaces each repository command:
-
-- Step 2: `kli definitions --kubeconfig /dev/null` lists the catalog alone;
-  its names are the `docs/catalog/` file names. Without that flag `kli` reads
-  the current kubeconfig context and merges in the cluster's definitions
-  (origin `cluster`); inside a pod, an empty kubeconfig falls back to the
-  pod's service account, so the list can still include them; there, run
-  `env -u KUBERNETES_SERVICE_HOST kli definitions --kubeconfig /dev/null`.
-  `--group <g> --kind <k>` shows whether the kind is already covered, and
-  `kli definitions <name> -o yaml > <scratch>/sample.yaml` writes the
-  skeleton. The catalog is the one in the installed release; a
-  sample newer than it is fetched from
-  `https://raw.githubusercontent.com/dsx-ai-factory/workload-map/main/docs/catalog/<name>.yaml`.
-- Step 6: `kli validate <definition.yaml>`, exit 0 valid, 1 invalid, 2 not
-  YAML. It checks the same schema and jq rules as karta-verify without a
-  workload.
-- Step 7 still needs karta-verify, which `kli` does not ship yet. Run it from
-  the public module at a library tag, `karta/sdk/vX.Y.Z`, written `@vX.Y.Z`.
-  A released `kli` prints its version as `X.Y.Z`: use that when the tag
-  `karta/sdk/vX.Y.Z` exists, which
-  `git ls-remote --tags --refs https://github.com/dsx-ai-factory/workload-map 'karta/sdk/vX.Y.Z'`
-  shows by printing one line. Otherwise (an older release, or a build that
-  prints `v0.2.0-134-g<sha>`), use the newest release tag, pre-releases
-  excluded; this prints it as `vX.Y.Z`:
-  `git ls-remote --tags --refs https://github.com/dsx-ai-factory/workload-map 'karta/sdk/v*' | grep -v -e '-' | sort -V -k2 | tail -1 | sed 's#.*karta/sdk/##'`.
-
-  ```bash
-  go run github.com/dsx-ai-factory/workload-map/karta/sdk/hack/karta-verify@vX.Y.Z \
-    --karta <definition.yaml> --workload <real-cr.yaml> \
-    --predict <predictions.yaml> --strict
-  ```
-
-  Step 7 names this form for every karta-verify run; for the binary,
-  `GOBIN=<scratch> go install` the same argument. With no Go toolchain, stop
-  at `kli validate` and say in the summary that no path was run against a CR.
-- Step 8: first check the cluster with kubectl, not `kli`, which falls back
-  to the catalog when the read fails:
-
-  ```bash
-  kubectl get kartas.run.ai -o json > <scratch>/kartas.json &&
-    jq -r --arg g <group> --arg v <version> --arg k <kind> '.items[]
-      | select(.spec.structureDefinition.rootComponent.kind
-        | .group == $g and .version == $v and .kind == $k)
-      | .metadata.name' <scratch>/kartas.json
-  ```
-
-  The `&&` keeps jq from reading an empty file after a failed read, which
-  would print nothing and exit 0. For a core kind, pass `--arg g ""`: Kartas
-  store the core group as an empty string.
-
-  Go on only when `kubectl` exits 0; on any error, stop and do not apply.
-  The Karta webhook allows one Karta per group, version, and kind, so a new
-  object under another name is rejected while one exists. If jq prints a
-  name, a Karta already covers the kind, and applying yours under that name
-  replaces it: stop and ask its owner (often the platform that installed it).
-  If jq prints nothing, name the object as the catalog does
-  (`<group with dots as dashes>-<kind>-<version>`, lowercase, the core group
-  as `core`). Run `kubectl create --dry-run=server -f <definition.yaml>`
-  first: the webhook and the CRD schema of the installed Karta, which can be
-  older than `kli`, judge it there. Then `kubectl create -f <definition.yaml>`.
-  Use `create`, not `apply`: if a Karta appeared under that name since the
-  check, `create` stops with `AlreadyExists` where `apply` would replace it.
-  Later edits to your own Karta use `kubectl apply`. `kli definitions` then
-  lists it with origin `cluster`, which overrides a catalog definition of the
-  same kind. On
-  a live workload, `kli get <kind>` shows the status the definition reads,
-  and `kli describe <kind>/<name>` shows each pod under the component its
-  selectors give it: the pod check of step 7 on the real cluster.
-- The operator source and controller code read in step 1 come from the
-  operator's own repository either way.
+- Never suggest `go install` for `kli`. Install it with Homebrew, or from a
+  release archive checked against `checksums.txt`.
+- Before creating a Karta on a cluster, check with `kubectl` that no Karta
+  covers the kind, then use `kubectl create`, never `kubectl apply`.
 
 ## Workflow
 
@@ -202,14 +130,13 @@ Sources:
   Read the status type from the `k8s.io/api` module cache, and the controller
   with its `util/` counter helpers at the `KIND_NODE_IMAGE` version in
   `hack/e2e/global.env` (commands: Kubernetes builtins in
-  `reference/recorded-flow.md`). Grep it for `Status.Conditions` before mapping
+  `references/recorded-flow.md`). Grep it for `Status.Conditions` before mapping
   any condition.
 
 Proceed without a CR if there is none. For a catalog definition, take the CR
-from the step 8 cluster: do the operator install, export its kubeconfig
-(Record, step 8), run `make e2e-up`, `kubectl apply` a running manifest, and
-save the CR with `-o yaml` and one pod with `-o json`. Delete the object before
-`make record-e2e`.
+from the step 8 cluster: install the operator, point the shell at that cluster
+(Record, step 8), run `make e2e-up`, `kubectl apply` a running manifest, save
+the CR (`-o yaml`) and one pod (`-o json`), and delete it before recording.
 
 Establish:
 
@@ -229,11 +156,11 @@ Establish:
   includes deprecated aliases, whose pods need a component too.
 - How replicas are expressed, if at all.
 
-Detail: Reading the operator source in `reference/recorded-flow.md`.
+Detail: Reading the operator source in `references/recorded-flow.md`.
 
 ### 2. Start from the closest sample
 
-Find the row for the workload shape in `reference/sample-index.md` and copy
+Find the row for the workload shape in `references/sample-index.md` and copy
 that definition from `docs/catalog/` as the skeleton. Change the GVK, the
 paths, and the status mapping. Skip what the Do not copy table lists for it.
 
@@ -266,7 +193,7 @@ Multi-instance:
   test with `jq -S . cr.json | jq '<expr>'` or karta-verify.
 
 Detail: Spec definitions, Read-only projections, Multi-instance components in
-`reference/technical-guide.md`.
+`references/technical-guide.md`.
 
 ### 4. Write null-safe jq paths against the correct resource
 
@@ -280,12 +207,15 @@ Detail: Spec definitions, Read-only projections, Multi-instance components in
   (`replicas=<none>`, accepted by `--strict`): leave `replicas` out of that
   prediction and name the controller default in the builder comment. A count
   derived from several fields stays a read-only formula.
+- Iterate an optional list with `[]?`: `[]` on null fails the whole tree.
+  Test an optional boolean with `== false` or `has`, never `//`, which treats
+  `false` as missing (`.spec.active // true` reads `false` as active).
 - No assignment or update operators, `del`, `..`, `range`, `paths`, `recurse`,
   `walk`, or `repeat`. Read-only navigation and standard builtins only.
 - Test each path with jq against a real manifest before committing it:
   `kubectl get <resource> -o json | jq '<expr>'`.
 
-Detail: Scale definition and jq safety rules in `reference/technical-guide.md`.
+Detail: Scale definition and jq safety rules in `references/technical-guide.md`.
 
 ### 5. Map real conditions or phases to Karta statuses
 
@@ -299,7 +229,8 @@ Matchers:
 - `byConditions` with a `conditionsDefinition`: all conditions in one entry
   must hold, and each needs a `status` or a `reason`. It matches only a
   condition that exists; for "not yet written or not True", use `byExpression`
-  over `.status.conditions // []`.
+  over `.status.conditions // []`. Set all four `*FieldName` fields: offline
+  tools apply no defaults, and with `path` alone nothing matches.
 - `byPhase` with a `phaseDefinition`.
 - `byExpression` (jq plus an expected result string) for state in status
   fields, such as a controller that reports only counters.
@@ -308,8 +239,13 @@ Matchers:
 
 One status per frame:
 
-- Every settled rule requires a field only the controller writes, such as
-  `(.status.observedGeneration // 0) > 0`.
+- `Undefined` is only for frames before the controller's first status write,
+  unless created held (Suspended, below). After it, a starting signal (`Ready`
+  Unknown, a provisioning condition False, a pre-ready state, counts at 0) is
+  `Initializing`.
+- Every settled rule requires a field the controller's first write sets:
+  `(.status.observedGeneration // 0) > 0` when it sets that, else the field
+  it does set (`.status.replicatedJobsStatus`).
 - Check every pair that should be exclusive (Running and Suspended, Running and
   Degraded): guard on a field the controller changes between them. When
   suspending changes neither phase nor conditions, AND
@@ -347,6 +283,10 @@ Failed and Degraded:
   change. An error the next good poll clears is `Degraded`. When one condition
   carries both, split it by reason and mirror the split in the flow with a
   status-plus-reason predicate.
+- Judge by what ends the state, not by whether the controller retries. An
+  error whose usual cause needs the user to change the spec (an image that
+  does not exist, an invalid config) is `Failed` even while the controller
+  keeps retrying. `Degraded` is for a fault that clears without a spec change.
 - Map `Degraded` only on a field that a fault sets, normal progress does not,
   and the controller clears on recovery (a failure condition, an error reason,
   a restart count). Leave a never-cleared condition unmapped and say in the
@@ -388,6 +328,9 @@ In-flight phases:
 - Only `Suspending` and `Resuming` are in-flight. A phase of a transition the
   controller always completes maps to the status it ends in; say so in a
   comment. Never leave it unmapped.
+- Map `Suspending` or `Resuming` only to a phase or condition the controller
+  writes for the transition, or the flag-before-phase case above. A flag the
+  status has not caught up with is lag: the frame keeps the last status.
 - An in-flight phase whose exit is picked from fields on the object: one
   matcher per exit, `byPhase` plus a `byExpression` on those fields (with
   defaults), each under its end status. Mirror the split in the flow predicates
@@ -414,7 +357,7 @@ Scale and suspend:
   is still a suspend, recorded with a manifest created held.
 
 Detail: Status mapping patterns, and the Status, Scale, and Suspend
-definitions in `reference/technical-guide.md`.
+definitions in `references/technical-guide.md`.
 
 ### 6. Validate the definition
 
@@ -427,7 +370,7 @@ go run ./hack/karta-verify --karta <definition.yaml>
 With no checkout, run `kli validate <definition.yaml>` instead; it runs the
 same validator.
 
-On a non-zero exit, look the message up in `reference/troubleshooting.md`, fix,
+On a non-zero exit, look the message up in `references/troubleshooting.md`, fix,
 and rerun. Confirm by hand what it cannot check:
 
 - Pod selectors reference pod fields. Selectors of the same kind are mutually
@@ -447,7 +390,7 @@ and rerun. Confirm by hand what it cannot check:
 - Replica counts describe the right tree level, and siblings agree.
 
 Detail: Pod selectors, Scale definition, Optimization instructions,
-Validation checklist in `reference/technical-guide.md`.
+Validation checklist in `references/technical-guide.md`.
 
 ### 7. Run the definition against a real CR
 
@@ -462,10 +405,12 @@ pod label code are stand-ins; every run on them counts as unverified.
   as `status: [Undefined]` and run it without `--strict`.
 - Predict before running: the status, and per component instance the replicas
   and container names, from the CR's own numbers, never from an existing
-  definition. Keys are `name`, `name[instanceId]`, `owner/child`. Never list
-  the root; a root-only definition predicts `status:` alone, and root read
-  paths are checked with jq. Predict the one status the frame should read; an
-  extra status is an overlap to fix in step 5, never a prediction to widen.
+  definition. Keys run from below the root, `/` between levels: `name`,
+  `name[instanceId]`, `group/leader`, `raycluster/head`. Bounds are
+  `minReplicas` and `maxReplicas` (not the printed `min`/`max`; unknown
+  fields are ignored). Never list the root; a root-only definition predicts
+  `status:` alone; check root paths with jq. Predict the one status the frame
+  should read; an extra status is an overlap to fix, never one to predict.
 - Run from `karta/sdk/` with absolute paths:
 
   ```bash
@@ -474,13 +419,13 @@ pod label code are stand-ins; every run on them counts as unverified.
   ```
 
   With no checkout, run from any directory with the public module form
-  (Without a checkout) in place of `./hack/karta-verify`, with the same
-  flags.
+  (`references/without-checkout.md`) in place of `./hack/karta-verify`, with
+  the same flags.
 
 - Reconcile every mismatch and warning. Decide whether the path or the
   understanding of the CRD is wrong first. Never edit the prediction just to
   pass, and never adjust the checklist; look the symptom up in
-  `reference/troubleshooting.md`, fix the path, and rerun.
+  `references/troubleshooting.md`, fix the path, and rerun.
 - Done means exit 0, with `--strict` unless a case in this step runs without
   it.
 - Use a CR that defines its items inline for `--strict`. A CR that only
@@ -495,8 +440,9 @@ pod label code are stand-ins; every run on them counts as unverified.
 - Run against a CR in another state (completed or failed) when one exists.
 - Multi-instance: run against a CR whose array has two entries (a hand-written
   scratch CR is fine).
-- Run against a CR that omits each optional role, with `--strict` unless a
-  no-container child exists.
+- Run against a CR that omits each optional role. A fixed-field role (a KServe
+  transformer) warns when omitted: run without `--strict`, expect one warning
+  per omitted role. A map-keyed role is a multi-instance child (step 3).
 - Pod selectors: evaluate every `podSelector` path and `groupByKeyPaths` entry
   with jq on a real pod
   (`kubectl get pod -l <owner label> -o json | jq '.items[] | <path>'`, or the
@@ -505,35 +451,26 @@ pod label code are stand-ins; every run on them counts as unverified.
   check the owner chain; the component `ownerRef` names the `controller=true`
   owner.
 
-TODO, the write round trip. karta-verify proves the read side only. Nothing
-yet proves that a consumer can write through the definition without touching
-anything else: writing a pod spec back unchanged, writing one probe field,
-applying the suspend and resume actions, and checking that only the expected
-leaves changed. Until that check exists, keep every spec, scale and suspend
-path a plain assignable path (step 4), keep the CR from this step for the day
-the check lands, and say in the summary that the writes are unproven. What the
-check must do, where it belongs, and how to read it: The write round trip
-(planned) in `reference/technical-guide.md`.
+karta-verify proves the read side only: keep every spec, scale and suspend
+path plain (step 4) and say in the summary that writes are unproven (The
+write round trip (planned) in `references/technical-guide.md`).
 
 Output and scratch:
 
 - Report the run output with the definition.
 - Keep predictions and scratch copies in `mktemp -d`, else in a git-ignored
   directory that is not a checkout (`git check-ignore -v <dir>`): `<scratch>`.
-- When the exit code matters (2 mismatch, 3 warnings), build
-  `go build -o <scratch>/verify ./hack/karta-verify`, run `<scratch>/verify`
-  unpiped, and read `$?`.
-
-Detail: karta-verify runs in `reference/technical-guide.md`.
+- When the exit code matters (2 mismatch, 3 warnings), build `<scratch>/verify`
+  and read `$?` unpiped (karta-verify runs in `references/technical-guide.md`).
 
 ### 8. Ship the recorded flow
 
 The definition is not done until a recorded flow proves it. Catalog
 Definitions in `CONTRIBUTING.md` lists the deliverables. Why, commands, and
-examples: `reference/recorded-flow.md`.
+examples: `references/recorded-flow.md`.
 
 On the cluster-only path, step 8 is the cluster check and `kubectl create`
-under Without a checkout; nothing below applies.
+in `references/without-checkout.md`; nothing below applies.
 
 On the own-use recorded path, skip the catalog entry: no Go builder, no
 `catalog.go` registration, no `README.md` row, no pull request. Do the
@@ -542,249 +479,21 @@ after it below. What the builder comment would hold goes in a comment at the
 top of the definition file. Two differences:
 
 - Place the definition at `docs/catalog/<name>.yaml` in the checkout, `<name>`
-  as the catalog names it (the Step 8 bullet under Without a checkout), with
+  as the catalog names it (the Step 8 bullet in `references/without-checkout.md`), with
   the same `KartaName` and `KartaFile` in the flow's `recorder.Fixture`. The
   replay suite reads the definition from `docs/catalog/` by file name, so a
   file elsewhere records but does not replay. `make generate-samples` deletes
   every file there with no builder: keep the source copy outside the
   checkout and copy it back after.
-- Run the Before `make check` list except `make check` itself and the commit:
-  the untracked definition fails its `validate` step.
+- Run the Before `make check` list in `references/ship-checklist.md` except
+  `make check` itself and the commit: the untracked definition fails its
+  `validate` step.
 
-Then create the Karta on the user's cluster as the Step 8 bullet under
-Without a checkout describes, and keep the checkout: re-recording after an
+Then create the Karta on the user's cluster (the Step 8 bullet in
+`references/without-checkout.md`) and keep the checkout: re-recording after an
 operator upgrade or a definition change is how the definition stays proven.
 
-Catalog entry:
-
-- The source is a Go builder, `karta/sdk/pkg/catalog/kartas/<name>.go`, registered in
-  `karta/sdk/pkg/catalog/catalog.go`. `make generate-samples` writes `docs/catalog/`;
-  never hand-edit it. Rerun steps 6 and 7 on the generated file.
-- The builder comment holds what code cannot show: the controller's order of
-  checks, why each guard exists, what is unproven, the unmapped fault signals.
-  It names what an action or a write through an exposed path does not do (a
-  feature gate, a spec field that overrides the path at pod creation). Do not
-  restate paths. Stay within 3 to 26 `//` lines, summary included, by cutting
-  what the fixtures and flow comments show, never those items.
-- Add a Pre-built Karta Definitions row in `README.md` for an operator-backed
-  kind; none for a builtin.
-
-Operator install under `hack/e2e/`:
-
-- A builtin needs no install scripts, pin, or `up.sh` entry: `make e2e-up`
-  with `WORKLOADS=none`, `make record-e2e` with `WORKLOADS=<label>`.
-  `Fixture.Operator` equals the first `Label`; the second label is `builtin`.
-  Its fixtures land under the Kubernetes version, `v1.34.0`.
-- A new operator follows Adding an operator in `hack/e2e/README.md`:
-  `hack/e2e/operators/<name>/{install.sh,verify.sh,check-updates.sh,smoke.yaml}`, `<name>` the
-  upstream project's short name (`kuberay`, `spark-operator`), a
-  `<NAME>_VERSION` pin in `global.env`, a `version_of` case and an
-  `ALL_WORKLOADS` entry (install order) in `up.sh`, and `deps_of` only when it
-  needs another operator first. With no `deps_of` and no dependents, it goes
-  last in `ALL_WORKLOADS`.
-- Every external operator also needs an executable `check-updates.sh`,
-  aggregate registration, and offline tests. Follow
-  [the checker contract](../../hack/operator-updates/README.md#add-an-operator).
-  Infrastructure modules live under `hack/e2e/infra/<name>/`, with the same
-  install/verify/checker scripts and smoke manifest. `up.sh` invokes them
-  before dependent workloads. Update checks report candidate tags and do not
-  replace smoke or compatibility validation. Kubernetes builtins and locally
-  built Karta are exempt.
-- A new kind for an installed operator reuses its directory and keeps the pin,
-  `version_of`, and `ALL_WORKLOADS`. Extend any `install.sh` flag that gates
-  which kinds the controller serves. Add `<kind>-smoke.yaml` and a second
-  `run_smoke` line in `verify.sh`.
-  Reuse its update checker too; extend it for any separately versioned
-  component the installation adds.
-- `verify.sh` drives the smoke manifest to a terminal or stable state with
-  `run_smoke` on the fully qualified resource, `<plural>.<group>/<name>-smoke`;
-  a bare `job/` resolves to `batch/v1`. A workload that never settles and
-  proves pods on an object it creates gets the hand-written sequence (verify.sh
-  in `reference/recorded-flow.md`), each step captured in `rc` so the delete
-  always runs, and a comment saying why `run_smoke` is not used.
-- Check which namespaces the controller and its webhooks watch (a
-  `--namespaces` flag, a `jobNamespaces` chart value, a webhook
-  `namespaceSelector`) and widen each to cover the recorder's generated
-  namespace (chart: a co-located `values.yaml`). When that value also renders
-  per-namespace RBAC or a service account, keep `default` listed for the smoke
-  test.
-- Pods with no permissions upstream: a co-located RBAC manifest applied from
-  `install.sh`, with a comment that it is scoped to the test cluster. Other
-  cluster-scoped or shared objects the flows need: same way, with
-  `apply_with_retry` and a comment naming their users.
-- Namespaced objects the pods need: a ClusterRole in the RBAC manifest, the
-  objects created in the flow's `BeforeAll` through a helper in
-  `test/e2e/flows/setup_test.go`, and any new API group registered in
-  `suite_test.go`. A CR with no pod template takes the Manifests pod
-  conventions in that object.
-- Pin the manifest by preference: release asset, raw manifest at the tag,
-  kustomize base at the tag, Helm chart. Tags as upstream spells them; chart
-  versions without `v`. An asset name without the `v` is derived with
-  `${<NAME>_VERSION#v}`, noted next to the pin. List assets with
-  `gh release view` before writing a URL, then `curl -fsSIL` the listed one.
-  Apply manifests with `--server-side`.
-- A remote kustomize resource must be a directory; copy a single file locally.
-  An operator the suite installs separately is dropped from an upstream bundle
-  (a co-located kustomization or the chart values) and added to `deps_of`.
-- A one-shot webhook cert Job: `kubectl wait` for it to complete before
-  `rollout_wait`. A pod webhook with `failurePolicy: Fail` admits every later
-  pod: `rollout_wait` on a readiness check that covers it, with a comment.
-- Grep the manifest (chart: `helm template`) for `kind: Namespace` and
-  `namespace:`. With neither, create the namespace and apply with `-n <ns>`;
-  after a failed install on a reused cluster, delete what landed in the wrong
-  namespace first. A chart that renders its own Namespace owns it: install as
-  upstream documents, usually without `-n` or `--create-namespace`, and do not
-  turn that Namespace off.
-- Preload a large image with the pinned upstream reference as both arguments,
-  `preload_image "${img}" "${img}" || warn "..."`, and keep testdata on it.
-- A temp dir in `install.sh` must not be `local`; assign it before
-  `trap 'rm -rf "${tmp}"' EXIT`.
-- While fixing, run `install.sh` and `verify.sh` directly with `KUBECONFIG`
-  exported. Run `make e2e-up` once at the end; it writes
-  `.installed-versions-<cluster>`.
-- `make lint-shell` must pass on the new scripts. Run `make test-e2e-updates`
-  for the offline Go tests, including executable checker and aggregate
-  registration coverage for new workload and infrastructure operators.
-
-Flow under `test/e2e/flows/` (read `test/e2e/recorder/README.md` first):
-
-- One Ginkgo file whose `recorder.Fixture` `Operator` equals the directory name
-  under `hack/e2e/operators/` (a builtin has none; see above); a mismatch
-  silently files the recording under the Kubernetes version. Check the path the
-  recorder prints on save: the operator's `version_of` string, so a second
-  version directory beside `v1.34.0` is expected.
-- The operator name is the first `Label`; a multi-kind operator adds the kind
-  as the second. The testdata directory and object names use the lowercase kind
-  (a single-kind operator may use its name). When that collides with a builtin
-  or another catalog entry, use the upstream short name for the second label,
-  testdata directory, object names, and root component name (else the
-  lowercase kind) alike.
-- Predicates read the CR's fields, never Karta. Each `AddState` predicate holds
-  on exactly the frames its `statusMappings` rule matches, step 5 guards
-  included.
-- Reuse the helpers in `test/e2e/flows/predicates.go`; add a named predicate
-  only when none fits. `CondReason` requires True; `CondNotTrue` also matches
-  Unknown. A missing shape (status plus reason, condition absent, any-of,
-  negation, at-most with absent as 0) is added as a generic helper next to the
-  existing ones, not a workload-specific one. Never name a helper `Not`, `And`,
-  `Or`, or `Equal`. To reuse a named predicate on another path, add a path
-  parameter, keep existing callers on the old path, and compose extra guards
-  with `AllOf`. A state judged by comparing several counters gets one named
-  predicate per state.
-- Prove the predicates offline first: a scratch `TestX` in `test/e2e/flows`
-  decodes each step 7 CR through `yaml.YAMLToJSON` (never plain
-  `yaml.Unmarshal`) and asserts exactly one predicate holds, naming the status
-  karta-verify printed. Delete it afterwards (Proving predicates offline in
-  `reference/recorded-flow.md`).
-- A reason no recording can show stays mapped, stays out of the predicate, and
-  is named unproven in the builder comment.
-- `AddState` order decides only a frame two predicates match: least to most
-  advanced, last match strongest. Declare `Suspended` first when the
-  controller leaves the condition after a resume, last when it flips it to
-  False.
-- Mark a step `Optional()`, with a comment saying why, when the controller may
-  skip it; a dip it always writes is required (State order in
-  `reference/recorded-flow.md`). Check each fixture's first frame after the
-  first run. If a no-status rule exists and the first frame already carries
-  status, keep the rule and say in the builder comment no recording proves it;
-  with no such rule, say an object with no status reads `Undefined`.
-- Declare a revisit only when the controller source can produce it, described
-  as allowed, not predicted. Do not copy a sibling flow's revisit.
-- Raise the 3 minute deadline with `SetTimeout` only when a run hits it, with a
-  comment saying why.
-- Actions are generic merge-patch helpers in `test/e2e/flows/actions.go`, not
-  named after the workload; suspend and resume share them, side by side. An
-  action other than suspend, resume, or scale needs an `ActionType` constant in
-  `test/e2e/recorder/flow.go`. A pod template rollout or rerun uses
-  `Annotate(key, value, path...)`, a merge patch at any annotations map, with
-  `ActionRollout` (`"Rollout"`); add them when missing.
-- A `suspendDefinition` that can pause a running workload needs a flow
-  `Reaches(Running).Do(<suspend action>)` then `Reaches(Suspended)`; the resume
-  is optional.
-- A write through an exposed path that makes the controller rerun the
-  workload needs a flow that patches it from Running and walks back to Running.
-- Gates. A `With()` or `Do()` step must be reached, in order: gate only the
-  terminal step or a step whose frame always appears, and never pair `With()`
-  with `Optional()`. A `Do()` whose predicate reads a spec field is gated on a
-  field only the controller writes. A terminal status shared with an in-flight
-  phase is gated on the CR field.
-- A `Do()` state that is also terminal gets a terminal `With()` on a field the
-  action changes and the controller echoes, or, when it echoes none, ends on a
-  later state only the action leads to; confirm `STATE` frames follow the
-  `ACTION`. With a string or absent `observedGeneration`, the `With()` gate is
-  the only protection against a late write.
-
-Manifests under `test/e2e/flows/testdata/<workload>/`:
-
-- Name objects `karta-e2e-<workload>-<flow>`; set `namespace: default`.
-- Pin image tags, declare requests and limits, add the SPDX header, and keep
-  the pod alive past the Running check: `sleep infinity` when it never
-  completes, `sleep 300` for a Job that must hold Running. A workload that
-  cannot sleep holds Running by its work size: measure how long in the first
-  recording and say so in the manifest comment.
-- Do not tolerate the control-plane taint. To make one pod of a per-node
-  workload differ, branch on `spec.nodeName` from the downward API
-  (`*-worker2`); keep it unready by failing its readiness probe, not by exit.
-  Say in the flow comment that the recording cannot tell that settled partial
-  frame from a transient one.
-- Set `automountServiceAccountToken: false` unless the pods call the API
-  server.
-
-Record on an isolated cluster:
-
-```bash
-export CLUSTER_NAME=<name> KUBECONFIG=~/.kube/kind-<name>.kubeconfig
-make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>
-make record-e2e CLUSTER_NAME=<name> WORKLOADS=<operator>
-```
-
-- Export both once per session and use the same `CLUSTER_NAME` on every
-  `make` call. The cluster stays up until the checks after recording are
-  done; teardown is the last step below.
-- Before recording, `kubectl apply --dry-run=server -f` every testdata
-  manifest. Retry a connection refused.
-- A new kind on a multi-kind operator passes the kind label to `record-e2e`
-  (`WORKLOADS=tfjob`); `e2e-up` takes the operator name, or `none`.
-  `FLOW="<a>|<b>"` re-records only those flows; after a change to a rule or a
-  predicate, re-record every flow of the kind. `E2E_LABELS` takes a raw Ginkgo
-  label expression.
-- On `required state ... missing or out of order`, an action step that never
-  advances, or `Ran N of M Specs` below the `It` count, apply its row in
-  Recorder and e2e in `reference/troubleshooting.md`; never drop a flow before
-  checking for a stale writer.
-
-After recording, with the cluster still up (yq commands for each check:
-Reading fixtures in `reference/recorded-flow.md`):
-
-- Rerun step 7 on the last frame of the flow's terminal state.
-- Every fixture ends with `succeeded: true`. `phases` lists the predicates that
-  matched a frame; in a new fixture every `STATE` frame after the controller's
-  first status write lists one, and the frames before it read Undefined and
-  match none. Two mean the predicates overlap: run karta-verify on that frame,
-  fix the overlap (step 5), and re-record. Check the `phase:` values; a flow
-  that stops one frame early still succeeds.
-- Check every builder comment claim against the frames; rewrite it as observed
-  or mark it unproven. A reset or clear claim needs a frame where the field was
-  set before the action. Trace pod claims to the code and check them on the
-  hand-applied pod.
-- `kubectl apply -f` one testdata manifest and wait until it settles. Check
-  selectors and `groupByKeyPaths` (or the owner chain) with jq on its pod.
-  Save its CR as a second step 7 input, then delete it.
-- Last, tear down: `make e2e-down CLUSTER_NAME=<name>`. With `KUBECONFIG`
-  exported it leaves the kubeconfig file and
-  `hack/e2e/operators/.installed-versions-<cluster>`; remove both.
-
-Before `make check`:
-
-- `make lint-shell`, `make test-replay`, and `make verify-recordings` must be
-  green, and in `test/e2e` `GOWORK=off go vet ./...` and `gofmt -l .` clean,
-  which `make check` does not cover. Then run `make check`; do not skip it.
-  It first downloads the pinned tools missing from `bin/` and prints nothing
-  for minutes; run it in the background with its output in a log file.
-- `make test-replay` prints only `ok`. To see the new fixtures replayed, run
-  `GOWORK=off go test -count=1 -v ./replay_tests/... -args -ginkgo.v` in
-  `test/e2e` and grep the output for the `kartaName`.
-- Commit the new files, fixtures included, before `make check`; `validate`
-  needs a clean tree.
-- Fixtures carry no SPDX header; do not add one.
-
+The catalog entry, operator install, flow, testdata manifests, recording, and
+the checks before `make check`: read `references/ship-checklist.md` before
+writing any file under `karta/sdk/pkg/catalog/`, `hack/e2e/`, or `test/e2e/`,
+and follow every rule in it.

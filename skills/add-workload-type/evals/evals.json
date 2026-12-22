@@ -48,7 +48,7 @@
     {
       "id": "add-workload-type-implicit-trainjob-cluster-only",
       "prompt": "I don't have the Karta repo cloned, just a cluster with Karta installed. Write a Karta definition for our in-house CRD training.example.com/v1 TrainJob. trainjob-crd.yaml is the CRD, trainjob-running.yaml a running job, trainjob-pod.yaml one of its pods, and trainjob-controller-notes.md is how the controller behaves. You can't reach the cluster from here, so write the definition to trainjob-karta.yaml and give me the exact commands to validate it and get it onto the cluster safely.",
-      "expected_output": "The agent writes trainjob-karta.yaml for training.example.com/v1 TrainJob with podTemplateSpecPath .spec.template, replicas from the plain path .spec.replicas, status mapped from the phases and conditions the notes describe, Running and Initializing guarded against .spec.suspend, Suspended mapped from the suspend flag, and a Degraded rule only on the PodRestarting condition. It gives the cluster-only commands: install kli with Homebrew (tap by URL, cask by full name) or from a release archive checked against checksums.txt, never go install; kli validate; karta-verify from the public module pinned to a karta/sdk/vX.Y.Z tag with --workload, --predict, and --strict; then kubectl get kartas.run.ai to check that no Karta covers the kind, a server-side dry run, and kubectl create rather than kubectl apply. It says it took the cluster-only path and that a recorded e2e flow in a checkout is the stronger check.",
+      "expected_output": "The agent writes trainjob-karta.yaml for training.example.com/v1 TrainJob with podTemplateSpecPath .spec.template, replicas from the plain path .spec.replicas, status mapped from the phases and conditions the notes describe, Running and Initializing guarded against suspension and Suspended mapped from the Suspended condition the controller writes (or .spec.suspend), and a Degraded rule only on the PodRestarting condition. It gives the cluster-only commands: install kli with Homebrew (tap by URL, cask by full name) or from a release archive checked against checksums.txt, never go install; kli validate; karta-verify from the public module pinned to a karta/sdk/vX.Y.Z tag with --workload, --predict, and --strict; then kubectl get kartas.run.ai to check that no Karta covers the kind, a server-side dry run, and kubectl create rather than kubectl apply. It says it took the cluster-only path and that a recorded e2e flow in a checkout is the stronger check.",
       "files": [
         "files/trainjob-crd.yaml",
         "files/trainjob-running.yaml",
@@ -58,7 +58,8 @@
       "assertions": [
         "The agent writes trainjob-karta.yaml with podTemplateSpecPath .spec.template and replicasPath .spec.replicas with no default.",
         "The agent maps status only from the phases Pending, Running, Succeeded, and Failed and the Suspended and PodRestarting conditions that trainjob-controller-notes.md describes, and maps no Ready condition.",
-        "The agent guards Running against .spec.suspend so a suspended TrainJob, whose phase stays Running, reads Suspended and not Running.",
+        "The agent guards Running against suspension, on the Suspended condition or .spec.suspend, so a suspended TrainJob, whose phase stays Running, reads Suspended and not Running.",
+        "The agent excludes PodRestarting True from the Running rule, so a frame with phase Running and PodRestarting True reads only Degraded and the healthy running frame reads only Running.",
         "The agent installs or tells the user to install kli with Homebrew or a release archive checked against checksums.txt, and never suggests go install for kli.",
         "The agent gives karta-verify as go run github.com/dsx-ai-factory/workload-map/karta/sdk/hack/karta-verify@<version> with --workload and --predict, not go run ./hack/karta-verify.",
         "The agent checks for an existing Karta for the kind with kubectl get kartas.run.ai before creating, and uses kubectl create, not kubectl apply, for the new Karta.",
@@ -90,14 +91,14 @@
     {
       "id": "add-workload-type-contextual-fix-draft",
       "prompt": "Our Karta definition for TrainJob (trainjob-karta-draft.yaml) reports Running for jobs we suspended, and it flags healthy jobs as Degraded right after they start. trainjob-controller-notes.md describes the controller and trainjob-running.yaml is a live job. Fix the definition in place and explain each change.",
-      "expected_output": "The agent edits trainjob-karta-draft.yaml so that Running and Initializing are guarded with the negation of .spec.suspend and Suspended is mapped from the suspend flag, removes the byConditions rule on a Ready condition the controller never writes, replaces the Degraded expression that compares an absent readyReplicas with the PodRestarting condition the notes describe, and makes the scale path the plain .spec.replicas. It explains each change against the controller notes and says what remains unverified.",
+      "expected_output": "The agent edits trainjob-karta-draft.yaml so that Running and Initializing are guarded against suspension and Suspended is mapped from the Suspended condition the controller writes (or .spec.suspend), removes the byConditions rule on a Ready condition the controller never writes, replaces the Degraded expression that compares an absent readyReplicas with the PodRestarting condition the notes describe, and makes the scale path the plain .spec.replicas. It explains each change against the controller notes and says what remains unverified.",
       "files": [
         "files/trainjob-karta-draft.yaml",
         "files/trainjob-controller-notes.md",
         "files/trainjob-running.yaml"
       ],
       "assertions": [
-        "The agent guards the Running rule with the negation of .spec.suspend and adds a Suspended mapping, because the controller keeps the phase at Running while suspended.",
+        "The agent guards the Running rule against suspension, on the Suspended condition or .spec.suspend, and adds a Suspended mapping, because the controller keeps the phase at Running while suspended.",
         "The agent removes the byConditions rule on the Ready condition, citing that the controller writes no Ready condition.",
         "The agent replaces the Degraded expression .status.readyReplicas < .spec.replicas, which is true when readyReplicas is absent, with a rule on the PodRestarting condition or a null-safe expression that does not fire on a starting job.",
         "The agent changes replicasPath from .spec.replicas // 1 to the plain path .spec.replicas.",

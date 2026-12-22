@@ -10,10 +10,7 @@ license: Apache-2.0
 metadata:
   id: add-workload-type
   author: Run:ai <runai-skills@nvidia.com>
-  tags:
-    - karta
-    - kubernetes
-    - workload-definition
+  tags: karta, kubernetes, workload-definition
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->

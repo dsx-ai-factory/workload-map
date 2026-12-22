@@ -491,7 +491,8 @@ The pod, batch-job, deployment, and statefulset manifests show
 ## Recording
 
 `hack/e2e/up.sh` writes the cluster's config file and switches its current
-context. On the default cluster (`karta-e2e`) that is the shared default file,
+context. When the shell already names a config file, that file is used for
+any cluster. Otherwise, on the default cluster (`karta-e2e`) that is the shared default file,
 so the shell's context moves away from whatever was selected. A named cluster
 gets its own file; Named clusters in `hack/e2e/README.md` says how to point
 the shell at it, so hand-run `kubectl` commands hit the test cluster.

@@ -30,8 +30,9 @@ What replaces each repository command:
   a pod it falls back to the pod's service account, so there run
   `env -u KUBERNETES_SERVICE_HOST kli definitions --context karta-none`.
   `--group <g> --kind <k>` shows whether the kind is already covered, and
-  `kli definitions <name> -o yaml > <scratch>/sample.yaml` writes the
-  skeleton. The catalog is the one in the installed release; a
+  `kli definitions <name> --context karta-none -o yaml > <scratch>/sample.yaml`
+  writes the catalog skeleton, never a cluster override (in a pod, with the
+  same `env -u`). The catalog is the one in the installed release; a
   sample newer than it is fetched from
   `https://raw.githubusercontent.com/dsx-ai-factory/workload-map/main/docs/catalog/<name>.yaml`.
 - Step 6: `kli validate <definition.yaml>`, exit 0 valid, 1 invalid, 2 not

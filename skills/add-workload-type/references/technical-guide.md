@@ -962,7 +962,7 @@ Rules for correct paths:
   tree build stops at the first error, so one optional list breaks every
   component, not just its own path.
 - `//` replaces both null and `false`. For an optional boolean, compare
-  (`.spec.active == false`) or test `has("active")`; `(.spec.active // true)`
+  (`.spec.active == false`) or test `(.spec // {} | has("active"))`; `(.spec.active // true)`
   reads an explicit `false` as `true`.
 
 ## Validation checklist

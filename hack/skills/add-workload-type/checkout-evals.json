@@ -161,7 +161,7 @@
           "kind": "floor"
         },
         {
-          "text": "The catalog is read with kli definitions --catalog-only, so the listing is the catalog alone, and the starting sample comes from kli definitions <name> -o yaml",
+          "text": "The catalog is read with kli definitions --catalog-only, so the listing is the catalog alone, and the starting sample comes from kli definitions <name> --catalog-only -o yaml",
           "measured": "3/3 vs 0/3 vs 0/3",
           "kind": "discriminating"
         },

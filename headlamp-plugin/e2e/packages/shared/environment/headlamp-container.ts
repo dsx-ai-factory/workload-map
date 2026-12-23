@@ -16,9 +16,10 @@ const HEADLAMP_PORT = 4466;
 const KUBECONFIG_TARGET = '/tmp/kubeconfig';
 
 // Headlamp names a cluster after its kubeconfig context, but replaces each "/"
-// with "--", since the name is a URL segment. This is the name a user sees.
+// with "--" and each space with "__", since the name is a URL segment. This
+// is the name a user sees.
 export function headlampClusterName(context: string): string {
-  return context.replaceAll('/', '--');
+  return context.replaceAll('/', '--').replaceAll(' ', '__');
 }
 
 export interface HeadlampStart {

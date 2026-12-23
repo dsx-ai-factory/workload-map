@@ -138,7 +138,8 @@ async function listByRunLabel(kind: DockerKind, runId: string): Promise<string[]
   const filter = `label=${runLabel(runId)}`;
   const args = {
     container: ['ps', '--all', '--quiet', '--no-trunc', '--filter', filter],
-    image: ['images', '--quiet', '--no-trunc', '--filter', filter],
+    // Without --all, an image that lost its tag to a rebuild may not be listed.
+    image: ['images', '--all', '--quiet', '--no-trunc', '--filter', filter],
     network: ['network', 'ls', '--quiet', '--no-trunc', '--filter', filter],
   }[kind];
   const { stdout } = await run('docker', args);
@@ -211,9 +212,18 @@ export async function teardownDocker(runId: string, resources: Resource[]): Prom
     const ids = await candidates(kind, runId, resources);
     if (kind === 'container') {
       for (const id of ids) {
+        // A failed read is retried by the removal below, which reports it if it
+        // fails again. Here it only costs the log, so it is a warning.
         const owned = await runLabelOf(kind, id).then(
           label => label === runId,
-          () => false
+          error => {
+            log.warn(
+              `Could not read the label of container ${id}, so its log is not saved: ${String(
+                error
+              )}`
+            );
+            return false;
+          }
         );
         if (owned) {
           await saveContainerLog(id, runId).catch(error =>

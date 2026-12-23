@@ -5,7 +5,9 @@ import { cpus, loadavg } from 'node:os';
 import { log } from './logger.js';
 import { interrupt, resumeRuns } from './process.js';
 
-export const SIGNAL_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
+// SIGHUP comes when the terminal closes. Without a handler the tool would end at
+// once and leave its detached child running.
+export const SIGNAL_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 export type Signal = keyof typeof SIGNAL_CODES;
 
 // npm and tsx forward a Ctrl-C to this process, which the terminal also sends
@@ -19,7 +21,7 @@ export function stopOnSignal(): { signal: () => Signal | undefined; cleaningUp: 
   let received: Signal | undefined;
   let receivedAt = 0;
   let cleaning = false;
-  for (const name of ['SIGINT', 'SIGTERM'] as const) {
+  for (const name of Object.keys(SIGNAL_CODES) as Signal[]) {
     process.on(name, () => {
       if (received) {
         if (Date.now() - receivedAt < REPEAT_MS) {
@@ -88,7 +90,7 @@ export interface CleanUp {
 
 // Runs the steps of "up". On a failure or a signal it removes what the run
 // created, unless --keep was given. An interrupt always cleans up, since nobody
-// is there to use what is left, and then exits with 130 or 143.
+// is there to use what is left, and then exits with 130, 143 or 129.
 export async function runOrCleanUp(steps: () => Promise<void>, cleanUp: CleanUp): Promise<void> {
   const stopped = stopOnSignal();
   try {

@@ -38,7 +38,7 @@ export interface Flow {
 
 // A signal does not stop the teardown, so no docker or kind child is left
 // running while state.json still lists what it removes. The command then ends
-// with 130 or 143.
+// with 130, 143 or 129.
 async function down({ store, teardown }: Flow): Promise<void> {
   const record = store.open();
   if (!record) {
@@ -64,7 +64,7 @@ async function down({ store, teardown }: Flow): Promise<void> {
 
 // Rebuilds the plugin and replaces Headlamp on the same address. Everything
 // else stays. A failed reload keeps the environment, and "down" removes it. An
-// interrupt ends with 130 or 143, as it does for "up".
+// interrupt ends with 130, 143 or 129, as it does for "up".
 async function reload({ store, headlampTarget }: Flow, flags: Set<string>): Promise<void> {
   const record = store.requireUp();
   const stopped = stopOnSignal();

@@ -18,7 +18,7 @@ const RUN = 'run1';
 // name format), fails the inspect of an ID listed as broken, lists by the state,
 // and logs every call.
 const SCRIPT = `#!/usr/bin/env node
-const { appendFileSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_DOCKER_LOG, args.join(' ') + '\\n');
 const state = JSON.parse(readFileSync(process.env.FAKE_DOCKER_STATE, 'utf8'));
@@ -26,6 +26,12 @@ if (args.includes('inspect')) {
   const id = args[args.length - 1];
   if ((state.broken || []).includes(id)) {
     console.error('Error response from daemon: permission denied');
+    process.exit(1);
+  }
+  const once = process.env.FAKE_DOCKER_STATE + '.failed-' + id;
+  if ((state.flaky || []).includes(id) && !existsSync(once)) {
+    writeFileSync(once, '');
+    console.error('Error response from daemon: i/o timeout');
     process.exit(1);
   }
   if ((state.unreachable || []).includes(id)) {
@@ -56,9 +62,10 @@ function fake(
   listed: Record<string, string[]> = {},
   broken: string[] = [],
   unreachable: string[] = [],
-  noLogs: string[] = []
+  noLogs: string[] = [],
+  flaky: string[] = []
 ): void {
-  docker.setState({ labels, listed, broken, unreachable, noLogs });
+  docker.setState({ labels, listed, broken, unreachable, noLogs, flaky });
 }
 
 function removals(): string[] {
@@ -140,5 +147,29 @@ test('a container whose log cannot be read is still removed, with a warning that
   assert.match(
     readFileSync(file, 'utf8'),
     /WARN +Could not save the log of container c4: .*does not support reading/
+  );
+});
+
+// A rebuild moves the tag to the new image, and the old one is then found only
+// by its label.
+test('a teardown lists images with --all, so an untagged image is found', async () => {
+  await teardownDocker(RUN, []);
+  assert.ok(
+    docker.calls().some(call => call.startsWith('images --all --quiet --no-trunc --filter ')),
+    docker.calls().join('\n')
+  );
+});
+
+test('a label read that fails once warns that the log is not saved, and the removal still runs', async () => {
+  fake({ c5: RUN }, { container: ['c5'] }, [], [], [], ['c5']);
+  const file = join(docker.dir, 'flaky.log');
+  logToFile(file, 'teardown');
+  const failures = await teardownDocker(RUN, []);
+  log.endOutput();
+  assert.deepEqual(failures, []);
+  assert.deepEqual(removals(), ['rm --force --volumes c5']);
+  assert.match(
+    readFileSync(file, 'utf8'),
+    /WARN +Could not read the label of container c5, so its log is not saved: .*i\/o timeout/
   );
 });

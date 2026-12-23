@@ -21,6 +21,16 @@ export function stopOnSignal(): { signal: () => Signal | undefined; cleaningUp: 
   let received: Signal | undefined;
   let receivedAt = 0;
   let cleaning = false;
+  // After a hang-up the terminal is gone, and every write to it fails with EIO
+  // (EPIPE for a closed pipe). Unhandled, that error would end the process
+  // before the teardown the signal asks for.
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EIO' && error.code !== 'EPIPE') {
+        throw error;
+      }
+    });
+  }
   for (const name of Object.keys(SIGNAL_CODES) as Signal[]) {
     process.on(name, () => {
       if (received) {

@@ -42,13 +42,16 @@ export class Table {
   }
 
   // The text of the tooltip of a row's button, such as a Ready label, on
-  // whichever page holds the row. The mouse then moves away and the tooltip
-  // closes, so the next one is read alone.
+  // whichever page holds the row. Paging leaves the mouse on a pager button,
+  // whose own tooltip can still be open, so the mouse moves away first. After
+  // the read it moves away again, so the next tooltip is read alone.
   async tooltip(rowText: string, label: string): Promise<string> {
     return step(`read the ${label} tooltip of ${rowText}`, async () => {
       const row = await this.findOnPages(() => this.rows.filter({ hasText: rowText }));
-      await row.getByRole('button', { name: label }).hover();
       const tip = this.page.getByRole('tooltip');
+      await this.page.mouse.move(0, 0);
+      await expect(tip).toHaveCount(0);
+      await row.getByRole('button', { name: label }).hover();
       await expect(tip).toBeVisible();
       const text = await tip.innerText();
       note(`tooltip: ${text.replace(/\n/g, ' | ')}`);

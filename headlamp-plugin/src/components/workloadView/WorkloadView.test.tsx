@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -15,6 +15,7 @@ const {
   mapProps,
   headerProps,
   routeParams,
+  usePodAttribution,
 } = vi.hoisted(() => ({
   getAllowedNamespaces: vi.fn(() => [] as string[]),
   useKartaDefinitions: vi.fn(),
@@ -26,6 +27,7 @@ const {
   mapProps: [] as any[],
   headerProps: [] as any[],
   routeParams: { current: {} as Record<string, string> },
+  usePodAttribution: vi.fn(),
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({ K8s: { cluster: { getAllowedNamespaces } } }));
@@ -45,6 +47,7 @@ vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({
   servedKindKey: (group: string, version: string, kind: string) => `${group}/${version}/${kind}`,
   groupVersionOf: (group: string, version: string) => (group ? `${group}/${version}` : version),
 }));
+vi.mock('../../hooks/usePodAttribution/usePodAttribution', () => ({ usePodAttribution }));
 vi.mock('../../k8s/workloads', () => ({ makeWorkloadClass }));
 vi.mock('../../lib/karta/kartaUtil', () => ({ buildTree }));
 vi.mock('../workloadMap/WorkloadMap', () => ({
@@ -144,6 +147,13 @@ beforeEach(() => {
   );
   buildTree.mockResolvedValue({ Status: { Phases: ['Running'] }, Children: [] });
   mapProps.length = 0;
+  usePodAttribution.mockReset();
+  usePodAttribution.mockReturnValue({
+    attribution: null,
+    warnings: [],
+    nodeNames: {},
+    loading: false,
+  });
 });
 
 // What the page hands the view: the reference decoded from the address.
@@ -916,5 +926,115 @@ describe('WorkloadView', () => {
 
     expect(screen.getByText(/Definitions could not be read: catalog unreadable/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Back to workloads' })).toBeTruthy();
+  });
+});
+
+describe('WorkloadView pods toggle', () => {
+  const lastMap = () => mapProps[mapProps.length - 1];
+  const lastRead = () => usePodAttribution.mock.calls[usePodAttribution.mock.calls.length - 1][0];
+
+  it('reads no pods until the toggle is turned on', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+    await screen.findByTestId('map');
+
+    expect(lastMap().showPods).toBe(false);
+    expect(lastRead()).toMatchObject({ enabled: false, cluster: 'prod', namespace: 'ml' });
+
+    act(() => lastMap().onShowPodsChange(true));
+
+    expect(lastMap().showPods).toBe(true);
+    expect(lastRead()).toMatchObject({ enabled: true, intervalMs: REFRESH_INTERVAL_MS });
+    expect(lastRead().workload).toMatchObject({ metadata: { name: 'bert' } });
+    expect(lastRead().tree).toBeTruthy();
+    expect(lastRead().definition).toBeTruthy();
+    expect(lastMap().pods).toBe(usePodAttribution.mock.results.at(-1)!.value);
+  });
+
+  it('offers no toggle for a workload that is not namespaced, and reads no namespace', async () => {
+    routeParams.current = {
+      clusterName: 'prod',
+      group: '_',
+      version: 'v1',
+      kind: 'Node',
+      namespace: '_',
+      name: 'node-1',
+    };
+    useKartaDefinitions.mockReturnValue({
+      definitions: [{ ...definition, rootKind: { group: '', version: 'v1', kind: 'Node' } }],
+      loading: false,
+      error: null,
+      statusPending: false,
+    });
+    useServedKinds.mockReturnValue({
+      served: new Map([['/v1/Node', { plural: 'nodes', namespaced: false }]]),
+      failedGroupVersions: new Set(),
+      loading: false,
+      error: null,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+    await screen.findByTestId('map');
+
+    expect(lastMap().onShowPodsChange).toBeUndefined();
+    expect(lastRead().namespace).toBeUndefined();
+  });
+});
+
+describe('WorkloadView load timings', () => {
+  const ready = (key: string) =>
+    screen.getByTestId(`load-stage-${key}`).getAttribute('data-ready') === 'true';
+
+  it('lists what the page waits on, and what is ready, while it loads', () => {
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: true,
+      error: null,
+      statusPending: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(screen.getByText('Loading workload')).toBeTruthy();
+    expect(ready('engine')).toBe(true);
+    expect(ready('definitions')).toBe(false);
+    expect(ready('discovery')).toBe(false);
+    expect(ready('workload')).toBe(false);
+    expect(ready('tree')).toBe(false);
+  });
+
+  it('shows the engine as the stage still waiting while it downloads', () => {
+    useKartaWasm.mockReturnValue({ karta: null, error: null, loading: true });
+    useKartaDefinitions.mockReturnValue({
+      definitions: [],
+      loading: true,
+      error: null,
+      statusPending: false,
+    });
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(ready('engine')).toBe(false);
+  });
+
+  it('shows the workload as the stage still waiting once the page has the rest', () => {
+    useList.mockReturnValue(list(null));
+
+    render(<WorkloadView workload={routeRef()} />);
+
+    expect(ready('engine')).toBe(true);
+    expect(ready('definitions')).toBe(true);
+    expect(ready('discovery')).toBe(true);
+    expect(ready('workload')).toBe(false);
+  });
+
+  it('says when each stage was ready once the workload is shown', async () => {
+    render(<WorkloadView workload={routeRef()} />);
+
+    const line = await screen.findByTestId('load-timings');
+    await vi.waitFor(() => expect(line.textContent).toContain('Structure'));
+    for (const label of ['Engine', 'Definitions', 'Cluster discovery', 'Workload', 'Structure']) {
+      expect(line.textContent).toContain(label);
+    }
+    expect(line.textContent).toMatch(/^Loaded in \d+\.\d{2} s\./);
   });
 });

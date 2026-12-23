@@ -96,6 +96,7 @@ export interface WorkloadTree {
 // the whole object, so any other field may matter and is kept. This is the plain
 // Kubernetes JSON. A Headlamp KubeObject is not: pass its jsonData.
 export interface OwnerReference {
+  apiVersion?: string;
   kind?: string;
   name?: string;
   uid?: string;

@@ -185,6 +185,7 @@ func newGetCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&opts.selector, flagSelector, "l", "", usageSelector)
 	cmd.Flags().Int64Var(&opts.chunkSize, flagChunkSize, defaultChunkSize, usageChunkSize)
 	cmd.Flags().BoolVar(&opts.allTypes, flagAllTypes, false, usageAllTypes)
+	withReadTimeout(cmd)
 	withNoHeaders(cmd.Flags(), &opts.noHeaders)
 	cmd.Flags().Var(sortBy, flagSortBy, usageSortBy+strings.Join(sortBy.Allowed(), ", "))
 	cobra.CheckErr(cmd.RegisterFlagCompletionFunc(flagSortBy,
@@ -237,7 +238,8 @@ func parseArgs(opts *getOptions, args []string) error {
 }
 
 func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err error) {
-	ctx := cmd.Context()
+	ctx, cancel := readContext(cmd)
+	defer cancel()
 
 	// Warnings go out last, after the rows and before main reports any error, so
 	// a long table cannot scroll them out of view.
@@ -249,7 +251,10 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 	}()
 
 	var look lookup
-	look, warnings, err = resolveLookup(cmd, opts)
+	look, warnings, err = resolveLookup(ctx, cmd, opts)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
 	if err != nil {
 		return err
 	}
@@ -265,6 +270,9 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 		typeOf = typeColumn(look.resolver)
 	} else {
 		views, searched, listWarnings, err = collect(ctx, look.dyn, look.mapper, look.definition, look.namespace, opts)
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
 	}
 	warnings = append(warnings, listWarnings...)
 	if err != nil {
@@ -352,7 +360,7 @@ type lookup struct {
 // resolveLookup runs the prologue both commands share. The definition-loading
 // warnings come back with every error after loading, so a cluster whose
 // definitions failed to load still says why.
-func resolveLookup(cmd *cobra.Command, opts *getOptions) (lookup, []string, error) {
+func resolveLookup(ctx context.Context, cmd *cobra.Command, opts *getOptions) (lookup, []string, error) {
 	access := clusterAccess()
 
 	namespace, _, err := ResolvedNamespace(access)
@@ -360,7 +368,10 @@ func resolveLookup(cmd *cobra.Command, opts *getOptions) (lookup, []string, erro
 		return lookup{}, nil, fmt.Errorf("resolve namespace: %w", err)
 	}
 
-	resolver, loadWarnings := loadDefinitionsForCommand(cmd, access)
+	resolver, loadWarnings := loadDefinitions(ctx, access, isExperimentalEnabled(cmd))
+	if err := context.Cause(ctx); err != nil {
+		return lookup{}, nil, err
+	}
 	warnings := warningMessages(loadWarnings)
 	if len(resolver.List()) == 0 {
 		return lookup{}, warnings, exitError{code: ExitNotFound, err: errNoDefinitions}
@@ -381,14 +392,14 @@ func resolveLookup(cmd *cobra.Command, opts *getOptions) (lookup, []string, erro
 
 	look := lookup{namespace: namespace, dyn: dyn, metadata: metadataClient, mapper: mapper, resolver: resolver}
 	if opts.allTypes {
-		look.failedGroups, err = failedGroups(access)
+		look.failedGroups, err = failedGroups(ctx, access)
 		if err != nil {
 			return lookup{}, warnings, err
 		}
 		return look, warnings, nil
 	}
 
-	look.definition, err = resolveTarget(opts, resolver, mapper)
+	look.definition, err = resolveTarget(ctx, opts, resolver, mapper)
 	if err != nil {
 		return lookup{}, warnings, err
 	}
@@ -397,6 +408,7 @@ func resolveLookup(cmd *cobra.Command, opts *getOptions) (lookup, []string, erro
 
 // resolveTarget maps the requested type to the definition that covers it.
 func resolveTarget(
+	ctx context.Context,
 	opts *getOptions,
 	resolver *definitions.Resolver,
 	mapper meta.RESTMapper,
@@ -409,7 +421,7 @@ func resolveTarget(
 		candidates = append([]schema.GroupVersionResource{*qualified}, candidates...)
 	}
 	for _, candidate := range candidates {
-		def, ok, err := resolveVia(mapper, resolver, candidate)
+		def, ok, err := resolveVia(ctx, mapper, resolver, candidate)
 		if err != nil {
 			return definitions.Definition{}, err
 		}
@@ -485,11 +497,12 @@ func matchDefinitions(resolver *definitions.Resolver, token string) []definition
 // resolveVia turns a partial resource into a kind and looks it up. A miss lets
 // the caller try the next reading; a collision must not fall through.
 func resolveVia(
+	ctx context.Context,
 	mapper meta.RESTMapper,
 	resolver *definitions.Resolver,
 	gvr schema.GroupVersionResource,
 ) (definitions.Definition, bool, error) {
-	gvk, err := mapper.KindFor(gvr)
+	gvk, err := meta.ToRESTMapperWithContext(mapper).KindForWithContext(ctx, gvr)
 	switch {
 	case err == nil:
 	case meta.IsNoMatchError(err), meta.IsAmbiguousError(err):
@@ -523,7 +536,7 @@ func collect(
 ) (views []workload.View, searched string, warnings []string, err error) {
 	gvk := catalog.RootKey(def.Karta)
 
-	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	mapping, err := meta.ToRESTMapperWithContext(mapper).RESTMappingWithContext(ctx, gvk.GroupKind(), gvk.Version)
 	switch {
 	case meta.IsNoMatchError(err) && opts.name != "":
 		// The type is absent, so the named workload cannot exist: the caller
@@ -566,6 +579,9 @@ func collect(
 
 	var results workloadResolutions
 	for i := range objects {
+		if err := ctx.Err(); err != nil {
+			return nil, namespace, nil, err
+		}
 		results.resolve(ctx, &objects[i], def, opts.phases)
 	}
 	views, warnings, err = results.result()

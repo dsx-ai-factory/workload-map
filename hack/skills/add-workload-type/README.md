@@ -1,11 +1,23 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->
 
-# Skill Benchmark: add-workload-type
+# Local evaluation results: add-workload-type
+
+These are local development measurements of the skill in
+`skills/add-workload-type/`, not the publication benchmark. NVSkills CI
+generates the authoritative `BENCHMARK.md`, skill card, and signature from the
+skill's `evals/evals.json`; its `evals/EVAL.md` describes that suite.
+
+Every section below grades the checkout-based cases in `checkout-evals.json`
+next to this file (evals 1 to 6 below). They need a checkout of this
+repository and, for some, a kind cluster, so they cannot run in the isolated
+CI sandbox.
+
+## First benchmark
 
 Model: claude-opus-5
 Date: 2026-08-18
-Evals: 1, 2, 3 from `evals/evals.json` (3 runs each per configuration, 18 runs total)
+Evals: 1, 2, 3 from the checkout cases (3 runs each per configuration, 18 runs total)
 
 These figures measure the skill as it was on that date, before step 8 (the
 catalog entry and recorded flow) and the later rules. Evals 1 and 2 were re-run
@@ -26,7 +38,7 @@ for the asserted paths, rather than by inspection.
 
 ## Revised assertions
 
-The expectations in `evals/evals.json` were rewritten after this run, because the
+The expectations in the checkout cases were rewritten after this run, because the
 original set could not tell the two configurations apart. The same 18 run
 artifacts were then graded again against the revised set. No agent was re-run, so
 the time and token figures above are unchanged and only the pass rates move.
@@ -62,8 +74,8 @@ predict-then-run step that an Argo Workflow needs a multi-instance component,
 after a single-instance draft failed with `instance ids count (1) does not match
 results count (2)`. Neither reasoned it out in advance.
 
-Eval 4 was added to `evals.json` for Volcano Job, which is absent from
-`docs/catalog/`, to replace the content-discrimination role eval 2 can no longer
+Eval 4 was added to the checkout cases for Volcano Job, which was then absent
+from `docs/catalog/`, to replace the content-discrimination role eval 2 can no longer
 serve. It has not been run, and its expectations carry no measured counts.
 
 Eval 5 covers a user with a cluster but no checkout, the case the skill
@@ -313,7 +325,7 @@ Why the original assertions failed to discriminate. The validator passed on all
 cannot separate them. The same holds for full GVK, presence of a root
 statusDefinition, one spec pattern per component, and the nested
 `.spec.jobTemplate.spec.template` path. Baselines got all of these right unaided.
-These are correctness minimums, and they are retained in `evals.json` marked as
+These are correctness minimums, and they are retained in the checkout cases marked as
 floor expectations so a regression still fails, but they carry no signal about
 the skill.
 
@@ -369,7 +381,7 @@ figures above for both configurations.
 
 ## Reproducing
 
-1. Run the eval 1, 2 and 3 prompts from `evals/evals.json` with and without the
+1. Run the eval 1, 2 and 3 prompts from the checkout cases with and without the
    skill available, 3 runs each. Eval 4 is documented but was not run. Evals
    1 and 2 were re-run with the setup in the re-run section, and eval 5 ran
    separately, with three configurations; its setup is in the eval 5 section.

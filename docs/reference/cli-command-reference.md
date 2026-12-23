@@ -191,6 +191,12 @@ kli completion [bash|fish|powershell|zsh]
 
 For how to load the script, refer to [Set Up Shell Completion](../observability/inspect-workloads-with-the-cli.md#set-up-shell-completion).
 
+## Read Timeout
+
+`kli get`, `kli describe`, and `kli definitions` accept `--timeout <duration>`. One deadline covers discovery, definition lookups, workload list pages, and reads of pods and their owners. Include a unit, for example `10s` or `2m`. The default is `0`, which disables the command deadline. A negative duration is a usage error.
+
+When the deadline expires, `kli` cancels outstanding requests and exits with code `1`. It does not fall back to the built-in catalog. You can also set `--request-timeout` to limit each request separately. The first limit reached applies to that request.
+
 ## Global Options
 
 Every command accepts the following options.

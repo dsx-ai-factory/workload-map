@@ -4,7 +4,10 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -14,6 +17,7 @@ import (
 )
 
 const (
+	flagTimeout                        = "timeout"
 	flagConfig                         = "config"
 	flagOutput                         = "output"
 	flagCatalogExperimentalDefinitions = "catalog-experimental-definitions"
@@ -27,6 +31,37 @@ var kubeFlags *genericclioptions.ConfigFlags
 // clusterAccess resolves the cluster connection commands read through. It is a
 // variable so tests can point the command tree at a fake cluster.
 var clusterAccess = func() genericclioptions.RESTClientGetter { return kubeFlags }
+
+func withReadTimeout(cmd *cobra.Command) {
+	timeout := cmd.Flags().Duration(flagTimeout, 0,
+		"Total time for all Kubernetes reads (e.g. 10s). Zero disables the command timeout")
+	validate := cmd.PreRunE
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+		if *timeout < 0 {
+			return usageError(cmd, fmt.Errorf("--%s must not be negative", flagTimeout))
+		}
+		return validate(cmd, args)
+	}
+}
+
+// readContext starts one timer for all cluster reads. Cancel through Done
+// because client-go's rate limiter can reject a future deadline early, while
+// an owner lookup would still treat that rejection as a recoverable warning.
+func readContext(cmd *cobra.Command) (context.Context, context.CancelFunc) {
+	timeout, _ := cmd.Flags().GetDuration(flagTimeout)
+	if timeout == 0 {
+		return cmd.Context(), func() {}
+	}
+
+	ctx, cancel := context.WithCancelCause(cmd.Context())
+	timer := time.AfterFunc(timeout, func() {
+		cancel(fmt.Errorf("command timed out after %s", timeout))
+	})
+	return ctx, func() {
+		timer.Stop()
+		cancel(nil)
+	}
+}
 
 // withOutput registers the -o/--output enum on flags, backed by generator.Output,
 // along with its shell completion. A command registering its own on cmd.Flags()

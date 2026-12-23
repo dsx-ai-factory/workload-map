@@ -258,8 +258,7 @@ func TestCompleteGivesUpOnAClusterThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// Discovery takes no context, so only the request timeout stops a server that
-// serves the definitions but never answers discovery.
+// Completion must also stop when definitions load but discovery never answers.
 func TestCompleteGivesUpOnDiscoveryThatDoesNotAnswer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()

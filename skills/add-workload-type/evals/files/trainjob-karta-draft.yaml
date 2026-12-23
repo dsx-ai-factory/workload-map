@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+# The team's current Karta definition for TrainJob.
+kind: Karta
+apiVersion: run.ai/v1alpha1
+metadata:
+  name: training-example-com-trainjob-v1
+spec:
+  structureDefinition:
+    rootComponent:
+      name: trainjob
+      kind:
+        group: training.example.com
+        version: v1
+        kind: TrainJob
+      specDefinition:
+        podTemplateSpecPath: .spec.template
+      scaleDefinition:
+        replicasPath: .spec.replicas // 1
+      statusDefinition:
+        phaseDefinition:
+          path: .status.phase
+        conditionsDefinition:
+          path: .status.conditions
+          typeFieldName: type
+          statusFieldName: status
+          reasonFieldName: reason
+        statusMappings:
+          initializing:
+            - byPhase: Pending
+          running:
+            - byPhase: Running
+            - byConditions:
+                - type: Ready
+                  status: "True"
+          completed:
+            - byPhase: Succeeded
+          failed:
+            - byPhase: Failed
+          degraded:
+            - byExpression:
+                expression: .status.readyReplicas < .spec.replicas
+                expectedResult: "true"
+      suspendDefinition:
+        suspendActions:
+          - path: .spec.suspend
+            value: "true"
+        resumeActions:
+          - path: .spec.suspend
+            value: "false"
+    childComponents:
+      - name: worker
+        kind:
+          group: ""
+          version: v1
+          kind: Pod
+        ownerRef: trainjob
+  optimizationInstructions: {}

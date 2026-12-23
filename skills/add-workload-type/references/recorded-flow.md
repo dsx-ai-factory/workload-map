@@ -5,7 +5,8 @@
 
 The why, the commands, and the operator-specific examples behind step 1 (where
 the facts come from) and step 8 (the recorded flow) of `SKILL.md`. The rules
-themselves are in `SKILL.md`; this file explains and illustrates them.
+themselves are in `SKILL.md` and `references/ship-checklist.md`; this file
+explains and illustrates them.
 
 Why a recording: the run in step 7 checks one object once, while the recording
 checks every status frame the controller writes, and the replay suite checks it
@@ -239,7 +240,7 @@ two owners. Turning the chart's Namespace off loses its labels, and a webhook
 `namespaceSelector` can key on them: OpenKruise exempts
 `control-plane: openkruise` from its fail-closed pod webhook, so without the
 label its own manager pods must pass a webhook that is not up yet. Without
-`-n`, Helm stores the release record in the kubeconfig's current namespace
+`-n`, Helm stores the release record in the current context's namespace
 (`default` on the kind cluster). That is fine, and `helm upgrade -i` stays
 idempotent on a reused cluster.
 
@@ -489,14 +490,12 @@ The pod, batch-job, deployment, and statefulset manifests show
 
 ## Recording
 
-`hack/e2e/up.sh` writes the kubeconfig (`kind create cluster`, or
-`kind export kubeconfig` on a reused cluster) and runs
-`kubectl config use-context` against whatever `KUBECONFIG` resolves to. An
-explicit `KUBECONFIG=<file>` wins. Otherwise a non-default `CLUSTER_NAME`
-resolves to `~/.kube/kind-<name>.kubeconfig`, and the default (`karta-e2e`)
-resolves to the shared `~/.kube/config`, which switches the shell's context
-away from whatever was selected. Exporting the per-cluster file once also makes
-hand-run `kubectl` commands hit the test cluster.
+`hack/e2e/up.sh` writes the cluster's config file and switches its current
+context. When the shell already names a config file, that file is used for
+any cluster. Otherwise, on the default cluster (`karta-e2e`) that is the shared default file,
+so the shell's context moves away from whatever was selected. A named cluster
+gets its own file; Named clusters in `hack/e2e/README.md` says how to point
+the shell at it, so hand-run `kubectl` commands hit the test cluster.
 
 A webhook Service can refuse connections for a few seconds after
 `rollout_wait`, until its endpoints propagate. `run_smoke` absorbs that through

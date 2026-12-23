@@ -48,6 +48,7 @@ The native conditions of each workload map to one set of statuses. The suspend a
 | --- | --- |
 | Karta Operator and Helm chart | The Karta Operator validates definitions on admission and upgrades the CRD through a Helm chart hook. A FIPS 140-3 mode is available for the Karta Operator. |
 | Headlamp plugin | A workloads page in Headlamp shows any workload type through the Workload Map engine. The engine runs in the browser as WebAssembly, so no server-side component is needed. |
+| DSX workload exporter | The exporter exposes workload metrics to Prometheus. You can check its [configuration](../dsx-workload-exporter/configuration.md#standalone-binary-and-precedence) offline with `--validate-config`. |
 
 ## Developer Tools
 

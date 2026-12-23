@@ -524,6 +524,22 @@ Explicit flags override environment variables, then YAML, then binary defaults.
 An empty numeric override is an error. `--config=""` skips an environment-provided
 path. Zero CEL limits use the defaults above; negative limits are rejected.
 
+To check the effective settings without starting the exporter, save the
+standalone YAML as `config.yaml` and run the following command.
+
+```sh
+dsx-workload-exporter --config=config.yaml --validate-config
+```
+
+The exporter checks local settings, compiles label expressions, and checks
+definition names. It reports unknown catalog names and empty or repeated
+names in each list. It does not contact Kubernetes, check cluster resources
+or RBAC, or open listeners. A valid configuration prints a confirmation and
+exits with status 0. An invalid configuration prints the cause and exits
+with status 1.
+
+The following settings accept flag and environment overrides.
+
 | YAML key | Flag | Environment variable suffix |
 | --- | --- | --- |
 | Config path | `--config` | `CONFIG` |

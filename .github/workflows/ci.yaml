@@ -195,6 +195,33 @@ jobs:
       - name: Build Headlamp plugin
         run: make headlamp-plugin-build
 
+  # Replays every recording through the built karta.wasm, the way the Headlamp
+  # plugin calls it. It needs only Go and Node and runs in about a minute.
+  wasm-replay:
+    name: WASM Replay
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: 'karta/sdk/go.mod'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26'
+
+      - name: Replay the recordings through karta.wasm
+        run: make test-wasm-replay
+
   exporter-e2e:
     name: Exporter E2E
     runs-on: ubuntu-latest

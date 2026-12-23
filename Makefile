@@ -144,11 +144,13 @@ clean: ## Remove build outputs, coverage profiles, and release and plugin artifa
 # setup-envtest leaves its asset directories read-only, which blocks rm -rf without the chmod.
 # node_modules is removed without -v: it holds tens of thousands of files.
 .PHONY: clean-all
-clean-all: clean ## Run clean, then also remove bin/ (tools, envtest assets) and headlamp-plugin/node_modules
+clean-all: clean ## Run clean, then also remove bin/ (tools, envtest assets), headlamp-plugin/node_modules and karta-wasm/test/node_modules
 	[ ! -d "$(LOCALBIN)" ] || chmod -R u+w "$(LOCALBIN)"
 	rm -rfv "$(LOCALBIN)"
-	@[ ! -d headlamp-plugin/node_modules ] || echo "removing headlamp-plugin/node_modules"
-	rm -rf headlamp-plugin/node_modules
+	@for dir in headlamp-plugin/node_modules karta-wasm/test/node_modules; do \
+		[ ! -d "$$dir" ] || echo "removing $$dir"; \
+	done
+	rm -rf headlamp-plugin/node_modules karta-wasm/test/node_modules
 
 .PHONY: install-cli
 install-cli: build-cli ## Install kli into BINDIR (default /usr/local/bin) and load its completion from your bash or zsh rc file
@@ -231,6 +233,12 @@ lint-karta-wasm: golangci-lint ## Lint the karta-wasm module
 .PHONY: test-karta-wasm
 test-karta-wasm: ## Run the karta-wasm module tests on the host
 	go -C karta-wasm test ./...
+
+.PHONY: test-wasm-replay
+test-wasm-replay: karta-wasm ## Replay the recorded fixtures through the built karta.wasm in Node (requires Node.js >= 22.6)
+	npm --prefix karta-wasm/test ci
+	npm --prefix karta-wasm/test run format:check
+	npm --prefix karta-wasm/test test
 
 .PHONY: check-karta-wasm
 check-karta-wasm: fmt-check-karta-wasm vet-karta-wasm lint-karta-wasm test-karta-wasm ## Full karta-wasm presubmit

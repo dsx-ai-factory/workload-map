@@ -8,17 +8,19 @@ description: Look up the values of the Workload Map Helm chart, with the default
 
 This page lists the values of the `karta` Helm chart, which installs the Karta Operator and the `Karta` CRD. To install the chart, refer to [Installation](../getting-started/installation.md). To override a value, use `--set key=value` or `-f my-values.yaml` with `helm upgrade --install`.
 
+Use integers for replica counts and ports. The chart rejects quoted numbers such as `"8080"`.
+
 ## Global and Karta Operator
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode: `off`, `on`, or `only`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
+| `global.fipsMode` | `"off"` | The Go FIPS 140-3 runtime mode can be `off`, `on`, or `only`. The chart treats `true` as `on` and both `false` and `""` as `off`. For more information, refer to [Run in FIPS Mode](../configuration/karta-operator/run-in-fips-mode.md). |
 | `global.affinity` | `{}` | The affinity rules for the pods of the Karta Operator, the CRD upgrader job, and the exporter. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use it when `affinity` is empty, and the exporter uses it when `exporter.affinity` is empty. |
 | `global.tolerations` | `[]` | The tolerations for the same pods. They apply only when `inheritGlobalScheduling` is `true`. Then the operator and the job use them when `tolerations` is empty, and the exporter uses them when `exporter.tolerations` is empty. |
 | `inheritGlobalScheduling` | `false` | Set it to `true` to use `global.affinity` and `global.tolerations`. A parent chart that embeds this chart can then set them once for all of its components. |
 | `operator.enabled` | `true` | Set it to `false` to skip the Karta Operator workload. The webhook resources also depend on it. |
 | `fullnameOverride` | `""` | Overrides the names of the resources. You rarely need it. |
-| `replicaCount` | `1` | The number of Karta Operator replicas. Keep it at `1` unless `leaderElection.enabled` is `true`. Without leader election, multiple replicas would reconcile concurrently, and the chart fails to render if you set a value above `1` without leader election. |
+| `replicaCount` | `1` | The number of Karta Operator replicas must be an integer from 0 through 2147483647. Keep it at `1` unless `leaderElection.enabled` is `true`. Without leader election, multiple replicas would reconcile concurrently, and the chart fails to render if you set a value above `1` without leader election. |
 | `leaderElection.enabled` | `false` | When enabled, only the replica that holds the lease reconciles. This is an active and passive setup. The chart also creates a namespaced Role and RoleBinding for the lease object. |
 | `leaderElection.id` | `karta-operator.run.ai` | The name of the lease object. |
 | `logLevel` | `info` | The log level of the Karta Operator. |
@@ -30,7 +32,7 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/karta-operator` | The Karta Operator image. |
 | `image.tag` | `""` | The image tag. When it is empty, the chart uses the application version of the chart, so the chart version and the image version stay in lockstep. |
-| `image.pullPolicy` | `IfNotPresent` | The pull policy of the Karta Operator image. |
+| `image.pullPolicy` | `IfNotPresent` | The Karta Operator image pull policy can be `Always`, `IfNotPresent`, or `Never`. |
 | `imagePullSecrets` | `[]` | The image pull secrets for a private registry. The CRD upgrader job also uses them. |
 
 ## Pod Settings
@@ -40,8 +42,8 @@ This page lists the values of the `karta` Helm chart, which installs the Karta O
 | `podAnnotations` | `{}` | The annotations of the Karta Operator pod, for example Prometheus scrape hints. |
 | `serviceAccount.create` | `true` | Set it to `false` to use a service account that you manage. Then set `serviceAccount.name`. |
 | `serviceAccount.name` | `""` | The name of the service account. The chart uses it only when `serviceAccount.create` is `false`. |
-| `ports.metrics` | `8080` | The port of the metrics endpoint. |
-| `ports.health` | `8081` | The port of the health endpoints. |
+| `ports.metrics` | `8080` | The port of the metrics endpoint. It must be an integer from 1 through 65535. |
+| `ports.health` | `8081` | The port of the health endpoints. It must be an integer from 1 through 65535. |
 | `podSecurityContext` | `runAsNonRoot: true`, `runAsUser: 65532`, `runAsGroup: 0`, and a `RuntimeDefault` seccomp profile | The security context of the pod. |
 | `securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and `drop: [ALL]` capabilities | The security context of the Karta Operator container. |
 | `resources` | Requests of `50m` CPU and `64Mi` memory. Limits of `200m` CPU and `2Gi` memory. | The resource requests and limits of the Karta Operator container. |
@@ -56,7 +58,7 @@ The webhook is the admission webhook that validates `Karta` definitions. For how
 | Value | Default | Description |
 | --- | --- | --- |
 | `webhook.enabled` | `true` | Enables the admission webhook and all its resources. |
-| `webhook.port` | `9443` | The port that the webhook server binds to. |
+| `webhook.port` | `9443` | The port that the webhook server binds to. It must be an integer from 1 through 65535. |
 | `webhook.cert.provisionMode` | `auto` | `auto`, where the Karta Operator self-signs and rotates the serving certificate, or `manual`, where you supply the certificate. |
 | `webhook.cert.caBundle` | `""` | Manual mode only. A static, base64-encoded CA bundle that the chart stamps on the webhook configurations. |
 | `webhook.cert.annotations` | `{}` | Manual mode only. Annotations for the webhook configurations. Use it to connect cert-manager, for example `cert-manager.io/inject-ca-from: <namespace>/<certificate-name>`. |
@@ -70,7 +72,7 @@ A job runs before each install and upgrade. It applies the CRD that the chart bu
 | `crdUpgrader.enabled` | `true` | Turns the CRD upgrade job on or off. |
 | `crdUpgrader.image.repository` | `registry.k8s.io/kubectl` | The image that runs the job. |
 | `crdUpgrader.image.tag` | `v1.34.0` | The tag of the image. |
-| `crdUpgrader.image.pullPolicy` | `IfNotPresent` | The pull policy of the image. |
+| `crdUpgrader.image.pullPolicy` | `IfNotPresent` | The CRD upgrader image pull policy can be `Always`, `IfNotPresent`, or `Never`. |
 | `crdUpgrader.backoffLimit` | `3` | The number of times that the job retries. |
 | `crdUpgrader.podSecurityContext` | `runAsNonRoot: true`, `runAsUser: 65532`, `runAsGroup: 0`, and a `RuntimeDefault` seccomp profile | The security context of the job pod. |
 | `crdUpgrader.securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and `drop: [ALL]` capabilities | The security context of the job container. |

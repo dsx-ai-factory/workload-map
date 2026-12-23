@@ -34,7 +34,7 @@ describe('layoutWorkloadMap', () => {
   });
 
   it('puts each level below its parent and siblings side by side', () => {
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [
         node('root', 'root'),
         node('a', 'component'),
@@ -57,7 +57,7 @@ describe('layoutWorkloadMap', () => {
   });
 
   it('centres a parent over its only child', () => {
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [node('root', 'root'), node('a', 'component')],
       edges: [{ id: 'root->a', source: 'root', target: 'a' }],
     };
@@ -69,7 +69,7 @@ describe('layoutWorkloadMap', () => {
 
   it('keeps siblings in the order of the edges, left to right', () => {
     const ids = ['chief', 'worker', 'ps', 'evaluator'];
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [node('root', 'root'), ...ids.map(id => node(id, 'component'))],
       edges: ids.map(id => ({ id: `root->${id}`, source: 'root', target: id })),
     };
@@ -80,7 +80,7 @@ describe('layoutWorkloadMap', () => {
   });
 
   it('keeps the order of the children inside every subtree', () => {
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [
         node('root', 'root'),
         node('g', 'component'),
@@ -109,7 +109,7 @@ describe('layoutWorkloadMap', () => {
 
   it('lays out a chain of any depth, one row per level', () => {
     const ids = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: ids.map((id, index) => node(id, index === 0 ? 'root' : 'component')),
       edges: ids.slice(1).map((id, index) => ({
         id: `${ids[index]}->${id}`,
@@ -130,7 +130,7 @@ describe('layoutWorkloadMap', () => {
 
   it('keeps a wide subtree from overlapping its neighbour', () => {
     const wide = ['p1', 'p2', 'p3', 'p4', 'p5'];
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [
         node('root', 'root'),
         node('left', 'component'),
@@ -158,7 +158,7 @@ describe('layoutWorkloadMap', () => {
 
   it('never places a node left of zero', () => {
     const ids = ['a', 'b', 'c'];
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [node('root', 'root'), ...ids.map(id => node(id, 'instance'))],
       edges: ids.map(id => ({ id: `root->${id}`, source: 'root', target: id })),
     };
@@ -168,7 +168,7 @@ describe('layoutWorkloadMap', () => {
 
   it('does not overlap nodes of one level', () => {
     const ids = ['a', 'b', 'c', 'd'];
-    const map: WorkloadMap = {
+    const map: Pick<WorkloadMap, 'nodes' | 'edges'> = {
       nodes: [node('root', 'root'), ...ids.map(id => node(id, 'instance'))],
       edges: ids.map(id => ({ id: `root->${id}`, source: 'root', target: id })),
     };

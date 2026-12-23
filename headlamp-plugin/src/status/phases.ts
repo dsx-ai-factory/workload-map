@@ -49,6 +49,11 @@ export function isSuspended(phases: readonly string[]): boolean {
   return phases.some(phase => (SUSPENDED_PHASES as readonly string[]).includes(phase));
 }
 
+// The hue of a phase, for a chip that is not made from the phase items.
+export function phaseColor(phase: string): PhaseColor {
+  return PHASES.find(([name]) => name === phase)?.[2] ?? 'grey';
+}
+
 // What Undefined means: Karta returns it whenever no status mapping of the
 // definition matched the workload.
 export const UNDEFINED_PHASE_TOOLTIP = 'No status mapping matched';
@@ -111,4 +116,32 @@ export function phaseItems(phases: readonly string[], definition?: DefinitionRef
       }
       return { ...item, tooltip: UNDEFINED_PHASE_TOOLTIP, ...(definition && { definition }) };
     });
+}
+
+// The chip phase of a ready count. Every pod ready is Running. Pods that have
+// finished are never ready and are no fault, so they are not counted against the
+// rest: all of them finished is Completed, and some not ready beyond those is
+// Degraded, unless they are all still Pending, which is Initializing. No pods at all has nothing to judge, so it is Undefined, and so is a
+// shortfall when it is not known how many of the pods have finished.
+export function readyCountToKartaPhase(
+  ready: number,
+  total: number,
+  finished: number | undefined,
+  pending = 0
+): string {
+  if (total === 0) {
+    return UNDEFINED_PHASE;
+  }
+  if (finished === undefined) {
+    return ready === total ? 'Running' : UNDEFINED_PHASE;
+  }
+  if (finished === total) {
+    return 'Completed';
+  }
+  const rest = total - finished;
+  if (ready === rest) {
+    return 'Running';
+  }
+  // Pods that are only starting are no fault yet.
+  return pending > 0 && ready + pending === rest ? 'Initializing' : 'Degraded';
 }

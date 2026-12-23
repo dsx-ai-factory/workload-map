@@ -16,9 +16,10 @@ const { flowProps, flowApi } = vi.hoisted(() => ({
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ title, children }: any) => (
+  SectionBox: ({ title, headerProps, children }: any) => (
     <section aria-label={title}>
       <h2>{title}</h2>
+      {headerProps?.actions}
       {children}
     </section>
   ),
@@ -345,5 +346,345 @@ describe('WorkloadMap', () => {
     rerender(<WorkloadMap tree={tree} root={root} />);
 
     expect(flowProps.slice(-1)[0].nodes).toBe(first);
+  });
+});
+
+describe('WorkloadMap pods', () => {
+  const attribution = {
+    Pods: [
+      {
+        Name: 'worker-0',
+        Namespace: 'team-nlp',
+        Component: 'worker',
+        InstanceKey: null,
+        Phase: 'Running',
+        Ready: true,
+      },
+    ],
+    Unattributed: [{ Name: 'stray', Namespace: 'team-nlp', Reason: 'no component matched' }],
+    Components: [
+      { Name: 'bert', Ready: 2, Total: 5, Instances: [{ InstanceKey: null, Ready: 0, Total: 0 }] },
+      {
+        Name: 'worker',
+        Ready: 1,
+        Total: 3,
+        Instances: [{ InstanceKey: null, Ready: 1, Total: 3 }],
+      },
+    ],
+    Warnings: ['chain too long'],
+  };
+  const pods = {
+    attribution,
+    warnings: ['ReplicaSet could not be read'],
+    nodeNames: { 'team-nlp/worker-0': 'node-a17' },
+    loading: false,
+  };
+
+  it('offers no toggle where the workload has no pods to list', () => {
+    render(<WorkloadMap tree={tree} root={root} />);
+
+    expect(screen.queryByLabelText(/^Pods/)).toBeNull();
+  });
+
+  it('is off by default and asks to turn pods on', () => {
+    const onShowPodsChange = vi.fn();
+    render(<WorkloadMap tree={tree} root={root} onShowPodsChange={onShowPodsChange} />);
+
+    const toggle = screen.getByLabelText(/^Pods/) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(onShowPodsChange).toHaveBeenCalledWith(true);
+  });
+
+  it('shows the ready count of a component and its pod cards when on', () => {
+    render(
+      <WorkloadMap
+        tree={tree}
+        root={root}
+        pods={pods}
+        showPods
+        onShowPodsChange={() => undefined}
+      />
+    );
+
+    expect(screen.getByText('2/5 pods')).toBeTruthy();
+    expect(screen.getByText('1/3 pods')).toBeTruthy();
+    expect(screen.getByText('worker-0')).toBeTruthy();
+    expect(screen.getByText('Running \u00b7 node-a17')).toBeTruthy();
+    expect(screen.getByTestId('legend-swatch-pod-pending')).toBeTruthy();
+  });
+
+  it('shows the pods that matched no component and every warning', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={pods} showPods />);
+
+    expect(screen.getByTestId('unattributed-pods').textContent).toContain(
+      'stray: no component matched'
+    );
+    const warnings = screen.getByTestId('pod-warnings').textContent;
+    expect(warnings).toContain('ReplicaSet could not be read');
+    expect(warnings).toContain('chain too long');
+  });
+
+  it('says where the time of the pod read went, once the pods are on', () => {
+    const timed = {
+      ...pods,
+      timings: { podsMs: 190, ownersMs: 450, attributeMs: 210, requests: 6 },
+    };
+    const { rerender } = render(<WorkloadMap tree={tree} root={root} pods={timed} />);
+    expect(screen.queryByTestId('pod-timings')).toBeNull();
+
+    rerender(<WorkloadMap tree={tree} root={root} pods={timed} showPods />);
+
+    expect(screen.getByTestId('pod-timings').textContent).toBe(
+      'Pods read in 0.85 s: pod list 0.19 s, owners 0.45 s (6 requests), attribution 0.21 s'
+    );
+  });
+
+  it('says so when the pods could not be read', () => {
+    render(
+      <WorkloadMap
+        tree={tree}
+        root={root}
+        pods={{
+          attribution: null,
+          warnings: [],
+          nodeNames: {},
+          loading: false,
+          error: 'forbidden',
+        }}
+        showPods
+      />
+    );
+
+    expect(screen.getByText(/The pods could not be read: forbidden/)).toBeTruthy();
+  });
+
+  it('labels the toggle with every pod of the workload, matched to a component or not', () => {
+    render(
+      <WorkloadMap
+        tree={tree}
+        root={root}
+        pods={pods}
+        showPods
+        onShowPodsChange={() => undefined}
+      />
+    );
+
+    expect(screen.getByLabelText('Pods (2)')).toBeTruthy();
+  });
+
+  it('draws no pod cards while off', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={pods} />);
+
+    expect(screen.queryByText('worker-0')).toBeNull();
+    expect(screen.queryByTestId('unattributed-pods')).toBeNull();
+  });
+});
+
+describe('WorkloadMap pod colours', () => {
+  it('draws a running pod in a colour of its own, apart from an instance', () => {
+    const theme = createTheme();
+
+    expect(accentColor(theme, 'pod', 'Running')).not.toBe(accentColor(theme, 'instance'));
+    expect(accentColor(theme, 'pod', 'Pending')).toBe(theme.palette.warning.main);
+    expect(accentColor(theme, 'pod', 'Failed')).toBe(theme.palette.error.main);
+  });
+
+  it('tints the card that folds pods away by the worst of them, and not when they run', () => {
+    const theme = createTheme();
+
+    expect(accentColor(theme, 'more', 'Failed')).toBe(theme.palette.error.main);
+    expect(accentColor(theme, 'more', 'Pending')).toBe(theme.palette.warning.main);
+    expect(accentColor(theme, 'more', 'Running')).toBe(theme.palette.divider);
+    expect(accentColor(theme, 'more')).toBe(theme.palette.divider);
+  });
+});
+
+describe('WorkloadMap pod cards', () => {
+  const tree: WorkloadTree = {
+    Status: null,
+    Children: [
+      {
+        Name: 'worker',
+        Kind: { group: '', version: 'v1', kind: 'Pod' },
+        HasPodDefinition: true,
+        Instances: [
+          {
+            InstanceKey: null,
+            ReplicaKey: null,
+            Scale: null,
+            ExtractedInstance: null,
+            Children: [],
+          },
+        ],
+      },
+    ],
+  };
+  const podsOf = (count: number) => ({
+    attribution: {
+      Pods: Array.from({ length: count }, (_, index) => ({
+        Name: `bert-worker-${index}`,
+        Namespace: 'team-nlp',
+        Component: 'worker',
+        InstanceKey: null,
+        Phase: 'Running',
+        Ready: true,
+      })),
+      Unattributed: [],
+      Components: [
+        {
+          Name: 'bert',
+          Ready: count,
+          Total: count,
+          Instances: [{ InstanceKey: null, Ready: 0, Total: 0 }],
+        },
+        {
+          Name: 'worker',
+          Ready: count,
+          Total: count,
+          Instances: [{ InstanceKey: null, Ready: count, Total: count }],
+        },
+      ],
+      Warnings: [],
+    },
+    warnings: [],
+    nodeNames: {},
+    loading: false,
+  });
+
+  it('keeps the whole name of a pod in its tooltip when the label is shortened', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={podsOf(1)} showPods />);
+
+    expect(screen.getByText('\u2026-worker-0')).toBeTruthy();
+    expect(screen.getByTitle('bert-worker-0')).toBeTruthy();
+  });
+
+  it('shows the count chip on the workload and its components, and not on a pod', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={podsOf(2)} showPods />);
+
+    expect(screen.getAllByTestId('map-node-pods')).toHaveLength(2);
+    expect(screen.getAllByTestId('map-node-pod')).toHaveLength(2);
+  });
+
+  it('folds the pods past the cap into a dashed card without a detail line', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={podsOf(10)} showPods />);
+
+    const more = screen.getByTestId('map-node-more');
+    expect(more.textContent).toBe('+2 more pods');
+    expect(getComputedStyle(more).borderStyle).toBe('dashed');
+    expect(screen.getAllByTestId('map-node-pod')).toHaveLength(8);
+  });
+
+  it('says the pods are loading', () => {
+    render(
+      <WorkloadMap
+        tree={tree}
+        root={root}
+        pods={{ attribution: null, warnings: [], nodeNames: {}, loading: true }}
+        showPods
+      />
+    );
+
+    expect(screen.getByText('Loading pods')).toBeTruthy();
+  });
+
+  it('updates the pod cards when new pods arrive', () => {
+    const { rerender } = render(<WorkloadMap tree={tree} root={root} pods={podsOf(1)} showPods />);
+    expect(screen.getAllByTestId('map-node-pod')).toHaveLength(1);
+
+    rerender(<WorkloadMap tree={tree} root={root} pods={podsOf(3)} showPods />);
+
+    expect(screen.getAllByTestId('map-node-pod')).toHaveLength(3);
+  });
+
+  it('names the ready count and the whole pod name for a screen reader', () => {
+    render(<WorkloadMap tree={tree} root={root} pods={podsOf(2)} showPods />);
+
+    const labels = flowProps.slice(-1)[0].nodes.map((node: any) => node.ariaLabel);
+    expect(labels[0]).toContain('2/2 pods ready');
+    expect(labels.some((label: string) => label.startsWith('pod, bert-worker-0, '))).toBe(true);
+  });
+
+  it('keeps quiet about repeated components while the pods are not read', () => {
+    const nested: WorkloadTree = {
+      Status: null,
+      Children: [
+        {
+          Name: 'group',
+          Kind: null,
+          HasPodDefinition: false,
+          Instances: ['a', 'b'].map(key => ({
+            InstanceKey: key,
+            ReplicaKey: null,
+            Scale: null,
+            ExtractedInstance: null,
+            Children: [tree.Children[0]],
+          })),
+        },
+      ],
+    };
+
+    render(
+      <WorkloadMap
+        tree={nested}
+        root={root}
+        pods={{ attribution: null, warnings: [], nodeNames: {}, loading: false }}
+        showPods
+      />
+    );
+
+    expect(screen.queryByTestId('repeated-components')).toBeNull();
+  });
+
+  it('says which components have no pods drawn because they repeat', () => {
+    const nested: WorkloadTree = {
+      Status: null,
+      Children: [
+        {
+          Name: 'group',
+          Kind: null,
+          HasPodDefinition: false,
+          Instances: ['a', 'b'].map(key => ({
+            InstanceKey: key,
+            ReplicaKey: null,
+            Scale: null,
+            ExtractedInstance: null,
+            Children: [tree.Children[0]],
+          })),
+        },
+      ],
+    };
+
+    render(<WorkloadMap tree={nested} root={root} pods={podsOf(1)} showPods />);
+
+    expect(screen.getByTestId('repeated-components').textContent).toContain('worker');
+    expect(screen.queryByTestId('map-node-pod')).toBeNull();
+  });
+
+  const inView = { position: { x: 100, y: 0 }, measured: { width: 100, height: 50 } };
+
+  // The row of pods can land outside the view the user has set.
+  it('refits when the pod cards appear and when they go', async () => {
+    flowApi.getNodes.mockReturnValue([inView]);
+    const pods = podsOf(2);
+    const { rerender } = render(<WorkloadMap tree={tree} root={root} />);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(flowApi.fitView).not.toHaveBeenCalled();
+
+    rerender(<WorkloadMap tree={tree} root={root} pods={pods} showPods />);
+    await vi.waitFor(() => expect(flowApi.fitView).toHaveBeenCalledTimes(1));
+
+    rerender(<WorkloadMap tree={tree} root={root} pods={pods} />);
+    await vi.waitFor(() => expect(flowApi.fitView).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not refit for a refresh that keeps the pod cards', async () => {
+    flowApi.getNodes.mockReturnValue([inView]);
+    const { rerender } = render(<WorkloadMap tree={tree} root={root} pods={podsOf(2)} showPods />);
+
+    rerender(<WorkloadMap tree={tree} root={root} pods={podsOf(3)} showPods />);
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(flowApi.fitView).not.toHaveBeenCalled();
   });
 });

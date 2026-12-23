@@ -15,7 +15,7 @@ kli [command] [options]
 To print the version of the CLI, run `kli --version` or `kli -v`. To print the help of a command, run the command with `--help` or `-h`.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` is available in CLI builds after v0.4.1.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` and the `kli config view` command are available in CLI builds after v0.4.1.
 </Note>
 
 ## Commands
@@ -26,6 +26,7 @@ The `--catalog-experimental-definitions` option, the `--no-headers` option, and 
 | [`kli describe`](#kli-describe) | Shows one workload in full. |
 | [`kli definitions`](#kli-definitions) | Lists the definitions that the CLI understands. |
 | [`kli validate`](#kli-validate) | Checks a definition file before you apply it. |
+| [`kli config view`](#kli-config-view) | Shows each setting, its value, and where the value comes from. |
 | [`kli completion`](#kli-completion) | Generates the shell completion script. |
 
 ## kli get
@@ -181,6 +182,51 @@ kli validate ./my-karta.yaml
 cat my-karta.yaml | kli validate -
 ```
 
+## kli config view
+
+Shows each setting of `kli`, the value that applies, and where that value comes from. The command needs no cluster, and it does not read the kubeconfig.
+
+```text
+kli config view [options]
+```
+
+In the following example, the output format comes from the environment:
+
+```bash
+KARTA_OUTPUT=json kli config view
+```
+
+```text
+KEY                               VALUE  SOURCE
+output                            json   environment: KARTA_OUTPUT
+catalog-experimental-definitions  false  default
+```
+
+The `VALUE` column shows the value as it is written in its source. The `SOURCE` column shows one of the following sources, in order of precedence:
+
+| Source | Meaning |
+| --- | --- |
+| `flag: --<key>` | The option in the same command, for example `kli config view -o yaml`. |
+| `environment: <variable>` | The environment variable. An empty variable counts as unset. |
+| `file: <path>` | The config file at that path. |
+| `default` | No option, environment variable, or config file sets the value. |
+
+The output is always a table. The `-o` option is one of the settings that the command shows. It accepts every format, and it does not change the format of the table.
+
+If `kli` rejects a value or a key from the environment or the config file, the command still prints the table, and then fails with the same error as `kli get`. The row of a rejected value shows where to correct it. If `kli` cannot read the config file, the command prints only the error.
+
+For the keys and how to set them, refer to [Config File and Environment Variables](#config-file-and-environment-variables).
+
+The following examples show the settings that apply, and check a config file before you use it:
+
+```bash
+# Which output format applies, and what sets it?
+kli config view
+
+# Check a config file before using it
+kli config view --config ./config.yaml
+```
+
 ## kli completion
 
 Generates the autocompletion script for a shell. The shells are `bash`, `fish`, `powershell`, and `zsh`.
@@ -251,7 +297,7 @@ The config file accepts the following keys. If the file has any other key, `kli`
 | `output` | `KARTA_OUTPUT` | The default output format. A command that does not support the format uses the table format. |
 | `catalog-experimental-definitions` | `KARTA_CATALOG_EXPERIMENTAL_DEFINITIONS` | The default for the `--catalog-experimental-definitions` option. The values are `true` and `false`. |
 
-An option overrides the environment variable, and the environment variable overrides the config file.
+An option overrides the environment variable, and the environment variable overrides the config file. To find which of them sets a value, run [`kli config view`](#kli-config-view).
 
 ## Exit Codes
 

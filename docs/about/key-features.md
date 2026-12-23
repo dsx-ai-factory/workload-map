@@ -55,7 +55,7 @@ Workload Map provides the following tools for developers.
 
 ### CLI Tools
 
-The `kli` command-line tool inspects workloads through their definitions. It supports table, JSON, and YAML output and shell completion. It has four commands.
+The `kli` command-line tool inspects workloads through their definitions. It supports table, JSON, and YAML output and shell completion. The following table lists its main commands.
 
 | Command | Description |
 | --- | --- |
@@ -63,6 +63,7 @@ The `kli` command-line tool inspects workloads through their definitions. It sup
 | `describe` | Shows the resolved structure and status of a workload, or of a manifest that you have not yet submitted. |
 | `definitions` | Lists the definitions from the built-in catalog and the cluster, or outputs one definition by name. |
 | `validate` | Checks a definition file. |
+| `config view` | Shows each setting of `kli`, its value, and where the value comes from. |
 
 Use `--timeout` with `get`, `describe`, or `definitions` to limit the total time the command spends reading from Kubernetes.
 

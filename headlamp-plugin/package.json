@@ -10,7 +10,7 @@
     "lint-fix": "headlamp-plugin lint --fix",
     "package": "headlamp-plugin package",
     "tsc": "headlamp-plugin tsc",
-    "test": "headlamp-plugin test",
+    "test": "vitest -c vitest.config.mts",
     "i18n": "headlamp-plugin i18n"
   },
   "keywords": [

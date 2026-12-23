@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# Images both flows run. Each is pinned by version and digest, so a tag that
+# moves cannot change what the tests run against.
+headlamp:
+  image: ghcr.io/headlamp-k8s/headlamp
+  version: v0.46.0
+  digest: sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75
+stub:
+  image: docker.io/library/node
+  version: 24.24.0-alpine
+  digest: sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f

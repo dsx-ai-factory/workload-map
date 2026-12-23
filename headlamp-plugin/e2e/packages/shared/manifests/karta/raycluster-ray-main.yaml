@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+apiVersion: ray.io/v1
+kind: RayCluster
+metadata:
+  name: ray-main
+  namespace: team-a
+spec:
+  headGroupSpec:
+    template:
+      spec:
+        containers:
+          - { name: ray-head, image: ghcr.io/example/ray:v2.0.0 }
+  workerGroupSpecs:
+    - groupName: workers
+      replicas: 1
+      minReplicas: 1
+      maxReplicas: 2
+      template:
+        spec:
+          containers:
+            - { name: ray-worker, image: ghcr.io/example/ray:v2.0.0 }
+status:
+  state: ready

@@ -243,7 +243,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
-             ! git diff --quiet "$BASE" HEAD -- headlamp-plugin .github/workflows/ci.yaml; then
+             ! git diff --quiet "$BASE" HEAD -- headlamp-plugin docs/catalog Makefile .github/workflows/ci.yaml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Set up Go

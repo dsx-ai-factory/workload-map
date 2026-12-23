@@ -16,8 +16,15 @@ export interface ManifestObject {
 }
 
 export function readObjects(file: string): ManifestObject[] {
+  // A YAML error is recorded on the document, not thrown, and toJS() returns
+  // whatever could be recovered.
   return parseAllDocuments(readFileSync(file, 'utf8'))
-    .map(doc => doc.toJS() as ManifestObject | null)
+    .map(doc => {
+      if (doc.errors.length > 0) {
+        throw new Error(`${file}: ${doc.errors[0].message}`);
+      }
+      return doc.toJS() as ManifestObject | null;
+    })
     .filter((object): object is ManifestObject => object !== null);
 }
 
@@ -59,8 +66,6 @@ export interface GeneratedWorkloads {
   namespace: string;
 }
 
-// Many running JobSets, for the pagination and the filters. Each is a copy of
-// the train-running manifest, so each evaluates as Running.
 // The workload of a manifest set with the given name.
 export function manifestWorkload(set: string, name: string): ManifestObject {
   const object = manifestWorkloads(set).find(workload => workload.metadata.name === name);
@@ -70,6 +75,8 @@ export function manifestWorkload(set: string, name: string): ManifestObject {
   return object;
 }
 
+// Many running JobSets, for the pagination and the filters. Each is a copy of
+// the train-running manifest, so each evaluates as Running.
 export function generatedWorkloads({
   count,
   namePrefix,

@@ -2,9 +2,12 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { catalogDefinitions } from './catalog.js';
-import { crdObjects, manifestWorkloads } from './manifests.js';
+import { crdObjects, manifestWorkloads, readObjects } from './manifests.js';
 
 interface CrdSpec {
   group: string;
@@ -47,4 +50,17 @@ test('a manifest workload has no owner and sits in a namespace', () => {
 test('each manifest name belongs to one cluster', () => {
   const names = SETS.flatMap(set => manifestWorkloads(set).map(object => object.metadata.name));
   assert.equal(new Set(names).size, names.length);
+});
+
+// The parser records a syntax error on the document and still returns what it
+// could recover, so a typo would otherwise surface as a confusing UI failure.
+test('a manifest with a YAML error fails to read and names the file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'karta-manifests-'));
+  try {
+    const file = join(dir, 'broken.yaml');
+    writeFileSync(file, 'kind: JobSet\nmetadata:\n  name: a\n  name: b\nspec: [1, 2\n');
+    assert.throws(() => readObjects(file), new RegExp(`^Error: ${file}: `));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -36,14 +36,30 @@ export interface Flow {
   headlampTarget: (runId: string) => HeadlampTarget;
 }
 
+// A signal does not stop the teardown, so no docker or kind child is left
+// running while state.json still lists what it removes. The command then ends
+// with 130 or 143.
 async function down({ store, teardown }: Flow): Promise<void> {
   const record = store.open();
   if (!record) {
     log.info('Nothing to remove: no state file.');
     return;
   }
-  await teardown(record);
-  log.info('Removed everything this run created.');
+  const stopped = stopOnSignal();
+  stopped.cleaningUp();
+  try {
+    await teardown(record);
+    log.info('Removed everything this run created.');
+  } catch (error) {
+    if (!stopped.signal()) {
+      throw error;
+    }
+    log.error(String(error));
+  }
+  const signal = stopped.signal();
+  if (signal) {
+    process.exit(SIGNAL_CODES[signal]);
+  }
 }
 
 // Rebuilds the plugin and replaces Headlamp on the same address. Everything

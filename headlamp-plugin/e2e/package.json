@@ -4,6 +4,9 @@
   "private": true,
   "description": "UI e2e test tool for the Headlamp plugin",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "workspaces": [
     "packages/shared"
   ],

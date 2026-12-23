@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
+import { log, logToFile } from '../cli/logger.js';
 import { type FakeDocker, installFakeDocker } from '../utils/fake-docker.js';
 import { removeOwned, teardownDocker } from './docker.js';
 
@@ -37,6 +38,10 @@ if (args.includes('inspect')) {
   }
   console.log(args.includes('{{.Name}}') ? '/' + id + '-' + 'run1' : state.labels[id]);
 } else if (args[0] === 'logs') {
+  if ((state.noLogs || []).includes(args[1])) {
+    console.error('Error response from daemon: configured logging driver does not support reading');
+    process.exit(1);
+  }
   console.log('log of ' + args[1]);
 } else if (args.includes('--filter')) {
   const kind = args[0] === 'ps' ? 'container' : args[0] === 'images' ? 'image' : 'network';
@@ -50,9 +55,10 @@ function fake(
   labels: Record<string, string>,
   listed: Record<string, string[]> = {},
   broken: string[] = [],
-  unreachable: string[] = []
+  unreachable: string[] = [],
+  noLogs: string[] = []
 ): void {
-  docker.setState({ labels, listed, broken, unreachable });
+  docker.setState({ labels, listed, broken, unreachable, noLogs });
 }
 
 function removals(): string[] {
@@ -121,4 +127,18 @@ test('a daemon error that says "no such" is a failure, not a gone object', async
   const failures = await teardownDocker(RUN, []);
   assert.equal(failures.length, 1);
   assert.match(failures[0], /^container c1: .*connect: no such file or directory/);
+});
+
+test('a container whose log cannot be read is still removed, with a warning that says why', async () => {
+  fake({ c4: RUN }, { container: ['c4'] }, [], [], ['c4']);
+  const file = join(docker.dir, 'teardown.log');
+  logToFile(file, 'teardown');
+  await teardownDocker(RUN, []);
+  log.endOutput();
+  assert.deepEqual(removals(), ['rm --force --volumes c4']);
+  assert.equal(existsSync(join(docker.dir, 'logs', 'c4-container.log')), false);
+  assert.match(
+    readFileSync(file, 'utf8'),
+    /WARN +Could not save the log of container c4: .*does not support reading/
+  );
 });

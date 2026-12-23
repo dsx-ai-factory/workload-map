@@ -169,8 +169,10 @@ async function saveContainerLog(id: string, runId: string): Promise<void> {
     allowFailure: true,
   });
   const logs = await run('docker', ['logs', id], { allowFailure: true });
-  if (inspect.code !== 0 || logs.code !== 0) {
-    return;
+  for (const result of [inspect, logs]) {
+    if (result.code !== 0) {
+      throw new Error(result.stderr.trim() || `exit ${result.code}`);
+    }
   }
   const name = inspect.stdout
     .trim()

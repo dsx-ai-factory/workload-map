@@ -44,7 +44,7 @@ Tracing is off by default. It slows every test, and on a busy host it can stall 
 
 ## Cleanup and Ownership
 
-Teardown deletes only what the state file of its flow lists, and only the docker objects that carry the label `karta-e2e-run=<run id>` of that run. A name never proves ownership. If teardown fails, the state file is kept, so it can run again.
+Teardown deletes what the state file of its flow lists, and the docker objects that carry the label `karta-e2e-run=<run id>` of that run, even when the state file does not list them. A listed docker object is deleted only if it carries that label too. A name never proves ownership. If teardown fails, the state file is kept, so it can run again.
 
 ## Add a Test
 

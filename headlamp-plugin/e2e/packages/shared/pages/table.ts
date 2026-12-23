@@ -200,10 +200,16 @@ export class Table {
   async filterOptions(column: string): Promise<string[]> {
     return step(`read the ${column} filter options`, async () => {
       await this.page.getByRole('combobox', { name: `Filter by ${column}` }).click();
+      // The menu renders in a portal after the click, and allInnerTexts does not wait.
+      await expect(this.page.getByRole('listbox')).toBeVisible();
       const options = await this.page.getByRole('option').allInnerTexts();
       // The first entry is the placeholder, not a value.
       const values = options.filter(text => text !== `Filter by ${column}`);
       note(`options: ${values.join(', ')}`);
+      // An open menu hides the rest of the page from roles, so the pager and the
+      // other filters could not be found while it stays open.
+      await this.page.keyboard.press('Escape');
+      await expect(this.page.getByRole('listbox')).toHaveCount(0);
       return values;
     });
   }
@@ -217,12 +223,14 @@ export class Table {
 
   // Done when the rows shown change, so a read that follows never sees the
   // rows from before the filter. Every filter the tests choose removes rows.
-  async chooseFilterOption(option: string): Promise<void> {
-    await step(`choose the filter option ${option}`, async () => {
+  async chooseFilterOption(column: string, option: string): Promise<void> {
+    await step(`choose the ${column} filter option ${option}`, async () => {
       const before = await this.shown();
       note(`before: ${before}`);
+      await this.page.getByRole('combobox', { name: `Filter by ${column}` }).click();
       await this.page.getByRole('option', { name: option, exact: true }).click();
       await this.page.keyboard.press('Escape');
+      await expect(this.page.getByRole('listbox')).toHaveCount(0);
       await expect.poll(() => this.shown()).not.toBe(before);
       note(`after: ${await this.shown()}`);
     });

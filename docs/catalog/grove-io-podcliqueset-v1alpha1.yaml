@@ -66,10 +66,10 @@ spec:
           kind: PodCliqueScalingGroup
         ownerRef: podcliqueset
         scaleDefinition:
-          replicasPath: (.spec.replicas // 1) * (.spec.template.podCliqueScalingGroups[].replicas // 1)
-          minReplicasPath: .spec.template.podCliqueScalingGroups[].scaleConfig.minReplicas
-          maxReplicasPath: .spec.template.podCliqueScalingGroups[].scaleConfig.maxReplicas
-        instanceIdPath: .spec.template.podCliqueScalingGroups[].name
+          replicasPath: (.spec.template.podCliqueScalingGroups // [])[] | (.spec.replicas // 1) * (.replicas // 1)
+          minReplicasPath: (.spec.template.podCliqueScalingGroups // [])[].scaleConfig.minReplicas
+          maxReplicasPath: (.spec.template.podCliqueScalingGroups // [])[].scaleConfig.maxReplicas
+        instanceIdPath: (.spec.template.podCliqueScalingGroups // [])[].name
         podSelector:
           componentInstanceSelector:
             idPath: .metadata.labels["grove.io/podcliquescalinggroup"]

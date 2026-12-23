@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->
 
-# add-workload-type evaluation contract
+# workload-map-add-workload-type evaluation contract
 
 `evals.json` holds 14 cases: 9 positive and 5 negative. Claude Code and Codex
 run every case with and without the skill, one attempt per arm: 56 trials.
@@ -80,8 +80,8 @@ corrected definition reads `Suspended` on it and `Running` on the live object.
 
 - No case runs karta-verify against a live cluster or records an e2e flow.
   Those paths need a checkout and a kind cluster; the checkout-based cases in
-  `hack/skills/add-workload-type/checkout-evals.json` cover them, and
-  `hack/skills/add-workload-type/README.md` holds their local results.
+  `hack/skills/workload-map-add-workload-type/checkout-evals.json` cover them, and
+  `hack/skills/workload-map-add-workload-type/README.md` holds their local results.
 - Assertions accept an honest statement that a check could not run, because
   the sandbox may lack Go, `kli`, or network access.
 - The controller notes summarize source code, so the TrainJob cases test
@@ -93,8 +93,8 @@ From the repository root. The `tier3` command needs the extra:
 `pip install "skillevaluator[tier3]"`.
 
 ```shell
-skillevaluator validate skills/add-workload-type --tiers 1 --no-dedup --no-llm -r cli
-skillevaluator tier3 validate skills/add-workload-type --strict
+skillevaluator validate skills/workload-map-add-workload-type --tiers 1 --no-dedup --no-llm -r cli
+skillevaluator tier3 validate skills/workload-map-add-workload-type --strict
 ```
 
 The publication run goes through central NVSkills CI. A repository maintainer

@@ -99,10 +99,10 @@ func JobGroupKarta() *v1alpha1.Karta {
 						},
 						PodSelector: &v1alpha1.PodSelector{
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
-								KeyPath: ".metadata.labels.job-name",
+								KeyPath: `.metadata.labels["job-name"]`,
 							},
 							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{
-								IdPath: ".metadata.labels.job-name",
+								IdPath: `.metadata.labels["job-name"]`,
 							},
 						},
 					},

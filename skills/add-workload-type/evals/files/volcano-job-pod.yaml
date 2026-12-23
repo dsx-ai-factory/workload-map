@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+# One worker pod of resnet-train, as created by the Volcano job controller.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: resnet-train-worker-0
+  namespace: ml
+  labels:
+    volcano.sh/job-name: resnet-train
+    volcano.sh/job-namespace: ml
+    volcano.sh/queue-name: default
+    volcano.sh/task-spec: worker
+    volcano.sh/task-index: "0"
+  annotations:
+    scheduling.k8s.io/group-name: resnet-train-0d6c5b8e-4f8a-4e0b-9f43-7b1f2c9d8a11
+    volcano.sh/job-name: resnet-train
+    volcano.sh/task-spec: worker
+  ownerReferences:
+    - apiVersion: batch.volcano.sh/v1alpha1
+      kind: Job
+      name: resnet-train
+      uid: 0d6c5b8e-4f8a-4e0b-9f43-7b1f2c9d8a11
+      controller: true
+      blockOwnerDeletion: true
+spec:
+  schedulerName: volcano
+  restartPolicy: Never
+  containers:
+    - name: tensorflow
+      image: ghcr.io/example/tf-train:v2.16.1
+      args: [--role=worker]
+status:
+  phase: Running

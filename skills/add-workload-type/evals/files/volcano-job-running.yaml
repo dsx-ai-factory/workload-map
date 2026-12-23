@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+# A running Volcano Job with a parameter server and two workers.
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata:
+  name: resnet-train
+  namespace: ml
+  uid: 0d6c5b8e-4f8a-4e0b-9f43-7b1f2c9d8a11
+spec:
+  schedulerName: volcano
+  queue: default
+  minAvailable: 3
+  maxRetry: 3
+  policies:
+    - event: PodEvicted
+      action: RestartJob
+  tasks:
+    - name: ps
+      replicas: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: tensorflow
+              image: ghcr.io/example/tf-train:v2.16.1
+              args: [--role=ps]
+              resources:
+                requests: {cpu: "1", memory: 2Gi}
+                limits: {cpu: "1", memory: 2Gi}
+    - name: worker
+      replicas: 2
+      minAvailable: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: tensorflow
+              image: ghcr.io/example/tf-train:v2.16.1
+              args: [--role=worker]
+              resources:
+                requests: {cpu: "2", memory: 4Gi, nvidia.com/gpu: "1"}
+                limits: {cpu: "2", memory: 4Gi, nvidia.com/gpu: "1"}
+status:
+  state:
+    phase: Running
+    lastTransitionTime: "2026-12-02T09:14:41Z"
+  minAvailable: 3
+  running: 3
+  retryCount: 0
+  version: 1
+  taskStatusCount:
+    ps:
+      phase: {Running: 1}
+    worker:
+      phase: {Running: 2}

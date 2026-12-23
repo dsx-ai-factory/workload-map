@@ -59,6 +59,10 @@ Parts of the existing tree that predate a rule. Copy the shape, not these.
 | `apps-statefulset-v1.yaml` | Rules without the `(.status.observedGeneration // 0) > 0` guard | Require a controller-written field in every settled rule (step 5) |
 | `kubeflow-org-pytorchjob-v1.yaml`, `kubeflow-org-mpijob-v2beta1.yaml` | `Initializing` on `Created` alone | AND the absence of every later condition (step 5) |
 | `kubeflow-org-pytorchjob-v1.yaml`, `kubeflow-org-mpijob-v2beta1.yaml` | One fixed child per optional map key | One multi-instance child keyed by the map (step 3) |
+| `jobset-x-k8s-io-jobset-v1alpha2.yaml`, `leaderworkerset-x-k8s-io-leaderworkerset-v1.yaml`, `batch-job-v1.yaml`, the Deployment's second `Initializing` rule | Rules that are not exclusive, so a frame reads `Running,Initializing` or `Running,Degraded` | Check every pair (step 5) |
+| `grove-io-podcliqueset-v1alpha1.yaml` | `[]` on an optional list (`podCliqueScalingGroups[]`) | `[]?` (step 4) |
+| `serving-knative-dev-service-v1.yaml` | `Failed` on any `Ready=False` | Split by reason (step 5) |
+| `serving-kserve-io-inferenceservice-v1beta1.yaml`, `ray-io-raycluster-v1.yaml`, `ray-io-rayjob-v1.yaml`, `kueue-x-k8s-io-workload-v1beta2.yaml`, `jobset-x-k8s-io-jobset-v1alpha2.yaml`, the Dynamo and NIMService samples | Frames the controller has written status to that read `Undefined` | `Initializing` for a starting signal (step 5) |
 | The nearest sample's role label key | The `keyPath` value | The target controller's real pod labels (step 6) |
 | Older entries such as `.spec.replicas // 1` | A `//` fallback in a scale path | A plain path (step 4) |
 | The PyTorchJob flow | The `Initializing` revisit before the terminal state | Declare a revisit only when the controller source can produce it (step 8) |

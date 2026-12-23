@@ -3,7 +3,7 @@
 
 # Headlamp Plugin UI e2e Tests - Design Doc
 
-The tool described here lives in `headlamp-plugin/e2e`.
+The tool described here lives in `headlamp-plugin/e2e`. It is merged in parts: the shared package first, then each flow. Until a part is merged, the paths, make targets, and CI steps of that part do not exist yet on the main branch. The WASM replay tier (8.6) and its CI job are already in place.
 
 ## 1. Context and Background
 
@@ -317,7 +317,7 @@ headlamp-plugin/e2e/
 
 Folders are named after their role or the tool they drive, as in most Playwright and Kubernetes e2e projects:
 
-- Types sit in the file whose code uses them. `stub/models/protocol.ts` is the only file with types alone, since the stub server, its client and the tests share it.
+- Types sit in the file whose code uses them. `stub/models/protocol.ts` is the only file with types alone, since the stub server, its client, and the tests share it.
 - Specs end in `.spec.ts` and live in `tests/`, next to `fixtures.ts`, which extends Playwright's `test`. Unit tests of the tool end in `.test.ts`. In a flow they live in `tests/unit/`, which the Playwright config ignores. In `shared`, which has no `tests/`, they sit next to the code they test.
 - File names are kebab-case.
 
@@ -402,7 +402,7 @@ Each resource is recorded in the state file before it is created, so a create th
   - The proof is an owner marker. Before `kind create`, the tool writes a file that only this run names, and the kind config mounts it read-only into the control-plane node.
   - Kind mounts it when it creates the node container, before any setup action, so the proof exists even when kubeadm times out or the create is interrupted. The kubeconfig is no proof, since kind writes it only at the end of a create.
   - The tool deletes the cluster only if the control-plane container mounts that file, as `docker inspect` reports its source.
-  - If the container does not mount it, ownership cannot be proved. The tool then leaves the retained cluster untouched, drops the entry, and prints the cluster name with the command `kind delete cluster --name <cluster>` in the `down` output for manual cleanup.
+  - If the container does not mount it, ownership cannot be proved. The tool then leaves the retained cluster untouched, drops the entry, and prints the cluster name in the `down` output. The message says that the cluster may belong to another actor and must be left in place unless the developer knows that nothing else on the host created a kind cluster of that name. Only then may the developer delete it, with `kind delete cluster --name <cluster> --kubeconfig <a new, empty file>`, so the default kubeconfig is not edited (7.2).
   - No other proof is available in that case. The control-plane container of a cluster that another actor created in the same window has the same name and looks the same, so the tool prefers a leftover cluster to a deleted one that is not its own.
 - The other objects follow the same rule. Every container, image, and network the tool creates carries the label `karta-e2e-run=<run id>`, and its ID is recorded after the create. `down` deletes an object only if its recorded ID still matches, never by name alone.
   - An object created before its ID was recorded (the process stopped between the create and the write) is found by the run label.
@@ -544,16 +544,16 @@ The `karta/sdk` row includes the `engine` tests because the WASM binding marshal
 - On failure the job uploads the kind logs, the command logs, the Playwright test results, and the HTML report, and it always tears down. From `.artifacts/` it uploads only the `logs/` directory of the cluster-backed flow, never the kubeconfigs next to it, which hold cluster credentials.
 - Each step has its own time limit, and the job's limit is above their sum. A step that runs out of time fails as a step, so the diagnostics and the upload still run. In each flow step, `E2E_RUN_TIMEOUT_MINUTES` ends the Playwright run before the step limit, so a run where most tests time out still writes its report and attachments.
 
-The first job implements the `headlamp-plugin` row. It is the Headlamp Plugin UI E2E job in `.github/workflows/ci.yaml`, and it also runs when that workflow file changes. It calls the make targets, except for the two teardown steps, which call each flow's `down` script directly. It builds the plugin once and installs the tool and Chromium. It runs the tool's checks (`tsc`, `lint`, `format:check`, and the unit tests). It then runs the cluster-independent flow and the cluster-backed flow, and writes the time of each to the job summary. The cluster-backed flow runs even when the cluster-independent one fails, so one run reports the failures of both. A teardown step after each flow always runs. The plugin's own lint and unit tests run in the separate Headlamp Plugin Build job. The jobs for the other rows come later (13). The WASM Replay job runs `make test-wasm-replay` on every change, with Go and Node only.
+The first job implements the `headlamp-plugin` row. It is the Headlamp Plugin UI E2E job in `.github/workflows/ci.yaml`, and it also runs when that workflow file changes. It arrives with the shared package, which adds the install and check steps, and each flow adds its own steps when it is merged. It calls the make targets, except for the two teardown steps, which call each flow's `down` script directly. It builds the plugin once and installs the tool and Chromium. It runs the tool's checks (`tsc`, `lint`, `format:check`, and the unit tests). It then runs the cluster-independent flow and the cluster-backed flow, and writes the time of each to the job summary. The cluster-backed flow runs even when the cluster-independent one fails, so one run reports the failures of both. A teardown step after each flow always runs. The plugin's own lint and unit tests run in the separate Headlamp Plugin Build job. The jobs for the other rows come later (13). The WASM Replay job runs `make test-wasm-replay` on every change, with Go and Node only.
 
 ### 8.6 WASM Replay Tier
 
-Today nothing runs the compiled `karta.wasm` against the catalog. The `karta-wasm` Go tests run the bindings natively, and the plugin's `karta.test.ts` mocks `WebAssembly.instantiateStreaming`. This tier closes that gap. It joins the gate in 8.5 after its known failure is fixed (point 2).
+Today nothing runs the compiled `karta.wasm` against the catalog. The `karta-wasm` Go tests run the bindings natively, and the plugin's `karta.test.ts` mocks `WebAssembly.instantiateStreaming`. This tier closes that gap. It is not part of the 8.5 gate: it runs in its own CI job, the WASM Replay job, on every change.
 
 It is a Node test with no Headlamp and no browser:
 
 1. It depends on `make karta-wasm`. It loads `karta-wasm/karta.wasm` and the `karta-wasm/wasm_exec.js` that the target copied from the same Go toolchain, never a global copy. It runs the file in the global scope, creates the Go object, calls `go.run` without awaiting it (the module ends in `select{}`), and polls for the registered global with a deadline. A missing file fails with a message that names the make target. It then calls the same bindings the plugin calls.
-2. For every recording under `test/e2e/recorded_data`, it takes the definition the recording names from `docs/catalog`, walks the recorded states, and asserts that the phases the engine returns include the recorded state. The Go replay suite makes the same assertion on `MatchedStatuses`, while the WASM binding returns `Status.Phases` of the tree. The two use different engine paths, so a disagreement on a recording is a bug in the engine or the binding. The first run found one: the three grove PodCliqueSet recordings fail, because the catalog expression of the scaling groups iterates over a field those workloads do not have. The Go replay never evaluates it, since it only reads the root status. The tier runs in CI in its own job, so the fix of the catalog is checked there.
+2. For every recording under `test/e2e/recorded_data`, it takes the definition the recording names from `docs/catalog`, walks the recorded states, and asserts that the phases the engine returns include the recorded state. The Go replay suite makes the same assertion on `MatchedStatuses`, while the WASM binding returns `Status.Phases` of the tree. The two use different engine paths, so a disagreement on a recording is a bug in the engine or the binding. The first run found one, since fixed: the three grove PodCliqueSet recordings failed, because the catalog expression of the scaling groups iterated over a field those workloads do not have. The Go replay did not catch it, since it only reads the root status.
 3. It runs in seconds and covers every definition that has a recording. A definition without a recording is not covered by either replay, so the tier prints the definitions it could not cover, to keep the gap visible. A new definition ships with a recording (the repository rule), which closes the gap for it.
 
 The test lives in `karta-wasm/test/replay/recordings.test.ts`, because it tests the engine and needs neither flow nor the plugin. It runs from the npm package in `karta-wasm/test`, whose dependencies are a YAML parser for the recordings and Prettier for its format check. `make test-wasm-replay` builds `karta.wasm` and runs it. It runs in the WASM Replay job of `.github/workflows/ci.yaml`, not in `make check`. It reads the recording format itself, in a few lines of TypeScript.
@@ -576,7 +576,7 @@ The following table lists each choice, its version, and the reason for it.
 | Stub API | Node `http` module, in a pinned Node image | built in, image in `image-versions.yaml` | No npm dependency. The one pin it adds is the Node image (9.3). |
 | Packages | npm workspaces | built in | Two flows and a shared package in one folder. |
 
-All dependencies are development dependencies. The direct ones have MIT, Apache-2.0 or ISC licenses. The plugin's lint config brings in the same transitive packages it brings into the plugin, `axe-core` (MPL-2.0) among them.
+All dependencies are development dependencies. The direct ones have MIT, Apache-2.0, or ISC licenses. The plugin's lint config brings in the same transitive packages it brings into the plugin, `axe-core` (MPL-2.0) among them.
 
 ### 9.1 Playwright over Cypress
 
@@ -629,7 +629,7 @@ The tool follows these rules:
 The first version has these limits:
 
 - CI runs the UI flows only for a change under `headlamp-plugin` or to the workflow (8.5). The WASM replay tier runs in its own CI job on every change, and is not part of `make check`.
-- A `kind create` that fails or is interrupted before it starts the control-plane container leaves nothing to clean up. A retained cluster whose control-plane does not mount this run's owner marker is left for manual cleanup (7.1), and the tool prints the name and the delete command.
+- A `kind create` that fails or is interrupted before it starts the control-plane container leaves nothing to clean up. A retained cluster whose control-plane does not mount this run's owner marker is left for manual cleanup (7.1), and the tool prints its name and the check to make before deleting it.
 - A saturated host makes API servers slow. Headlamp then shows "Failed to get authentication information", and the control-plane containers can restart. Stop other clusters and run again. The tool warns when the host load is high.
 - The stub can drift from the real API. One cluster-backed test checks the 403 shape, and the other stub behaviors have no check yet.
 - The manifests have no pods. Four kind clusters use more memory and start slower than simulated ones.

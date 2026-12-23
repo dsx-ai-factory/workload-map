@@ -110,20 +110,21 @@ for (const file of files) {
     const definitionJSON = JSON.stringify(parse(readFileSync(join(catalogDir, name), 'utf8')));
     let checked = 0;
     for (const [i, event] of recording.events.entries()) {
-      if (event.kind !== 'STATE' || !event.state) {
+      if (event.kind !== 'STATE') {
         continue;
+      }
+      const state = event.state;
+      if (!state) {
+        throw new Error(`event ${i}: STATE event has no state`);
       }
       checked++;
       const envelope = karta.buildTree(definitionJSON, JSON.stringify(event.object));
-      assert.equal(envelope.error, null, `event ${i} (${event.state}): ${envelope.error}`);
+      assert.equal(envelope.error, null, `event ${i} (${state}): ${envelope.error}`);
       const tree = JSON.parse(envelope.data ?? 'null') as { Status?: { Phases?: string[] } };
-      // An empty list is the engine's Undefined, as the plugin shows it.
-      const phases = tree?.Status?.Phases?.length ? tree.Status.Phases : ['Undefined'];
+      const phases = tree?.Status?.Phases ?? [];
       assert.ok(
-        phases.includes(event.state),
-        `event ${i}: the engine returned ${JSON.stringify(phases)}, recorded state was ${
-          event.state
-        }`
+        phases.includes(state),
+        `event ${i}: the engine returned ${JSON.stringify(phases)}, recorded state was ${state}`
       );
     }
     // A recording with nothing to replay would pass without a check.

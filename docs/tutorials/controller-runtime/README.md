@@ -28,6 +28,20 @@ The example is a standalone Go module. Its local `replace` directive selects the
 
 The [example controller](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/tutorials/controller-runtime/controller.go) selects the definition whose root component matches the workload's group, version, and kind. It reads status, scale, and resource requests from the workload and uses the definition to find the pod templates to label. For the sequence of reads and writes, see [How a Reconcile Loop Is Structured](../../building-on-workload-map/build-a-controller/how-a-controller-uses-workload-map.md#how-a-reconcile-loop-is-structured).
 
+The SDK compares the workload's `apiVersion` and `kind` with the definition's root kind. It returns an error when they differ or when either is missing. The example controller sets the GVK on its unstructured object before `Get`, so its reads pass. The controller-runtime cache also sets the GVK on typed objects it returns, unless deep copy is disabled. A typed object you build in code, or read through a client that skips the cache, can still have an empty `TypeMeta`. Fill it in on a copy before you pass it to the SDK:
+
+```go
+prepared := obj.DeepCopyObject().(client.Object)
+if gvk := prepared.GetObjectKind().GroupVersionKind(); gvk.Version == "" || gvk.Kind == "" {
+	gvk, err := apiutil.GVKForObject(prepared, scheme)
+	if err != nil {
+		return err
+	}
+	prepared.GetObjectKind().SetGroupVersionKind(gvk)
+}
+factory := resource.NewComponentFactoryFromObject(karta, prepared)
+```
+
 ## Create a Cluster
 
 Create a kind cluster:

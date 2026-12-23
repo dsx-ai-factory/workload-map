@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 
@@ -85,6 +87,10 @@ It answers what a workload would look like before it is submitted.`
 	noDefinitionMessage = "no Karta definition covers this workload type"
 	noDefinitionHint    = `"kli definitions" lists the types Karta covers; ` +
 		"apply a Karta definition to the cluster to cover this one"
+	// noDefinitionCatalogOnlyHint replaces the plain hint under --catalog-only,
+	// which reads no cluster definitions, so applying one would change nothing.
+	noDefinitionCatalogOnlyHint = `"kli definitions --catalog-only" lists the types Karta covers; ` +
+		"retry without --catalog-only to include definitions applied to the cluster"
 )
 
 // errNameRequired names both accepted forms, so a reader sees the one they did
@@ -292,22 +298,7 @@ func describeManifest(
 	case errors.Is(err, definitions.ErrAmbiguous):
 		return nil, warnings, usageError(cmd, err)
 	default:
-		// A CRD serves several versions, and a definition covers the kind at
-		// one of them, so a manifest written at another still resolves.
-		var matches []definitions.Definition
-		for _, match := range resolver.ByRootKind(gvk.Kind) {
-			if strings.EqualFold(catalog.RootKey(match.Karta).Group, gvk.Group) {
-				matches = append(matches, match)
-			}
-		}
-		switch len(matches) {
-		case 0:
-			return nil, warnings, noDefinitionFor(gvk)
-		case 1:
-			target = matches[0]
-		default:
-			return nil, warnings, usageError(cmd, ambiguous(gvk.GroupKind().String(), matches))
-		}
+		return nil, warnings, unsupportedVersion(resolver, gvk, opts.catalogOnly)
 	}
 
 	// No pods: a manifest that never reached the cluster has none, and inventing
@@ -380,8 +371,44 @@ func noDefinitionForType(token string) error {
 	}
 }
 
+// unsupportedVersion is the miss for a manifest's GVK. When a definition covers
+// the same group and kind at another version, it names the covered versions:
+// the SDK rejects a workload whose type differs from the definition's root,
+// because the definition's paths were written against that version's schema.
+// Only versions that resolve to one definition are named, so a reader who
+// retries with one is not sent to an ambiguity error. Under catalogOnly no
+// cluster definition is read, so no hint suggests applying one.
+func unsupportedVersion(resolver *definitions.Resolver, gvk schema.GroupVersionKind, catalogOnly bool) error {
+	var versions []string
+	for _, def := range resolver.ListAll() {
+		root := catalog.RootKey(def.Karta)
+		// An active definition is the only claimant of its GVK, so versions stay unique.
+		if def.Status == definitions.StatusActive && root.GroupKind() == gvk.GroupKind() {
+			versions = append(versions, root.Version)
+		}
+	}
+	if len(versions) == 0 {
+		miss := noDefinitionFor(gvk)
+		if catalogOnly {
+			miss.subject.Hint = noDefinitionCatalogOnlyHint
+		}
+		return miss
+	}
+	// Most stable first, as get lists a kind's versions.
+	slices.SortFunc(versions, func(a, b string) int { return version.CompareKubeAwareVersionStrings(b, a) })
+	available := strings.Join(versions, ", ")
+	miss := noDefinitionFor(gvk)
+	miss.err = fmt.Errorf("%w; available versions: %s", miss.err, available)
+	miss.subject.Hint = fmt.Sprintf("definitions cover %s at versions: %s; write the manifest at one of them",
+		gvk.GroupKind(), available)
+	if !catalogOnly {
+		miss.subject.Hint += ", or apply a Karta definition for this version"
+	}
+	return miss
+}
+
 // noDefinitionFor is the miss for a manifest's GVK that no definition covers.
-func noDefinitionFor(gvk schema.GroupVersionKind) error {
+func noDefinitionFor(gvk schema.GroupVersionKind) noDefinitionNotFound {
 	return noDefinitionNotFound{
 		exitError: exitError{code: ExitNotFound,
 			err: fmt.Errorf("%s: %s", noDefinitionMessage, definitions.FormatGVK(gvk))},

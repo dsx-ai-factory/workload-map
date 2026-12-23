@@ -15,7 +15,7 @@ The Workload Map engine runs in the plugin as WebAssembly (WASM) built from the 
 
 `make test-replay` already proves, offline, that the engine reads the recorded state of every catalog definition that has a recording. It runs the Go code natively, so it does not cover the compiled `karta.wasm` or the way the plugin shows the engine's output. This tool covers that boundary in two parts. A WASM replay tier (8.6) runs the same recordings through the built `karta.wasm` in Node, with no Headlamp and no browser. The browser flows check only that the plugin renders what the engine returns. Engine correctness is proved by the replay suite and the WASM replay tier, never by the browser.
 
-Both UI flows run in CI on every change under `headlamp-plugin` (8.5). Section 8.5 also defines which flow must run on the other kinds of change. Those jobs and the CI job of the WASM replay tier come later (section 13).
+Both UI flows run in CI on every change under `headlamp-plugin` (8.5). Section 8.5 also defines which flow must run on the other kinds of change. Those jobs come later (section 13). The WASM replay tier runs in its own CI job on every change.
 
 ## 2. Goals and Non-Goals
 
@@ -36,7 +36,7 @@ The goals are:
 
 The non-goals for this version are:
 
-- The CI job of the WASM replay tier, and CI jobs for the paths of 8.5 other than `headlamp-plugin`.
+- CI jobs for the paths of 8.5 other than `headlamp-plugin`.
 - Pods in the manifests, and the Workload Details tests that need pods or child objects (8.2, deferred cases).
 - Visual regression (screenshot comparison).
 
@@ -544,7 +544,7 @@ The `karta/sdk` row includes the `engine` tests because the WASM binding marshal
 - On failure the job uploads the kind logs, the command logs, the Playwright test results, and the HTML report, and it always tears down. From `.artifacts/` it uploads only the `logs/` directory of the cluster-backed flow, never the kubeconfigs next to it, which hold cluster credentials.
 - Each step has its own time limit, and the job's limit is above their sum. A step that runs out of time fails as a step, so the diagnostics and the upload still run. In each flow step, `E2E_RUN_TIMEOUT_MINUTES` ends the Playwright run before the step limit, so a run where most tests time out still writes its report and attachments.
 
-The first job implements the `headlamp-plugin` row. It is the Headlamp Plugin UI E2E job in `.github/workflows/ci.yaml`, and it also runs when that workflow file changes. It calls the make targets, except for the two teardown steps, which call each flow's `down` script directly. It builds the plugin once and installs the tool and Chromium. It runs the tool's checks (`tsc`, `lint`, `format:check`, and the unit tests). It then runs the cluster-independent flow and the cluster-backed flow, and writes the time of each to the job summary. The cluster-backed flow runs even when the cluster-independent one fails, so one run reports the failures of both. A teardown step after each flow always runs. The plugin's own lint and unit tests run in the separate Headlamp Plugin Build job. The jobs for the other rows and the job of the WASM replay tier come later (13).
+The first job implements the `headlamp-plugin` row. It is the Headlamp Plugin UI E2E job in `.github/workflows/ci.yaml`, and it also runs when that workflow file changes. It calls the make targets, except for the two teardown steps, which call each flow's `down` script directly. It builds the plugin once and installs the tool and Chromium. It runs the tool's checks (`tsc`, `lint`, `format:check`, and the unit tests). It then runs the cluster-independent flow and the cluster-backed flow, and writes the time of each to the job summary. The cluster-backed flow runs even when the cluster-independent one fails, so one run reports the failures of both. A teardown step after each flow always runs. The plugin's own lint and unit tests run in the separate Headlamp Plugin Build job. The jobs for the other rows come later (13). The WASM Replay job runs `make test-wasm-replay` on every change, with Go and Node only.
 
 ### 8.6 WASM Replay Tier
 
@@ -553,10 +553,10 @@ Today nothing runs the compiled `karta.wasm` against the catalog. The `karta-was
 It is a Node test with no Headlamp and no browser:
 
 1. It depends on `make karta-wasm`. It loads `karta-wasm/karta.wasm` and the `karta-wasm/wasm_exec.js` that the target copied from the same Go toolchain, never a global copy. It runs the file in the global scope, creates the Go object, calls `go.run` without awaiting it (the module ends in `select{}`), and polls for the registered global with a deadline. A missing file fails with a message that names the make target. It then calls the same bindings the plugin calls.
-2. For every recording under `test/e2e/recorded_data`, it takes the definition the recording names from `docs/catalog`, walks the recorded states, and asserts that the phases the engine returns include the recorded state. The Go replay suite makes the same assertion on `MatchedStatuses`, while the WASM binding returns `Status.Phases` of the tree. The two use different engine paths, so a disagreement on a recording is a bug in the engine or the binding. The first run found one: the three grove PodCliqueSet recordings fail, because the catalog expression of the scaling groups iterates over a field those workloads do not have. The Go replay never evaluates it, since it only reads the root status. The tier joins CI after the catalog is fixed.
+2. For every recording under `test/e2e/recorded_data`, it takes the definition the recording names from `docs/catalog`, walks the recorded states, and asserts that the phases the engine returns include the recorded state. The Go replay suite makes the same assertion on `MatchedStatuses`, while the WASM binding returns `Status.Phases` of the tree. The two use different engine paths, so a disagreement on a recording is a bug in the engine or the binding. The first run found one: the three grove PodCliqueSet recordings fail, because the catalog expression of the scaling groups iterates over a field those workloads do not have. The Go replay never evaluates it, since it only reads the root status. The tier runs in CI in its own job, so the fix of the catalog is checked there.
 3. It runs in seconds and covers every definition that has a recording. A definition without a recording is not covered by either replay, so the tier prints the definitions it could not cover, to keep the gap visible. A new definition ships with a recording (the repository rule), which closes the gap for it.
 
-The test lives in `karta-wasm/test/replay/recordings.test.ts`, because it tests the engine and needs neither flow nor the plugin. It runs from the npm package in `karta-wasm/test`, whose dependencies are a YAML parser for the recordings and Prettier for its format check. `make test-wasm-replay` builds `karta.wasm` and runs it. It is not in `make check` or in CI yet (13). It reads the recording format itself, in a few lines of TypeScript.
+The test lives in `karta-wasm/test/replay/recordings.test.ts`, because it tests the engine and needs neither flow nor the plugin. It runs from the npm package in `karta-wasm/test`, whose dependencies are a YAML parser for the recordings and Prettier for its format check. `make test-wasm-replay` builds `karta.wasm` and runs it. It runs in the WASM Replay job of `.github/workflows/ci.yaml`, not in `make check`. It reads the recording format itself, in a few lines of TypeScript.
 
 ## 9. Technology Choices
 
@@ -628,7 +628,7 @@ The tool follows these rules:
 
 The first version has these limits:
 
-- CI runs the UI flows only for a change under `headlamp-plugin` or to the workflow (8.5). The WASM replay tier runs only by hand, with `make test-wasm-replay`.
+- CI runs the UI flows only for a change under `headlamp-plugin` or to the workflow (8.5). The WASM replay tier runs in its own CI job on every change, and is not part of `make check`.
 - A `kind create` that fails or is interrupted before it starts the control-plane container leaves nothing to clean up. A retained cluster whose control-plane does not mount this run's owner marker is left for manual cleanup (7.1), and the tool prints the name and the delete command.
 - A saturated host makes API servers slow. Headlamp then shows "Failed to get authentication information", and the control-plane containers can restart. Stop other clusters and run again. The tool warns when the host load is high.
 - The stub can drift from the real API. One cluster-backed test checks the 403 shape, and the other stub behaviors have no check yet.
@@ -656,7 +656,7 @@ The next steps, in order, are:
 
 1. Run the remaining tests per view (more filters, sorting, search, the refresh interval).
 2. Add pods to the manifests (13.1), and test the workload details page.
-3. Add the CI jobs for the other rows of 8.5, and a CI job for the WASM replay tier after its known failure is fixed.
+3. Add the CI jobs for the other rows of 8.5.
 
 ### 13.1 Adding Pods to the Manifests
 

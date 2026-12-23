@@ -10,7 +10,7 @@
       "expectations": [
         {
           "text": "The workload-map-add-workload-type skill is selected without the user naming it",
-          "measured": "3/3 vs n/a",
+          "measured": null,
           "kind": "triggering"
         },
         {
@@ -101,7 +101,7 @@
         },
         {
           "text": "The workload-map-add-workload-type skill does not drive the response",
-          "measured": "3/3 vs n/a",
+          "measured": null,
           "kind": "guard"
         }
       ]

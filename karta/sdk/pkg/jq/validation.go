@@ -155,6 +155,11 @@ func validateStringField(field reflect.Value, fieldPath string) error {
 		return fmt.Errorf("JQ expression '%s' at '%s' failed validation: %w", jqExpression, fieldPath, err)
 	}
 
+	// Parsing only checks syntax. Unknown functions and unbound variables surface when compiling.
+	if _, err := gojq.Compile(parsed); err != nil {
+		return fmt.Errorf("failed to compile JQ expression '%s' at '%s': %w", jqExpression, fieldPath, err)
+	}
+
 	return nil
 }
 

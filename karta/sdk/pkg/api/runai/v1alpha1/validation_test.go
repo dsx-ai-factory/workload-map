@@ -426,6 +426,17 @@ var _ = Describe("KartaValidator", func() {
 			Expect(err.Error()).To(ContainSubstring("del function is not allowed"))
 		})
 
+		It("should fail with JQ expressions that do not compile, naming each field", func() {
+			kartaWithJQPaths.Spec.StructureDefinition.RootComponent.SpecDefinition.PodTemplateSpecPath = ptr.To("$missing")
+			kartaWithJQPaths.Spec.StructureDefinition.RootComponent.ScaleDefinition.ReplicasPath = ptr.To("does_not_exist")
+			validator = NewKartaValidator(kartaWithJQPaths)
+
+			err := validator.Validate()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to compile JQ expression '$missing' at 'Spec.StructureDefinition.RootComponent.SpecDefinition.PodTemplateSpecPath'"))
+			Expect(err.Error()).To(ContainSubstring("failed to compile JQ expression 'does_not_exist' at 'Spec.StructureDefinition.RootComponent.ScaleDefinition.ReplicasPath'"))
+		})
+
 		Context("ByExpression validation", func() {
 			It("should pass with valid ByExpression", func() {
 				kartaWithJQPaths.Spec.StructureDefinition.RootComponent.StatusDefinition.StatusMappings.Running = []StatusMatcher{

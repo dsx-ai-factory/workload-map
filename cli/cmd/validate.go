@@ -4,12 +4,16 @@
 package cmd
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/workload-map/cli/pkg/definitions"
@@ -23,12 +27,12 @@ const (
 
 	validateLong = `Check a Karta definition file before applying it to a cluster: schema shape,
 required fields, and JQ expression validity. Give a path, or "-" to read the definition
-from stdin.
+from stdin. The input must hold exactly one definition.
 
 Validation is static and fully local, so the command needs no cluster and no kubeconfig.
 It reports whether the definition is well formed, not whether it maps a workload
 correctly. The exit code is the machine interface: 0 when the definition is valid, 1 when
-it is not, and 2 when the file cannot be read as YAML.`
+it is not, and 2 when the file cannot be read as YAML or holds more than one document.`
 
 	validateExample = `  # Validate before applying
   kli validate ./my-karta.yaml
@@ -36,6 +40,11 @@ it is not, and 2 when the file cannot be read as YAML.`
   # In a pipeline
   cat my-karta.yaml | kli validate -`
 )
+
+// leadingEmptyDocuments matches the blank lines, comments, bare separators and end
+// markers that come before any content.
+var leadingEmptyDocuments = regexp.MustCompile(
+	`\A(?:(?:(?:---|\.\.\.)(?:[ \t]+#.*)?|[ \t]*(?:#.*)?)[ \t]*\r?\n)+`)
 
 func newValidateCommand() *cobra.Command {
 	return &cobra.Command{
@@ -57,11 +66,20 @@ func newValidateCommand() *cobra.Command {
 				return usageError(cmd, err)
 			}
 
+			// The strict parse reads only the first document, so empty ones are blanked
+			// out. Keeping their line breaks keeps the line numbers in parse errors.
+			data = leadingEmptyDocuments.ReplaceAllFunc(data, func(empty []byte) []byte {
+				return bytes.Repeat([]byte("\n"), bytes.Count(empty, []byte("\n")))
+			})
+
 			var karta v1alpha1.Karta
 			// UnmarshalStrict rejects an unknown field (a misspelled key) and a
 			// duplicate mapping key, both of which plain Unmarshal drops silently.
 			if err := yaml.UnmarshalStrict(data, &karta); err != nil {
 				return usageError(cmd, fmt.Errorf("parse %s: %w", name, err))
+			}
+			if err := requireSingleDocument(data); err != nil {
+				return usageError(cmd, fmt.Errorf("%s %w", name, err))
 			}
 
 			out := cmd.OutOrStdout()
@@ -93,4 +111,34 @@ func readDefinition(cmd *cobra.Command, path string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("read definition: %w", err)
 	}
 	return path, data, nil
+}
+
+var errMultipleDocuments = errors.New(
+	"holds more than one YAML document; validate checks one definition")
+
+// requireSingleDocument rejects any content after the first document. The caller has
+// already parsed that one, so whatever fails to decode here comes after it. Documents
+// without content do not count, but an explicit null does.
+func requireSingleDocument(data []byte) error {
+	decoder := yamlv3.NewDecoder(bytes.NewReader(data))
+	found := false
+	for {
+		var document yamlv3.Node
+		err := decoder.Decode(&document)
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return errMultipleDocuments
+		}
+
+		content := document.Content[0]
+		if content.Tag == "!!null" && content.Value == "" && content.Style&yamlv3.TaggedStyle == 0 {
+			continue
+		}
+		if found {
+			return errMultipleDocuments
+		}
+		found = true
+	}
 }

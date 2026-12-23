@@ -179,6 +179,94 @@ metadata:
 		})
 	})
 
+	Describe("input with several YAML documents", func() {
+		// Every case runs through both input paths, since each reads its own way.
+		validateBoth := func(content string, check func(stdout string, err error)) {
+			GinkgoHelper()
+			stdout, _, err := runValidate("", writeDefinition(content))
+			check(stdout, err)
+			stdout, _, err = runValidate(content, "-")
+			check(stdout, err)
+		}
+
+		DescribeTable("rejects content beyond the definition",
+			func(before, after string) {
+				validateBoth(before+readCatalog(pytorchCatalog)+after, func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(exitStatus(err)).To(Equal(ExitUsage))
+					Expect(err).To(MatchError(ContainSubstring("holds more than one YAML document")))
+					Expect(stdout).To(BeEmpty())
+				})
+			},
+			Entry("a second valid definition", "", "---\n"+readCatalog(pytorchCatalog)),
+			Entry("a second invalid definition", "", "---\n"+brokenDefinition),
+			Entry("a malformed document", "", "---\nspec: [broken\n"),
+			Entry("a malformed document on the separator line", "", "--- kind: Karta\n"),
+			Entry("a document after an empty one", "", "---\n---\n# comment\n---\nkind: Karta\n"),
+			Entry("a document on the separator line", "", "--- {kind: Karta}\n"),
+			Entry("a document after an end marker", "", "...\n---\nkind: Karta\n"),
+			Entry("content after an end marker", "", "...\nkind: Karta\n"),
+			Entry("an empty mapping", "", "---\n{}\n"),
+			Entry("a scalar", "", "---\ntext\n"),
+			Entry("an empty string", "", "---\n\"\"\n"),
+			Entry("an explicit null", "", "---\nnull\n"),
+			Entry("a tilde null", "", "---\n~\n"),
+			Entry("a tagged null", "", "--- !!null\n"),
+			Entry("an explicit null first", "null\n---\n", ""),
+			Entry("CRLF line endings", "", "---\r\nkind: Karta\r\n"),
+		)
+
+		DescribeTable("ignores documents without content",
+			func(before, after string) {
+				validateBoth(before+readCatalog(pytorchCatalog)+after, func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(stdout).To(HavePrefix("OK: "))
+					Expect(stdout).To(ContainSubstring("(GVK: kubeflow.org/v1/PyTorchJob)"))
+				})
+			},
+			Entry("a leading separator", "---\n", ""),
+			Entry("a directive", "%YAML 1.1\n---\n", ""),
+			Entry("a trailing separator", "", "---\n"),
+			Entry("a trailing separator without a newline", "", "---"),
+			Entry("a trailing end marker", "", "...\n"),
+			Entry("a trailing comment", "", "---\n# comment\n"),
+			Entry("several trailing separators", "", "---\n\n---\n# comment\n---\n"),
+			Entry("a leading comment document", "---\n# comment\n---\n", ""),
+			Entry("several leading separators", "\n--- # comment\n\n---\n  # comment\n---\n", ""),
+			Entry("a leading empty document with an end marker", "---\n...\n---\n", ""),
+			Entry("leading separators with CRLF line endings", "---\r\n# comment\r\n---\r\n", ""),
+		)
+
+		It("still reports the findings of a definition after an empty document", func() {
+			validateBoth("---\n---\n"+brokenDefinition, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitError))
+				Expect(err).To(MatchError(ContainSubstring("2 finding(s)")))
+				Expect(stdout).To(HavePrefix("INVALID: "))
+			})
+		})
+
+		It("keeps the line numbers of the input after an empty document", func() {
+			validateBoth("---\n# comment\n---\nkind: Karta\nkind: Karta\n", func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("line 5: ")))
+			})
+		})
+
+		It("keeps separators inside a block scalar as text", func() {
+			content := strings.Replace(readCatalog(pytorchCatalog), "metadata:\n",
+				"metadata:\n  annotations:\n    example: |\n      one\n      ---\n      two\n", 1)
+
+			validateBoth(content, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stdout).To(HavePrefix("OK: "))
+			})
+		})
+	})
+
 	Describe("the inherited output flag", func() {
 		It("is refused, since the report has only one format", func() {
 			_, err := runValidateFromRoot("validate", catalogPath(pytorchCatalog), "-o", "json")

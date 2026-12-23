@@ -93,7 +93,7 @@ func GrovePodCliqueSet() *v1alpha1.Karta {
 						Kind:     &v1alpha1.GroupVersionKind{Group: "grove.io", Version: "v1alpha1", Kind: "PodCliqueScalingGroup"},
 						OwnerRef: ptr.To("podcliqueset"),
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
-							ReplicasPath:    ptr.To("(.spec.template.podCliqueScalingGroups // [])[] | (.spec.replicas // 1) * (.replicas // 1)"),
+							ReplicasPath:    ptr.To("(.spec.replicas // 1) as $r | (.spec.template.podCliqueScalingGroups // [])[] | $r * (.replicas // 1)"),
 							MinReplicasPath: ptr.To("(.spec.template.podCliqueScalingGroups // [])[].scaleConfig.minReplicas"),
 							MaxReplicasPath: ptr.To("(.spec.template.podCliqueScalingGroups // [])[].scaleConfig.maxReplicas"),
 						},

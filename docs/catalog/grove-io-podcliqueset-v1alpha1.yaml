@@ -66,7 +66,7 @@ spec:
           kind: PodCliqueScalingGroup
         ownerRef: podcliqueset
         scaleDefinition:
-          replicasPath: (.spec.template.podCliqueScalingGroups // [])[] | (.spec.replicas // 1) * (.replicas // 1)
+          replicasPath: (.spec.replicas // 1) as $r | (.spec.template.podCliqueScalingGroups // [])[] | $r * (.replicas // 1)
           minReplicasPath: (.spec.template.podCliqueScalingGroups // [])[].scaleConfig.minReplicas
           maxReplicasPath: (.spec.template.podCliqueScalingGroups // [])[].scaleConfig.maxReplicas
         instanceIdPath: (.spec.template.podCliqueScalingGroups // [])[].name

@@ -215,7 +215,7 @@ output                            json   environment: KARTA_OUTPUT
 catalog-experimental-definitions  false  default
 ```
 
-For the possible sources, refer to [kli config view](../reference/cli-command-reference.md#kli-config-view).
+For the possible sources, refer to [`kli config view`](../reference/cli-command-reference.md#kli-config-view).
 
 ## Use kli in Scripts
 

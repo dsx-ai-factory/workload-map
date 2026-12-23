@@ -217,7 +217,7 @@ If `kli` rejects a value or a key from the environment or the config file, the c
 
 For the keys and how to set them, refer to [Config File and Environment Variables](#config-file-and-environment-variables).
 
-Examples:
+The following examples show the settings that apply, and check a config file before you use it:
 
 ```bash
 # Which output format applies, and what sets it?

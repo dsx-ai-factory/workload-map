@@ -55,7 +55,7 @@ Workload Map provides the following tools for developers.
 
 ### CLI Tools
 
-The `kli` command-line tool inspects workloads through their definitions. It supports table, JSON, and YAML output and shell completion. It has five commands.
+The `kli` command-line tool inspects workloads through their definitions. It supports table, JSON, and YAML output and shell completion. The following table lists its main commands.
 
 | Command | Description |
 | --- | --- |

@@ -22,6 +22,8 @@ type ComponentReader interface {
 	ExtractFragmentedPodSpec(ctx context.Context, definition v1alpha1.ComponentDefinition) ([]FragmentedPodSpec, error)
 	ExtractScale(ctx context.Context, definition v1alpha1.ComponentDefinition) ([]Scale, error)
 	ExtractStatus(ctx context.Context, definition v1alpha1.ComponentDefinition) (*Status, error)
+	// ExtractInstanceIds returns the instance ids of the component. GetInstanceIds rejects empty ids (a lone "" means a
+	// single instance); operations that key results by instance id reject duplicates.
 	ExtractInstanceIds(ctx context.Context, definition v1alpha1.ComponentDefinition) ([]string, error)
 	GetObject() (map[string]interface{}, error)
 }

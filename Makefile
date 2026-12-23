@@ -30,7 +30,7 @@ COMPONENTS := lib cli operator exporter karta-wasm release-helper operator-updat
 # Every Go module in the repo. The tidy target fans out over this rather than
 # COMPONENTS because an untidy manifest in a module that ships no
 # binary (the examples, the e2e fixtures) still breaks a downstream `go get`.
-GO_MODULES := karta/sdk cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release hack/renovate \
+GO_MODULES := karta/sdk karta/sdk/examples/kyverno-cel cli karta-wasm operator dsx-workload-exporter dsx-workload-exporter/test/integration test/e2e hack/imagelock hack/operator-updates hack/pr-issue-gate hack/release hack/renovate \
 	docs/tutorials/quickstart docs/tutorials/controller-runtime \
 	hack/e2e/operators/nim/image
 
@@ -172,29 +172,43 @@ uninstall-cli-local: ## Run uninstall-cli against $HOME/.local/bin
 
 ##@ Library (karta/sdk module)
 
+KYVERNO_DIR ?= ../kyverno
+KYVERNO_CEL_PLATFORM ?= linux/$(shell go env GOARCH)
+KYVERNO_CEL_IMAGE ?= cel-karta:local
+
+.PHONY: kyverno-cel-image
+kyverno-cel-image: ## Build the Karta CEL provider with Kyverno's toolchain and load it into Docker
+	"$(KYVERNO_DIR)/examples/cel-plugins/build/build.sh" --platform "$(KYVERNO_CEL_PLATFORM)" \
+		--provider "$(PROJECT_DIR)/karta/sdk" --module examples/kyverno-cel \
+		--load provider "$(KYVERNO_CEL_IMAGE)"
+
 .PHONY: fmt-lib
 fmt-lib: ## Format the library module
 	cd karta/sdk && go fmt ./...
+	go -C karta/sdk/examples/kyverno-cel fmt ./...
 
 .PHONY: fmt-check-lib
 fmt-check-lib: ## Check library formatting without modifying files
 	@set -e; \
 	cd karta/sdk; \
 	dirs="$$(go list -f '{{.Dir}}' ./...)"; \
-	unformatted="$$(gofmt -l $$dirs)"; \
+	unformatted="$$(gofmt -l $$dirs examples/kyverno-cel)"; \
 	test -z "$$unformatted" || { echo "go fmt required:"; echo "$$unformatted"; exit 1; }
 
 .PHONY: vet-lib
 vet-lib: ## go vet the library module
 	cd karta/sdk && go vet ./...
+	go -C karta/sdk/examples/kyverno-cel vet ./...
 
 .PHONY: lint-lib
 lint-lib: golangci-lint ## Lint the library module (set VERBOSE=1 for -v)
 	cd karta/sdk && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
+	cd karta/sdk/examples/kyverno-cel && $(GOLANGCI_LINT) run $(GOLANGCI_LINT_FLAGS) -c $(PROJECT_DIR)/.golangci.yml
 
 .PHONY: test-lib
-test-lib: lib-generate-mocks ## Run the library tests, plus the offline e2e recorder and predicate tests
+test-lib: lib-generate-mocks ## Test the library, Kyverno CEL provider, offline e2e recorder and predicates
 	cd karta/sdk && go test ./...
+	go -C karta/sdk/examples/kyverno-cel test ./...
 	cd test/e2e && go test ./recorder/...
 	cd test/e2e && go test -run '^TestPredicates' ./flows/
 

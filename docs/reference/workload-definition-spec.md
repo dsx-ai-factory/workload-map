@@ -220,6 +220,8 @@ The `podSelector` field defines how to identify the pods of a component, or of a
 
 A key and a value selector that associates a pod with the component. If you omit `value`, the selector checks only that the key exists.
 
+The type selectors of pod-bearing components (any component whose `specDefinition` sets `podTemplateSpecPath`, `podSpecPath`, or `fragmentedPodSpecDefinition`) must be disjoint. When a definition has only one pod-bearing component, the SDK assigns every pod to it without evaluating its selector. Otherwise, when a pod matches more than one of them, the SDK infers no component and returns an error that names the matching components in sorted order; if a selector fails to evaluate, the SDK returns that selector error instead. The exporter then leaves a new pod without a component. A pod it already attributed to the same workload keeps that component, with the failure reason `evaluation_failed`.
+
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `keyPath` | string | Yes | The JQ path to the identifying key/label on the pod. The JQ path is evaluated against individual pod objects, not the root resource spec. |

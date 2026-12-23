@@ -167,7 +167,7 @@ Checks a definition file before you apply it to a cluster. It checks the shape o
 kli validate <FILE> [options]
 ```
 
-Give a path, or `-` to read the definition from standard input. The validation is static and fully local, so the command needs no cluster and no kubeconfig. It reports whether the definition is well formed, not whether it maps a workload correctly. It also does not reject unknown field names.
+Give a path, or `-` to read the definition from standard input. The input must hold exactly one definition. Documents that are blank or hold only comments are ignored. The validation is static and fully local, so the command needs no cluster and no kubeconfig. It reports whether the definition is well formed, not whether it maps a workload correctly. It also does not reject unknown field names.
 
 The command has no options of its own. Its exit code is the interface for scripts. For the exit codes, refer to [Exit Codes](#exit-codes).
 
@@ -273,4 +273,4 @@ For `kli validate`:
 | --- | --- |
 | `0` | The definition is valid. |
 | `1` | The definition is not valid. |
-| `2` | The file cannot be read as YAML. |
+| `2` | The file cannot be read as YAML, or it holds more than one document. |

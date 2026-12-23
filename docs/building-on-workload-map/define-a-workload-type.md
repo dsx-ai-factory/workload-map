@@ -186,7 +186,7 @@ The exit code reports the result:
 | --- | --- |
 | `0` | The definition is valid. |
 | `1` | The definition is not valid. The output lists each finding. |
-| `2` | The file cannot be read as YAML. |
+| `2` | The file cannot be read as YAML, or it holds more than one document. |
 
 ## Check the Definition Against a Real Workload
 

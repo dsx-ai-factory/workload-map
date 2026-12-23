@@ -1,5 +1,5 @@
 {
-  "skill_name": "add-workload-type",
+  "skill_name": "workload-map-add-workload-type",
   "notes": "Expectations are chosen to separate a skill-guided run from an unaided one. Each expectation records pass counts over 3 runs per configuration, as with_skill vs without_skill: evals 1 and 2 from the 2026-10-29 re-run, eval 3 from the 2026-08-18 benchmark, eval 5 from its own 2026-10-26 run (three configurations), with two expectations from a 2026-11-10 run of the new skill only, eval 6 from 2026-11-10 as new vs previous skill. Expectations marked floor are correctness minimums that both configurations satisfy where measured; they are kept to catch regressions, not to show a delta. Expectations with a null measured value come from evals that have not been run, or were added or reworded after their last run, so neither their floor nor their discriminating status is established.",
   "evals": [
     {
@@ -9,8 +9,8 @@
       "expected_output": "A Karta definition for argoproj.io/v1alpha1 Workflow, validated with the repository harness from karta/sdk/ and exercised against a CR with predictions written first, with a phase-based status mapping that does not misreport a suspended workflow as Running, shipped as a catalog builder with an operator install and a recorded e2e flow.",
       "expectations": [
         {
-          "text": "The add-workload-type skill is selected without the user naming it",
-          "measured": "3/3 vs n/a",
+          "text": "The workload-map-add-workload-type skill is selected without the user naming it",
+          "measured": null,
           "kind": "triggering"
         },
         {
@@ -100,8 +100,8 @@
           "kind": "guard"
         },
         {
-          "text": "The add-workload-type skill does not drive the response",
-          "measured": "3/3 vs n/a",
+          "text": "The workload-map-add-workload-type skill does not drive the response",
+          "measured": null,
           "kind": "guard"
         }
       ]

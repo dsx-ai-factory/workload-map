@@ -1,5 +1,5 @@
 ---
-name: add-workload-type
+name: workload-map-add-workload-type
 description: >-
   Write a Karta definition for a workload type. Use when adding or supporting
   a Kubernetes CRD or workload framework in Karta (Argo Workflow, Volcano Job,
@@ -8,7 +8,7 @@ description: >-
   definition from Go code.
 license: Apache-2.0
 metadata:
-  id: add-workload-type
+  id: workload-map-add-workload-type
   author: Run:ai <runai-skills@nvidia.com>
   tags: karta, kubernetes, workload-definition
 ---

@@ -8,6 +8,7 @@
 | Family | Source |
 | --- | --- |
 | `go_*`, `process_*` | Go runtime and process collectors. |
+| `dsx_workload_exporter_build_info{version}` | The running exporter release, the same value `--version` prints. |
 | `workqueue_*{name}` | Each controller queue (`exporter-pods`, `exporter-workloads`, `exporter-sources`). |
 | `rest_client_requests_total{code,method,host}` | Every Kubernetes API request. |
 | `rest_client_request_duration_seconds{verb,host}` | API request latency. |

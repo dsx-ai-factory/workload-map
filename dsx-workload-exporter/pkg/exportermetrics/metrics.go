@@ -13,6 +13,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"k8s.io/client-go/tools/metrics"
 	"k8s.io/client-go/util/workqueue"
+
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version"
 )
 
 type queueProvider struct{}
@@ -62,6 +64,10 @@ var (
 		Name: "rest_client_rate_limiter_duration_seconds", Help: "Client-side rate limiter wait before a Kubernetes API request, by verb and host.",
 		Buckets: []float64{0.005, 0.025, 0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60},
 	}, []string{"verb", "host"})
+
+	buildInfo = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dsx_workload_exporter_build_info", Help: "Build information for the DSX workload exporter.",
+	}, []string{"version"})
 )
 
 // Register adds the exporter's own metrics to registry. The client-go hooks are process-wide and install once.
@@ -71,11 +77,12 @@ func Register(registry prometheus.Registerer) error {
 		RequestLatency:     latency{requestLatency},
 		RateLimiterLatency: latency{rateLimiterLatency},
 	})
+	buildInfo.WithLabelValues(version.String()).Set(1)
 	for _, collector := range []prometheus.Collector{
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		queueDepth, queueAdds, queueLatency, queueWorkDuration, queueUnfinished, queueLongestRunning, queueRetries,
-		requestResults, requestLatency, rateLimiterLatency,
+		requestResults, requestLatency, rateLimiterLatency, buildInfo,
 	} {
 		if err := registry.Register(collector); err != nil {
 			return err

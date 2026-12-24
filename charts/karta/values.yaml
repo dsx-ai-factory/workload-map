@@ -25,6 +25,23 @@ operator:
 exporter:
   enabled: false
 
+  # Exporter Pods. More than 1 requires leaderElection.enabled.
+  replicas: 1
+  # Elect, through a Lease, the one Pod that serves the Pod and workload series.
+  # Every Pod watches the cluster, can become ready, and serves its own
+  # dsx_exporter_observation_valid and dsx_exporter_leader. Refer to
+  # docs/dsx-workload-exporter/configuration.md.
+  leaderElection:
+    enabled: false
+    # A standby takes over this long after the holder last renewed the Lease.
+    # Whole seconds: the Lease records seconds.
+    leaseDuration: 15s
+    # The holder stops serving the series when it cannot renew for this long.
+    # Shorter than leaseDuration and longer than 1.2 times retryPeriod.
+    renewDeadline: 10s
+    # How often each Pod tries to take or renew the Lease.
+    retryPeriod: 2s
+
   # Choose namespaces, workload roots, Pods and owner kinds to observe.
   selection:
     # Skip Kubernetes system namespaces. Set matchExpressions: [] to include them.

@@ -40,6 +40,18 @@ type Components struct {
 	Store           store.PublicationStore
 	Definitions     DefinitionRunner
 	ExcludeStatuses []v1alpha1.ResourceStatus
+	// Elector, when set, chooses the replica that serves workload metrics.
+	// Without one, this replica serves them.
+	Elector Elector
+}
+
+// Elector campaigns for leadership among replicas.
+type Elector interface {
+	// Run campaigns once ready reports true, until ctx ends. It stops
+	// leading, then hands over leadership, before it returns.
+	Run(ctx context.Context, ready func() bool)
+	// Leading reports whether this replica leads now.
+	Leading() bool
 }
 
 const shutdownTimeout = 10 * time.Second
@@ -115,7 +127,11 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 	if ctx.Err() != nil {
 		return listener.Close()
 	}
-	registration, err := collector.Register(a.provider.Meter("dsx-workload-exporter"), a.components.Store, a.components.ExcludeStatuses)
+	var leading func() bool
+	if a.components.Elector != nil {
+		leading = a.components.Elector.Leading
+	}
+	registration, err := collector.RegisterLeading(a.provider.Meter("dsx-workload-exporter"), a.components.Store, a.components.ExcludeStatuses, leading)
 	if err != nil {
 		return errors.Join(fmt.Errorf("register collector: %w", err), listener.Close())
 	}
@@ -138,6 +154,13 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 			runtimeErr = errors.New("exporter runtime stopped unexpectedly")
 		} else if runtimeErr == runCtx.Err() {
 			runtimeErr = nil
+		}
+	}()
+	electorDone := make(chan struct{})
+	go func() {
+		defer close(electorDone)
+		if a.components.Elector != nil {
+			a.components.Elector.Run(runCtx, a.components.Runtime.Ready)
 		}
 	}()
 	serverDone := make(chan error, 1)
@@ -163,6 +186,8 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 		err = errors.Join(err, fmt.Errorf("shutdown metrics server: %w", shutdownErr), server.Close())
 	}
 	<-runtimeDone
+	// The next replica can take over once the Lease is released.
+	<-electorDone
 	if !serverStopped {
 		err = errors.Join(err, <-serverDone)
 	}

@@ -172,6 +172,25 @@ size check below bounds the value, not the exponent. */ -}}
 {{- end -}}
 {{- end -}}
 
+{{/*
+Checks exporter.replicas and exporter.leaderElection, and prints true when the
+exporter Pods elect a leader. A null leaderElection turns election off.
+*/}}
+{{- define "karta.exporter.electing" -}}
+{{- $enabled := dig "leaderElection" "enabled" false .Values.exporter -}}
+{{- if not (kindIs "bool" $enabled) -}}
+{{- fail "exporter.leaderElection.enabled must be true or false" -}}
+{{- end -}}
+{{- $replicas := .Values.exporter.replicas -}}
+{{- if not (regexMatch "^[0-9]+$" (toString $replicas)) -}}
+{{- fail (printf "exporter.replicas must be a whole number of 0 or more, not %v" $replicas) -}}
+{{- end -}}
+{{- if and (gt (int $replicas) 1) (not $enabled) -}}
+{{- fail "exporter.replicas above 1 requires exporter.leaderElection.enabled=true: without an election every replica serves the same workload series" -}}
+{{- end -}}
+{{- if $enabled -}}true{{- end -}}
+{{- end -}}
+
 {{- define "karta.exporter.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{ include "karta.exporter.selectorLabels" . }}

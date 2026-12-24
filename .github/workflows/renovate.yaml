@@ -96,6 +96,13 @@ jobs:
           echo "Renovate base branches: $force"
           echo "force=$force" >> "$GITHUB_OUTPUT"
 
+      - name: Read the Kubernetes minor from controller-runtime
+        id: kubernetes
+        run: |
+          config=$(node hack/renovate/kubernetes-limit.mjs)
+          echo "Kubernetes update policy: $config"
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
       - name: Resolve bot identity
         id: identity
         env:
@@ -115,6 +122,7 @@ jobs:
           RENOVATE_REQUIRE_CONFIG: required
           RENOVATE_BINARY_SOURCE: global
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
+          RENOVATE_CONFIG: ${{ steps.kubernetes.outputs.config }}
           RENOVATE_FORCE: ${{ steps.branches.outputs.force }}
           # Every PR regenerates licenses. Go module updates first synchronize
           # only the runtime inventories for the matching branch layout.

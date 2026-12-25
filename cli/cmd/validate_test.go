@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -179,22 +180,101 @@ metadata:
 		})
 	})
 
-	Describe("the inherited output flag", func() {
-		It("is refused, since the report has only one format", func() {
-			_, err := runValidateFromRoot("validate", catalogPath(pytorchCatalog), "-o", "json")
+	Describe("the JSON report", func() {
+		It("describes a valid definition", func() {
+			path := catalogPath(pytorchCatalog)
 
-			Expect(exitStatus(err)).To(Equal(ExitUsage))
-			Expect(err).To(MatchError(ContainSubstring("--output is not supported by kli validate")))
-		})
-
-		It("still validates when the format came from the environment", func() {
-			GinkgoT().Setenv("KARTA_OUTPUT", "json")
-
-			out, err := runValidateFromRoot("validate", catalogPath(pytorchCatalog))
+			stdout, stderr, err := runValidate("", path, "-o", "json")
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(out).To(HavePrefix("OK: "))
+			Expect(stderr).To(BeEmpty())
+			Expect(decodeReport(stdout)).To(Equal(validateReport{
+				File: path, Valid: true, GVK: "kubeflow.org/v1/PyTorchJob", Findings: []validateFinding{},
+			}))
+			Expect(stdout).To(ContainSubstring(`"findings": []`))
 		})
+
+		It("names stdin as the file", func() {
+			stdout, _, err := runValidate(readCatalog(pytorchCatalog), "-", "-o", "json")
+
+			Expect(err).NotTo(HaveOccurred())
+			report := decodeReport(stdout)
+			Expect(report.File).To(Equal("stdin"))
+			Expect(report.Valid).To(BeTrue())
+		})
+
+		It("lists every finding of an invalid definition and keeps exit code 1", func() {
+			stdout, _, err := runValidate(brokenDefinition, "-", "-o", "json")
+
+			Expect(exitStatus(err)).To(Equal(ExitError))
+			Expect(err).To(MatchError(ContainSubstring("2 finding(s) in stdin")))
+			report := decodeReport(stdout)
+			Expect(report.Valid).To(BeFalse())
+			Expect(report.GVK).To(Equal("kubeflow.org/v1/PyTorchJob"))
+			Expect(report.Findings).To(HaveLen(2))
+			Expect(report.Findings).To(ContainElement(HaveField("Message",
+				ContainSubstring("child component 'runner' has no owner ref"))))
+			Expect(report.Findings).To(ContainElement(HaveField("Message",
+				ContainSubstring("failed to parse JQ expression '.spec.x['"))))
+		})
+
+		DescribeTable("reports input it cannot read and keeps exit code 2",
+			func(stdin, arg, wantFile, wantMessage string) {
+				stdout, _, err := runValidate(stdin, arg, "-o", "json")
+
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(decodeReport(stdout)).To(Equal(validateReport{
+					File: wantFile, Findings: []validateFinding{{Message: err.Error()}},
+				}))
+				Expect(err).To(MatchError(ContainSubstring(wantMessage)))
+			},
+			Entry("a path that does not exist", "", "./no-such-file.yaml", "./no-such-file.yaml", "read definition"),
+			Entry("content that is not a YAML mapping", "just a string\n", "-", "stdin", "parse stdin"),
+			Entry("an unknown field", "apiVersion: run.ai/v1alpha1\nkind: Karta\nmetadata:\n  lables: {}\n", "-", "stdin", "lables"),
+		)
+
+		It("leaves a usage error out of stdout", func() {
+			stdout, _, err := runValidate("", "a.yaml", "b.yaml", "-o", "json")
+
+			Expect(exitStatus(err)).To(Equal(ExitUsage))
+			Expect(stdout).To(BeEmpty())
+		})
+
+		It("is reached through the root command", func() {
+			out, err := runValidateFromRoot("validate", catalogPath(pytorchCatalog), "-o", "json")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decodeReport(out).Valid).To(BeTrue())
+		})
+	})
+
+	Describe("the output flag", func() {
+		It("prints the text report for -o table", func() {
+			stdout, _, err := runValidate("", catalogPath(pytorchCatalog), "-o", "table")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stdout).To(HavePrefix("OK: "))
+		})
+
+		It("refuses a format the report does not have", func() {
+			_, _, err := runValidate("", catalogPath(pytorchCatalog), "-o", "yaml")
+
+			Expect(exitStatus(err)).To(Equal(ExitUsage))
+			Expect(err).To(MatchError(ContainSubstring("must be one of table, json")))
+		})
+
+		DescribeTable("keeps the text report when the format came from the environment",
+			func(format string) {
+				GinkgoT().Setenv("KARTA_OUTPUT", format)
+
+				out, err := runValidateFromRoot("validate", catalogPath(pytorchCatalog))
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(HavePrefix("OK: "))
+			},
+			Entry("json", "json"),
+			Entry("a format validate does not render", "yaml"),
+		)
 	})
 
 	It("never needs a cluster", func() {
@@ -241,6 +321,21 @@ func runValidateFromRoot(args ...string) (string, error) {
 
 	err := cmd.Execute()
 	return out.String(), err
+}
+
+// decodeReport fails the spec unless stdout is exactly one JSON report with no
+// field outside the documented set.
+func decodeReport(stdout string) validateReport {
+	decoder := json.NewDecoder(strings.NewReader(stdout))
+	decoder.DisallowUnknownFields()
+	var report validateReport
+	Expect(decoder.Decode(&report)).To(Succeed(), stdout)
+	Expect(decoder.More()).To(BeFalse(), stdout)
+
+	var fields map[string]any
+	Expect(json.Unmarshal([]byte(stdout), &fields)).To(Succeed())
+	Expect(fields).To(HaveLen(4), stdout)
+	return report
 }
 
 func writeDefinition(content string) string {

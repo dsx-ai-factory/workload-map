@@ -62,7 +62,7 @@ The `kli` command-line tool inspects workloads through their definitions. It sup
 | `get` | Lists workloads. |
 | `describe` | Shows the resolved structure and status of a workload, or of a manifest that you have not yet submitted. |
 | `definitions` | Lists the definitions from the built-in catalog and the cluster, or outputs one definition by name. |
-| `validate` | Checks a definition file. |
+| `validate` | Checks a definition file. With `-o json`, it reports the result as JSON for editors and CI. |
 
 Use `--timeout` with `get`, `describe`, or `definitions` to limit the total time the command spends reading from Kubernetes.
 

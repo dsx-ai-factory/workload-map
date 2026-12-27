@@ -65,6 +65,29 @@ Fake GPU Operator is always included, cert-manager follows `CERT_MANAGER` and
 webhook/dependency settings, and KAI Scheduler is included whenever Grove is
 selected. `--list` shows both infrastructure and workloads.
 
+### Named clusters
+
+`up.sh` writes the kubeconfig (`kind create cluster`, or `kind export kubeconfig`
+on a reused cluster) and runs `kubectl config use-context` against whatever
+`KUBECONFIG` resolves to. An explicit `KUBECONFIG=<file>` wins. Otherwise a
+non-default `CLUSTER_NAME` resolves to `~/.kube/kind-<name>.kubeconfig`, and the
+default (`karta-e2e`) resolves to the shared `~/.kube/config`, which switches the
+shell's context away from whatever was selected.
+
+To work on an isolated cluster, export both once per session and pass the same
+`CLUSTER_NAME` to every `make` call. Hand-run `kubectl`, `install.sh` and
+`verify.sh` then hit the test cluster too:
+
+```sh
+export CLUSTER_NAME=<name> KUBECONFIG=~/.kube/kind-<name>.kubeconfig
+make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>
+make record-e2e CLUSTER_NAME=<name> WORKLOADS=<operator>
+make e2e-down CLUSTER_NAME=<name>
+```
+
+With `KUBECONFIG` exported, `make e2e-down` leaves the kubeconfig file and
+`hack/e2e/operators/.installed-versions-<cluster>` in place; remove both.
+
 ## Check for operator updates
 
 ```sh

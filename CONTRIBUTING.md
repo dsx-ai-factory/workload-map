@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->
 
-# Contributing to karta
+# Contributing to Workload Map
 
-Thank you for your interest in contributing to karta! This document provides guidelines and instructions for contributing to this project.
+Thank you for your interest in contributing to Workload Map! This document provides guidelines and instructions for contributing to this project.
 
 ## Developer Certificate of Origin (DCO)
 
@@ -78,18 +78,25 @@ For more information about the DCO, please visit: https://developercertificate.o
 1. Check existing issues and pull requests to see if your contribution is already being addressed
 2. Ensure your code follows the project's coding standards and conventions
 3. Every pull request must reference at least one open GitHub issue in its description. This ensures that all changes are tracked and linked to project requirements or bug reports.
-4. If you do not have write access to this repository, the issue must be assigned to you before you open the pull request:
+4. The issue must be assigned to you before you open the pull request:
    1. Comment on the issue and ask a maintainer to assign it to you.
    2. After the assignment, put a closing keyword with the issue number in the pull request description, for example `Fixes #123`.
 
-   The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Maintainers and bots are exempt. During the initial rollout, the workflow only reports the result.
+   The [PR issue gate](.github/workflows/pr-issue-gate.yaml) workflow closes a pull request that does not meet this rule. Bots are exempt. If a maintainer reopens a closed pull request, the workflow does not check that pull request again.
 5. For major changes, please open an issue first to discuss the proposed changes
 
-An issue labeled `triage/accepted` is ready for implementation. Maintainers
-welcome a pull request that follows the agreed scope.
+### Triage Labels
 
-A maintainer adds this label only after the maintainers agree on the issue's
-scope.
+An issue labeled `triage/agenda` needs discussion among maintainers before
+they decide how to proceed. A maintainer removes the label after the
+discussion.
+
+An issue labeled `triage/accepted` is ready for implementation. A maintainer
+adds this label only after the maintainers agree on the issue's scope.
+
+To work on an accepted issue, leave a comment asking a maintainer to assign
+it to you. Wait for the assignment before you start work. Keep your changes
+within the agreed scope.
 
 ### Design Proposals
 
@@ -99,7 +106,7 @@ one and provides a template.
 
 ### Development Environment Setup
 
-Karta is a Go project. To set up a local environment:
+Workload Map is a Go project. To set up a local environment:
 
 ```bash
 # 1. Clone your fork
@@ -119,7 +126,7 @@ make helm-validate
 ```
 
 `make check` is the complete Go presubmit for the library, CLI, operator,
-Karta WASM module, and release helper, and CI runs it verbatim. CI covers the
+Workload Map WASM module, and release helper, and CI runs it verbatim. CI covers the
 Helm chart, air-gap image lock, and shell scripts in separate steps, so run
 those targets too before pushing if you touched them.
 
@@ -271,7 +278,7 @@ Adding one means, in order:
      unproven in the builder comment. When the definition can suspend a
      running workload, one flow fires the suspend action from Running; a CR
      created suspended does not prove it. State predicates read the CR's own
-     fields, never Karta; `AddState` order decides only a frame two
+     fields, never Workload Map; `AddState` order decides only a frame two
      predicates match, least to most advanced.
    - Manifests: pin image tags, declare resource requests and limits, set
      `namespace: default` (the recorder overrides it), set
@@ -292,7 +299,7 @@ Adding one means, in order:
      [checker contract](hack/operator-updates/README.md#add-an-operator) and run
      `make test-e2e-updates`. It reports candidate tags; installation, smoke
      verification, recording, and replay establish compatibility. Kubernetes
-     builtins and locally built Karta are exempt.
+     builtins and locally built Workload Map are exempt.
    - Naming: the operator directory takes the upstream project's short name
      (`kuberay`, `spark-operator`). `Fixture.Operator` in the flow must equal
      that directory name; that is how the recording is filed under the
@@ -375,4 +382,4 @@ Please be respectful and professional in all interactions. We are committed to p
 
 If you have questions about contributing, please open an issue or contact the maintainers.
 
-Thank you for contributing to karta!
+Thank you for contributing to Workload Map!

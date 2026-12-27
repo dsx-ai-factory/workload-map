@@ -12,9 +12,49 @@
         "name": {"type": "string", "minLength": 1},
         "key": {"type": "string", "minLength": 1}
       }
+    },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "image": {
+      "type": "object",
+      "properties": {
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
     }
   },
   "properties": {
+    "global": {
+      "type": "object",
+      "properties": {
+        "fipsMode": { "enum": ["off", "on", "only", "", true, false] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "ports": {
+      "type": "object",
+      "properties": {
+        "metrics": { "$ref": "#/definitions/port" },
+        "health": { "$ref": "#/definitions/port" }
+      }
+    },
+    "image": { "$ref": "#/definitions/image" },
+    "webhook": {
+      "type": "object",
+      "properties": {
+        "port": { "$ref": "#/definitions/port" },
+        "cert": {
+          "type": "object",
+          "properties": {
+            "provisionMode": { "enum": ["auto", "manual"] }
+          }
+        }
+      }
+    },
+    "crdUpgrader": {
+      "type": "object",
+      "properties": {
+        "image": { "$ref": "#/definitions/image" }
+      }
+    },
     "exporter": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -79,14 +119,14 @@
             }
           }
         },
-        "metricsPort": {},
+        "metricsPort": { "$ref": "#/definitions/port" },
         "serviceMonitor": {
           "properties": {
             "tlsConfig": {"type": ["object", "null"]}
           }
         },
         "rbac": {},
-        "image": {},
+        "image": { "$ref": "#/definitions/image" },
         "resources": {},
         "nodeSelector": {},
         "tolerations": {},
@@ -94,7 +134,17 @@
         "podLabels": {},
         "podAnnotations": {},
         "service": {},
-        "tuning": {}
+        "tuning": {
+          "type": "object",
+          "properties": {
+            "pprof": {
+              "type": ["object", "null"],
+              "properties": {
+                "port": { "$ref": "#/definitions/port" }
+              }
+            }
+          }
+        }
       }
     }
   }

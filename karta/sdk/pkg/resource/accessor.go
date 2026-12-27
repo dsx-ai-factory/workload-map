@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,8 +24,22 @@ import (
 // DefinitionNotFoundError represents an error when a requested definition is not found
 type DefinitionNotFoundError string
 
+// DuplicateInstanceIdsError holds the sorted, deduplicated instance ids that appeared more than once
+type DuplicateInstanceIdsError []string
+
+// EmptyInstanceIdsError holds instance ids that contained an empty value
+type EmptyInstanceIdsError []string
+
 func (e DefinitionNotFoundError) Error() string {
 	return string(e)
+}
+
+func (e DuplicateInstanceIdsError) Error() string {
+	return fmt.Sprintf("instance id path contained duplicate values [%s]", strings.Join(e, ","))
+}
+
+func (e EmptyInstanceIdsError) Error() string {
+	return fmt.Sprintf("instance id path contained empty string values [%s]", strings.Join(e, ","))
 }
 
 // Accessor implements extraction and updating of resource data using jq.Runner
@@ -378,10 +393,20 @@ func (a *Accessor) ExtractInstanceIds(ctx context.Context, definition v1alpha1.C
 
 	// Validate all instance ids are not empty
 	if lo.Contains(instanceIds, "") {
-		return nil, fmt.Errorf("instance id path contained empty string values [%s]", strings.Join(instanceIds, ","))
+		return nil, EmptyInstanceIdsError(instanceIds)
 	}
 
 	return instanceIds, nil
+}
+
+// checkUniqueInstanceIds rejects repeated ids where results are keyed by instance id,
+// since a duplicate would silently collapse instances.
+func checkUniqueInstanceIds(ids []string) error {
+	if dups := lo.FindDuplicates(ids); len(dups) > 0 {
+		slices.Sort(dups)
+		return DuplicateInstanceIdsError(dups)
+	}
+	return nil
 }
 
 func (a *Accessor) UpdatePodTemplateSpec(ctx context.Context, definition v1alpha1.ComponentDefinition, podTemplateSpecs []corev1.PodTemplateSpec) error {

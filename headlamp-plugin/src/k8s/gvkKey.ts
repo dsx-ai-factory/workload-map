@@ -10,3 +10,10 @@ import type { GroupVersionKind } from '../lib/karta/karta.types';
 export function gvkKey(kind: GroupVersionKind): string {
   return `${kind.group}/${kind.version}, Kind=${kind.kind}`;
 }
+
+// Reads a gvkKey back. Group and version never hold a slash or a comma, so the
+// split is unambiguous. Undefined for any other string.
+export function parseGvkKey(key: string): GroupVersionKind | undefined {
+  const match = /^([^/,]*)\/([^/,]*), Kind=(.+)$/.exec(key);
+  return match ? { group: match[1], version: match[2], kind: match[3] } : undefined;
+}

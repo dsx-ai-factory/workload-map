@@ -1,0 +1,26 @@
+{
+  "name": "karta-wasm-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tests of the built karta.wasm in Node, such as the replay of test/e2e/recorded_data",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test 'replay/*.test.ts'",
+    "format": "prettier --write 'replay/*.ts'",
+    "format:check": "prettier --check 'replay/*.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "prettier": "^2.8.8",
+    "yaml": "^2.9.1"
+  },
+  "prettier": {
+    "arrowParens": "avoid",
+    "singleQuote": true,
+    "semi": true,
+    "printWidth": 100
+  }
+}

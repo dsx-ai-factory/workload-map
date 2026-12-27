@@ -3,7 +3,7 @@
 
 module github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/test/integration
 
-go 1.27.4
+go 1.27.5
 
 godebug fips140=off
 

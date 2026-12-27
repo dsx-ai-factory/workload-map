@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -22,6 +23,10 @@ import (
 
 // gpuResourceName is the extended resource a GPU request is declared under.
 const gpuResourceName = corev1.ResourceName("nvidia.com/gpu")
+
+// migResourcePrefix starts the name of an extended resource that requests MIG
+// slices: the rest of the name is the profile, such as "1g.10gb".
+const migResourcePrefix = "nvidia.com/mig-"
 
 // DescribeView is one workload in full. Every describe rendering draws from this
 // one struct, so the human and the machine output cannot drift apart.
@@ -78,27 +83,81 @@ type PodView struct {
 // Resources is a request total. CPU is in millicores and memory in bytes, so
 // every field is an integer a consumer can sum without unit handling.
 type Resources struct {
-	GPUs        int64 `json:"gpus"`
-	CPUMillis   int64 `json:"cpuMillis"`
-	MemoryBytes int64 `json:"memoryBytes"`
+	// GPUs counts whole devices, requested as nvidia.com/gpu.
+	GPUs int64 `json:"gpus"`
+	// MIG counts the MIG slices requested, by profile such as "1g.10gb". A slice
+	// is a fraction of a device, so it is never part of GPUs. A profile that
+	// nobody requests is absent, and so is the whole field when none is.
+	MIG         map[string]int64 `json:"mig,omitempty"`
+	CPUMillis   int64            `json:"cpuMillis"`
+	MemoryBytes int64            `json:"memoryBytes"`
 }
 
 func (r *Resources) add(other Resources) {
 	r.GPUs += other.GPUs
+	r.MIG = combineMIG(r.MIG, other.MIG, func(a, b int64) int64 { return a + b })
 	r.CPUMillis += other.CPUMillis
 	r.MemoryBytes += other.MemoryBytes
 }
 
-func (r Resources) isEmpty() bool {
-	return r == Resources{}
+// Minus is r less other, field by field. A profile that nets to zero drops out,
+// and neither operand is changed.
+func (r Resources) Minus(other Resources) Resources {
+	return Resources{
+		GPUs:        r.GPUs - other.GPUs,
+		MIG:         combineMIG(r.MIG, other.MIG, func(a, b int64) int64 { return a - b }),
+		CPUMillis:   r.CPUMillis - other.CPUMillis,
+		MemoryBytes: r.MemoryBytes - other.MemoryBytes,
+	}
+}
+
+// IsEmpty reports a request of nothing at all.
+func (r Resources) IsEmpty() bool {
+	return r.GPUs == 0 && len(r.MIG) == 0 && r.CPUMillis == 0 && r.MemoryBytes == 0
 }
 
 func (r Resources) scaled(replicas int32) Resources {
 	return Resources{
 		GPUs:        r.GPUs * int64(replicas),
+		MIG:         combineMIG(r.MIG, nil, func(a, _ int64) int64 { return a * int64(replicas) }),
 		CPUMillis:   r.CPUMillis * int64(replicas),
 		MemoryBytes: r.MemoryBytes * int64(replicas),
 	}
+}
+
+// peak is the larger of two requests in every field, which is what a pod needs
+// when its init containers and its running containers do not overlap.
+func peak(a, b Resources) Resources {
+	return Resources{
+		GPUs:        max(a.GPUs, b.GPUs),
+		MIG:         combineMIG(a.MIG, b.MIG, func(x, y int64) int64 { return max(x, y) }),
+		CPUMillis:   max(a.CPUMillis, b.CPUMillis),
+		MemoryBytes: max(a.MemoryBytes, b.MemoryBytes),
+	}
+}
+
+// combineMIG merges two slice counts profile by profile into a new map, so no
+// result shares storage with an operand. A profile that combines to zero is
+// left out, and the result is nil when nothing is left.
+func combineMIG(a, b map[string]int64, combine func(a, b int64) int64) map[string]int64 {
+	var merged map[string]int64
+	set := func(profile string) {
+		count := combine(a[profile], b[profile])
+		if count == 0 {
+			return
+		}
+		if merged == nil {
+			merged = make(map[string]int64, max(len(a), len(b)))
+		}
+		merged[profile] = count
+	}
+	for profile := range a {
+		set(profile)
+	}
+	for profile := range b {
+		set(profile)
+	}
+	return merged
 }
 
 // ResolveDescribe reads obj through def, placing pods on the component and
@@ -153,7 +212,7 @@ func ResolveDescribe(
 		if err != nil {
 			return nil, fmt.Errorf("build component %q: %w", node.Name, err)
 		}
-		view.Components = appendComponent(view.Components, component, node.HasPodDefinition)
+		view.Components = appendComponent(view.Components, component, node.HasPodDefinition && len(node.Instances) > 0)
 	}
 
 	for _, component := range view.Components {
@@ -248,6 +307,14 @@ func buildComponent(
 			return ComponentView{}, err
 		}
 
+		// A fixed instance selector can use the component name as its ID.
+		// A dynamic instance can have that name too, but keeps its own row.
+		selector := def.PodSelector
+		if len(node.Instances) == 1 && label == node.Name && selector != nil &&
+			selector.ComponentInstanceSelector != nil &&
+			strings.TrimSpace(selector.ComponentInstanceSelector.IdPath) == strconv.Quote(label) {
+			return child, nil
+		}
 		parent.Children = appendComponent(parent.Children, child, node.HasPodDefinition)
 		parent.aggregate(child)
 	}
@@ -269,7 +336,7 @@ func buildGroupingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			component.aggregate(child)
 		}
 	}
@@ -312,7 +379,7 @@ func buildPodBearingComponent(
 			if err != nil {
 				return ComponentView{}, err
 			}
-			component.Children = appendComponent(component.Children, child, node.HasPodDefinition)
+			component.Children = appendComponent(component.Children, child, node.HasPodDefinition && len(node.Instances) > 0)
 			// Only the totals roll up: a child's own pods are its own rows.
 			component.Resources.add(child.Resources)
 			component.Nodes = mergeNodes(component.Nodes, child.Nodes)
@@ -351,7 +418,9 @@ func (c *ComponentView) attach(pods []corev1.Pod) {
 }
 
 // appendComponent drops plumbing the workload never populated, such as a
-// Deployment's ReplicaSet. A pod-bearing component stays even at zero replicas.
+// Deployment's ReplicaSet. A pod-bearing component with a desired instance
+// stays even at zero replicas. A component without instances stays when it
+// still has live pods.
 func appendComponent(components []ComponentView, component ComponentView, podBearing bool) []ComponentView {
 	if !podBearing && component.isEmpty() {
 		return components
@@ -361,7 +430,7 @@ func appendComponent(components []ComponentView, component ComponentView, podBea
 
 func (c ComponentView) isEmpty() bool {
 	return len(c.Pods) == 0 && len(c.Children) == 0 &&
-		c.Replicas.isEmpty() && c.Resources.isEmpty()
+		c.Replicas.isEmpty() && c.Resources.IsEmpty()
 }
 
 // aggregate folds a child's totals into a parent that wraps it.
@@ -532,7 +601,7 @@ func fragmentedRequest(spec resource.FragmentedPodSpec) Resources {
 	if spec.Container != nil {
 		total.add(sumContainers([]corev1.Container{*spec.Container}))
 	}
-	if total.isEmpty() && spec.Resources != nil {
+	if total.IsEmpty() && spec.Resources != nil {
 		return requirementsOf(*spec.Resources)
 	}
 	return total
@@ -553,18 +622,10 @@ func podRequest(spec corev1.PodSpec) Resources {
 			continue
 		}
 		request.add(sidecars)
-		largestInit = Resources{
-			GPUs:        max(largestInit.GPUs, request.GPUs),
-			CPUMillis:   max(largestInit.CPUMillis, request.CPUMillis),
-			MemoryBytes: max(largestInit.MemoryBytes, request.MemoryBytes),
-		}
+		largestInit = peak(largestInit, request)
 	}
 
-	total := Resources{
-		GPUs:        max(largestInit.GPUs, running.GPUs),
-		CPUMillis:   max(largestInit.CPUMillis, running.CPUMillis),
-		MemoryBytes: max(largestInit.MemoryBytes, running.MemoryBytes),
-	}
+	total := peak(largestInit, running)
 
 	// The scheduler charges a pod-level CPU or memory request in place of the
 	// containers'. An extended resource such as a GPU cannot be declared there.
@@ -597,7 +658,33 @@ func requirementsOf(requirements corev1.ResourceRequirements) Resources {
 	gpus, _ := quantityOf(requirements, gpuResourceName)
 	cpu, _ := quantityOf(requirements, corev1.ResourceCPU)
 	memory, _ := quantityOf(requirements, corev1.ResourceMemory)
-	return Resources{GPUs: gpus, CPUMillis: cpu, MemoryBytes: memory}
+	return Resources{GPUs: gpus, MIG: migOf(requirements), CPUMillis: cpu, MemoryBytes: memory}
+}
+
+// migOf counts the MIG slices requested, by profile. A profile is named by the
+// resource itself, so the names are read from both lists, and each is then
+// read the way a GPU is: its request, else its limit.
+func migOf(requirements corev1.ResourceRequirements) map[string]int64 {
+	var counts map[string]int64
+	collect := func(list corev1.ResourceList) {
+		for name := range list {
+			profile, found := strings.CutPrefix(string(name), migResourcePrefix)
+			if !found || profile == "" {
+				continue
+			}
+			count, _ := quantityOf(requirements, name)
+			if count == 0 {
+				continue
+			}
+			if counts == nil {
+				counts = map[string]int64{}
+			}
+			counts[profile] = count
+		}
+	}
+	collect(requirements.Requests)
+	collect(requirements.Limits)
+	return counts
 }
 
 // quantityOf reports whether the resource was declared, so an explicit zero is

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-export const WORKLOAD_ROUTE_NAME = 'karta-workload';
+export const WORKLOAD_ROUTE_NAME = 'workload-map-workload';
 export const WORKLOAD_ROUTE_PATH =
-  '/karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name';
+  '/workload-map/workloads/:clusterName/:group/:version/:kind/:namespace/:name';
 
 // A path segment cannot be empty, and neither a core API group nor the
 // namespace of a cluster-scoped workload has a value. Kubernetes names cannot

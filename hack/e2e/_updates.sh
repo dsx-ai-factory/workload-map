@@ -27,6 +27,11 @@ prepare_update_checker() {
 }
 
 check_updates() {
+  if [ "${1:-}" = "--print-args" ]; then
+    shift
+    printf '%s\0' "$@"
+    return
+  fi
   prepare_update_checker || return 1
   "${E2E_OPERATOR_UPDATES_BIN}" "$@"
 }

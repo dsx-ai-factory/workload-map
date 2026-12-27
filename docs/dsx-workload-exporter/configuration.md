@@ -146,7 +146,7 @@ the watch cache.
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
 | `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Set only one of `ca.configMap` and `ca.secret`, and leave the other out rather than empty. To switch between them, run `helm upgrade` with `--reset-then-reuse-values`, set the new one, and set the old one to `null`. `insecureSkipVerify` is rejected, because the exporter reports ready only while Prometheus can verify its certificate. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
-| `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
+| `metricsPort` | `8080` | The listener, container, probe, and Service share this port. It must be an integer from 1 through 65535. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
 
@@ -569,8 +569,8 @@ by default and is not needed for the exporter installation guide.
 | `rbac.workloadRules` | All API groups and resources | Grants workload read access, including Secrets. Set explicit rules to limit access. |
 | `resources` | Requests: `500m` CPU, `512Mi` memory. Limits: `2` CPU, `4Gi` memory. | Sizes the exporter container. Watch count, object size and scrape frequency affect usage. |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter` | Exporter image repository. |
-| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. |
-| `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. |
+| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. The pull policy can be `Always`, `IfNotPresent`, or `Never`. |
+| `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. When the chart value `inheritGlobalScheduling` is `true`, an empty `affinity` or `tolerations` uses `global.affinity` or `global.tolerations`. |
 | `podLabels`, `podAnnotations` | `{}` | Adds Pod metadata. Selector labels and `checksum/config` are reserved. |
 
 The default workload ClusterRole grants `list` and `watch` on every API
@@ -629,7 +629,7 @@ replace a deprecated version selected by a cluster definition.
 | `apiClient.qps`, `apiClient.burst` | `20`, `40` | Sets the shared Kubernetes API request rate and burst. |
 | `apiClient.requestTimeout` | `30s` | Bounds resource discovery and each LIST page. |
 | `goMemoryLimit` | `auto` | Sets the Go runtime's soft memory limit. An empty string or `null` leaves `GOMEMLIMIT` unset. |
-| `pprof.enabled`, `pprof.port` | `false`, `6060` | Serves Go pprof at `127.0.0.1:<port>` in the Pod. Use `kubectl port-forward` to connect. |
+| `pprof.enabled`, `pprof.port` | `false`, `6060` | Serves Go pprof at `127.0.0.1:<port>` in the Pod. The port must be an integer from 1 through 65535. Use `kubectl port-forward` to connect. |
 
 The worker counts apply independently to each queue. API requests share one
 rate limiter across queues.

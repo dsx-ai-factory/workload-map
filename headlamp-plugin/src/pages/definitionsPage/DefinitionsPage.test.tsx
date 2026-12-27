@@ -10,8 +10,13 @@ const { useDefinitionRows, tableProps } = vi.hoisted(() => ({
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
-  SectionBox: ({ children }: any) => <div>{children}</div>,
-  SectionHeader: () => null,
+  SectionBox: ({ title, children }: any) => (
+    <div>
+      {title}
+      {children}
+    </div>
+  ),
+  SectionHeader: ({ title }: any) => <h1>{title}</h1>,
 }));
 vi.mock('../../hooks/useDefinitionRows/useDefinitionRows', () => ({ useDefinitionRows }));
 vi.mock('../../components/definitions/DefinitionsTable', () => ({
@@ -30,6 +35,8 @@ const result = (overrides: object = {}) => ({
   discoveryByCluster: {},
   hasKartaCRD: true,
   retry: vi.fn(),
+  engineError: null,
+  retryEngine: vi.fn(),
   reportInstancesError: vi.fn(),
   fetchers: <span>fetchers</span>,
   ...overrides,
@@ -188,5 +195,43 @@ describe('DefinitionsPage', () => {
     expect(alert.className).not.toMatch(/Error/);
     expect(alert.textContent).toContain('Partial results for cluster a: boom');
     expect(screen.getByText('Retry')).toBeTruthy();
+  });
+
+  const engineFailed = (overrides: object = {}) =>
+    result({ engineError: new Error('wasm load failed'), ...overrides });
+
+  it('replaces the content with the engine error and keeps the title', () => {
+    useDefinitionRows.mockReturnValue(engineFailed());
+
+    render(<DefinitionsPage />);
+
+    expect(screen.getByText('The Karta engine failed to load')).toBeDefined();
+    expect(screen.getByText('wasm load failed')).toBeDefined();
+    expect(screen.getByText('Definitions')).toBeDefined();
+    expect(screen.queryByText('table')).toBeNull();
+    // Unmounted, so a retry mounts them fresh and reads the catalog again.
+    expect(screen.queryByText('fetchers')).toBeNull();
+  });
+
+  it('hides the per-cluster alerts while the engine error shows', () => {
+    useDefinitionRows.mockReturnValue(
+      engineFailed({
+        failures: [{ cluster: 'a', scope: 'definitions', error: new Error('boom') }],
+      })
+    );
+
+    render(<DefinitionsPage />);
+
+    expect(screen.queryByText(/Partial results for cluster a/)).toBeNull();
+  });
+
+  it('asks the hook to load the engine again on Retry', () => {
+    const retryEngine = vi.fn();
+    useDefinitionRows.mockReturnValue(engineFailed({ retryEngine }));
+
+    render(<DefinitionsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+
+    expect(retryEngine).toHaveBeenCalledTimes(1);
   });
 });

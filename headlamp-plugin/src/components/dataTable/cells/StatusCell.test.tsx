@@ -9,6 +9,10 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   StatusLabel: ({ status, children }: any) => <span data-status={status}>{children}</span>,
 }));
 
+vi.mock('../../definitionName/DefinitionNameLink', () => ({
+  DefinitionNameLink: ({ cluster, name }: any) => <a href={`/${cluster}/${name}`}>{name}</a>,
+}));
+
 import { StatusCell } from './StatusCell';
 
 describe('StatusCell', () => {
@@ -99,5 +103,64 @@ describe('StatusCell', () => {
   it('renders an item with an unknown status without crashing', () => {
     render(<StatusCell items={[{ label: 'Whatever', status: '' }]} />);
     expect(screen.getByText('Whatever')).toBeTruthy();
+  });
+
+  it('draws a phase as a chip of its hue, in the given order, with the alert icon on an adverse one', () => {
+    const { container } = render(
+      <StatusCell
+        items={[
+          { label: 'Failed', status: 'error', color: 'red' },
+          { label: 'Degraded', status: 'warning', color: 'orange' },
+          { label: 'Running', status: 'success', color: 'green' },
+        ]}
+      />
+    );
+
+    const chips = [...container.querySelectorAll('[data-phase]')];
+    expect(chips.map(chip => chip.getAttribute('data-phase'))).toEqual([
+      'Failed',
+      'Degraded',
+      'Running',
+    ]);
+    expect(container.querySelectorAll('[data-status]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-icon="mdi:alert-outline"]')).toHaveLength(2);
+  });
+
+  it('shows the tooltip of Undefined and a link to its definition beside it', () => {
+    render(
+      <StatusCell
+        items={[
+          {
+            label: 'Undefined',
+            status: '',
+            color: 'grey',
+            tooltip: 'No status mapping matched',
+            definition: { cluster: 'local', name: 'pytorchjob' },
+          },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Undefined', description: 'No status mapping matched' })
+    ).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'pytorchjob' });
+    expect(link.parentElement?.textContent).toBe('Definition: pytorchjob');
+    expect(link.getAttribute('href')).toBe('/local/pytorchjob');
+    // Beside the chip and out of the tooltip, so the keyboard reaches it.
+    expect(link.closest('[role="button"]')).toBeNull();
+  });
+
+  it('shows Undefined without a link when no definition can be opened', () => {
+    render(
+      <StatusCell
+        items={[
+          { label: 'Undefined', status: '', color: 'grey', tooltip: 'No status mapping matched' },
+        ]}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Undefined' })).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

@@ -39,7 +39,7 @@ jobs:
     steps:
       - name: Mint GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -58,6 +58,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Older base branches use the helper from this checkout of the default branch.
+      - name: Install Go module synchronizer
+        run: install -m 644 hack/renovate/sync-go-modules.sh /tmp/renovate-sync-go-modules.sh
 
       # postUpgradeTasks run make and go on this runner (binarySource=global).
       - name: Set up Go
@@ -112,8 +116,8 @@ jobs:
           RENOVATE_BINARY_SOURCE: global
           RENOVATE_GIT_AUTHOR: ${{ steps.identity.outputs.author }}
           RENOVATE_FORCE: ${{ steps.branches.outputs.force }}
-          # Every PR regenerates licenses. Go updates also run the generation
-          # command for their branch layout, including older release branches.
-          RENOVATE_ALLOWED_COMMANDS: '["^make generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
+          # Every PR regenerates licenses. Go module updates first synchronize
+          # only the runtime inventories for the matching branch layout.
+          RENOVATE_ALLOWED_COMMANDS: '["^bash /tmp/renovate-sync-go-modules\\.sh karta/sdk cli karta-wasm( dsx-workload-exporter)?$", "^make generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks exporter-generate-mocks generate-samples generate-licenses$", "^make tidy lib-generate lib-manifests lib-generate-mocks generate-samples generate-licenses$", "^make generate manifests generate-mocks generate-licenses$"]'
           LOG_LEVEL: ${{ inputs.log-level || 'info' }}
         run: npx --yes "renovate@${RENOVATE_VERSION}"

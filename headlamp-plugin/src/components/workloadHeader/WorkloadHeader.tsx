@@ -11,14 +11,15 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type CheckState, reviewState } from '../../lib/karta/accessReview';
-import type { Definition } from '../../lib/karta/definitions';
-import { isShownOnMapByDefault } from '../../lib/karta/mapKinds';
-import { statusItems } from '../../lib/karta/phases';
+import { type CheckState, reviewState } from '../../k8s/accessReview';
+import type { Definition } from '../../k8s/definitions';
+import { statusItems } from '../../status/phases';
+import { isShownOnMapByDefault } from '../../workloadMap/mapKinds';
 import { StatusCell } from '../dataTable/cells/StatusCell';
 import { ClusterDefinitionName } from '../definitionName/DefinitionNameLink';
 import { isPlainClick } from '../routeLink/isPlainClick';
 import { RouteLink } from '../routeLink/RouteLink';
+import { visuallyHidden } from '../visuallyHidden/visuallyHidden';
 import { YamlLink } from './YamlLink';
 
 // What the header reads of the live object: the object itself supplies what the
@@ -207,17 +208,7 @@ export function WorkloadHeader({
             {phases === undefined && statusError === undefined ? (
               <>
                 <Skeleton variant="rounded" width={72} height={24} data-testid="status-loading" />
-                <Box
-                  component="span"
-                  sx={{
-                    position: 'absolute',
-                    width: 1,
-                    height: 1,
-                    overflow: 'hidden',
-                    clip: 'rect(0 0 0 0)',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
+                <Box component="span" sx={visuallyHidden}>
                   Loading status
                 </Box>
               </>

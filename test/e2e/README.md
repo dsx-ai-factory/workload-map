@@ -25,6 +25,7 @@ KUBECONFIG=/path/to/your.kubeconfig \
 
 record-e2e records whatever cluster kubectl points at - kind from e2e-up or any cluster
 with Karta installed. FLOW without WORKLOADS matches that flow name across all types.
+If no flow matches the filters, `make record-e2e` exits with an error.
 Other knobs: CLUSTER_NAME=<name> targets a named kind cluster from e2e-up,
 E2E_TIMEOUT=10m caps the whole run, E2E_LABELS passes a raw ginkgo label expression.
 

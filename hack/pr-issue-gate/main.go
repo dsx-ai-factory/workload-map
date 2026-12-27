@@ -2,9 +2,10 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 // Command pr-issue-gate is the decision logic of the PR issue gate workflow
-// (.github/workflows/pr-issue-gate.yaml). It closes a pull request from an
-// author without write access unless the description names an open issue of
-// this repository that is assigned to the author, with a closing keyword.
+// (.github/workflows/pr-issue-gate.yaml). It closes a pull request unless the
+// description names an open issue of this repository that is assigned to the
+// author, with a closing keyword. A reopen by a user with write access ends
+// the check for that pull request.
 package main
 
 import (
@@ -161,14 +162,6 @@ func (g *gate) check(ctx context.Context, number int) error {
 		fmt.Fprintf(g.log, "@%s is a bot. The check does not apply.\n", author)
 		return nil
 	}
-	write, err := g.hasWriteAccess(ctx, author)
-	if err != nil {
-		return err
-	}
-	if write {
-		fmt.Fprintf(g.log, "@%s has write access. The check does not apply.\n", author)
-		return nil
-	}
 
 	events, err := getAll[issueEvent](ctx, g, issuePath+"/events")
 	if err != nil {
@@ -259,7 +252,7 @@ func (g *gate) check(ctx context.Context, number int) error {
 		body := strings.Join([]string{
 			fmt.Sprintf("@%s, this pull request is closed because it does not reference an issue that is assigned to you.", author),
 			"",
-			"A pull request from an author without write access must name an open issue of this repository with a closing keyword. The issue must be assigned to the author of the pull request.",
+			"Every pull request must name an open issue of this repository with a closing keyword, such as `Fixes #123`. The issue must be assigned to the author of the pull request.",
 			"",
 			strings.TrimSuffix(list.String(), "\n"),
 			"",
@@ -267,8 +260,8 @@ func (g *gate) check(ctx context.Context, number int) error {
 			"",
 			"1. Find an open issue for this change, or open a new issue.",
 			"2. Comment on the issue and ask a maintainer to assign it to you.",
-			"3. After the assignment, put `Fixes #<issue number>` in the pull request description.",
-			"4. Open a new pull request, or ask a maintainer to reopen this one.",
+			"3. Put `Fixes #<issue number>` in the pull request description.",
+			"4. Ask a maintainer to reopen this pull request. After a maintainer reopens it, the check does not run again on this pull request.",
 			"",
 			fmt.Sprintf("The full rules are in [CONTRIBUTING.md](%s).", contributing),
 			"",

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NVIDIA Corporation
 
 import { useEffect, useRef } from 'react';
-import type { ListedDefinition } from '../../lib/karta/definitions';
+import type { ListedDefinition } from '../../k8s/definitions';
 import { useKartaDefinitions } from '../useKartaDefinitions/useKartaDefinitions';
 import { useServedKinds, type UseServedKindsResult } from '../useServedKinds/useServedKinds';
 

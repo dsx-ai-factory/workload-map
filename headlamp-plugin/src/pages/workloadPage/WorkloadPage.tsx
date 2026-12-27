@@ -8,7 +8,7 @@ import {
 } from '../../components/workloadView/workloadRoute';
 import { WorkloadView } from '../../components/workloadView/WorkloadView';
 
-// Route target for /karta/workloads/:clusterName/:group/:version/:kind/:namespace/:name.
+// Route target for /workload-map/workloads/:clusterName/:group/:version/:kind/:namespace/:name.
 export function WorkloadPage() {
   const workload = fromWorkloadRouteParams(useParams<WorkloadRouteParams>());
   // The route stays mounted between workloads. Discovery is per cluster and is

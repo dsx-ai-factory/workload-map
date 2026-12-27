@@ -25,8 +25,7 @@ import (
 var completionTimeout = 2 * time.Second
 
 // boundRequests caps every request to the cluster at completionTimeout unless
-// the user set --request-timeout. Discovery takes no context, so the request
-// timeout is the only bound on it. It must run before any client is built.
+// the user set --request-timeout. It must run before any client is built.
 func boundRequests(cmd *cobra.Command) {
 	if !cmd.Flags().Changed("request-timeout") {
 		*kubeFlags.Timeout = completionTimeout.String()
@@ -220,14 +219,14 @@ func completeTypes(cmd *cobra.Command, prefix string) []string {
 // completeNames offers the names of the workloads of typeToken in the namespace
 // get would search, matching prefix and the -l/--selector already given.
 func completeNames(cmd *cobra.Command, typeToken, prefix string) []string {
-	look, _, err := resolveLookup(cmd, &getOptions{typeToken: typeToken})
+	look, _, err := resolveLookup(cmd.Context(), cmd, &getOptions{typeToken: typeToken})
 	if err != nil {
 		cobra.CompDebugln(err.Error(), true)
 		return nil
 	}
 
 	gvk := catalog.RootKey(look.definition.Karta)
-	mapping, err := look.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	mapping, err := meta.ToRESTMapperWithContext(look.mapper).RESTMappingWithContext(cmd.Context(), gvk.GroupKind(), gvk.Version)
 	if err != nil {
 		cobra.CompDebugln(err.Error(), true)
 		return nil

@@ -5,7 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { getAuthorization } = vi.hoisted(() => ({ getAuthorization: vi.fn() }));
-vi.mock('../../lib/karta/definitions', () => ({ KartaCR: { getAuthorization } }));
+vi.mock('../../k8s/definitions', () => ({ KartaCR: { getAuthorization } }));
 
 import { accessKey } from '../../components/definitionName/KartaAccessContext';
 import { useKartaAccess } from './useKartaAccess';

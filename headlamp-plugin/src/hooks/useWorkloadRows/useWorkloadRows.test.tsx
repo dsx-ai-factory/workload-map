@@ -18,6 +18,7 @@ interface ClusterPlan {
   recovered?: string[];
   pending?: string[];
   discoveryFailures?: Record<string, Error>;
+  notReadyByKind?: Record<string, string>;
 }
 
 const { useKartaWasm, clustersRef, currentRef, namespacesRef, plans } = vi.hoisted(() => ({
@@ -54,6 +55,7 @@ vi.mock('./ClusterFetcher/ClusterFetcher', () => ({
         warning: plan.warning ?? null,
         expectedKinds: kinds,
         discoveryFailures: plan.discoveryFailures ?? {},
+        notReadyByKind: plan.notReadyByKind,
       });
       for (const kind of kinds) {
         if (plan.failing?.includes(kind)) {
@@ -78,6 +80,10 @@ vi.mock('./ClusterFetcher/ClusterFetcher', () => ({
 
 import type { UseWorkloadRowsResult } from './useWorkloadRows';
 import { useWorkloadRows } from './useWorkloadRows';
+
+function failureMessage(result: UseWorkloadRowsResult | undefined, key: string) {
+  return result?.kindFailures.find(failure => failure.key === key)?.message;
+}
 
 function Harness({ onResult }: { onResult: (result: UseWorkloadRowsResult) => void }) {
   const result = useWorkloadRows();
@@ -195,15 +201,135 @@ describe('useWorkloadRows', () => {
     expect(harness.current.error?.message).toBe('cluster-a unreachable');
   });
 
+  const rayJob = 'ray.io/v1, Kind=RayJob';
+  const pod = '/v1, Kind=Pod';
+
+  it('reports a failed kind with its cluster, name and group kept apart', async () => {
+    plans['cluster-a'] = { kinds: [rayJob, pod], failing: [rayJob, pod] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(2));
+    expect(harness.current.kindFailures).toEqual([
+      {
+        key: `cluster-a\u0000${rayJob}`,
+        cluster: 'cluster-a',
+        kind: 'RayJob',
+        apiVersion: 'ray.io/v1',
+        message: `${rayJob} failed to list`,
+        notReadyReason: undefined,
+      },
+      {
+        key: `cluster-a\u0000${pod}`,
+        cluster: 'cluster-a',
+        kind: 'Pod',
+        apiVersion: 'v1',
+        message: `${pod} failed to list`,
+        notReadyReason: undefined,
+      },
+    ]);
+  });
+
+  // Kind keys that do not parse still show, under the key itself.
+  it('falls back to the raw key when a kind key does not parse', async () => {
+    plans['cluster-a'] = { kinds: ['broken'], failing: ['broken'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(1));
+    expect(harness.current.kindFailures[0]).toMatchObject({ kind: 'broken', apiVersion: '' });
+  });
+
+  it('attaches the not-ready reason of a kind under its own cluster only', async () => {
+    clustersRef.current = ['cluster-a', 'cluster-b'];
+    plans['cluster-a'] = {
+      kinds: [rayJob],
+      failing: [rayJob],
+      notReadyByKind: { [rayJob]: 'InvalidSpec' },
+    };
+    plans['cluster-b'] = { kinds: [rayJob], failing: [rayJob], notReadyByKind: {} };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(2));
+    const reasons = Object.fromEntries(
+      harness.current.kindFailures.map(item => [item.cluster, item.notReadyReason])
+    );
+    expect(reasons).toEqual({ 'cluster-a': 'InvalidSpec', 'cluster-b': undefined });
+  });
+
+  it('reports a kind whose discovery failed beside the ones that failed to list', async () => {
+    plans['cluster-a'] = {
+      kinds: [],
+      discoveryFailures: { [rayJob]: new Error('discovery failed for ray.io/v1') },
+    };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(1));
+    expect(harness.current.kindFailures[0]).toMatchObject({
+      kind: 'RayJob',
+      message: 'discovery failed for ray.io/v1',
+    });
+  });
+
+  // errorsByCluster already says why those kinds are missing.
+  it('leaves out the kinds under a cluster that produced nothing', async () => {
+    clustersRef.current = ['cluster-a', 'cluster-b'];
+    plans['cluster-a'] = { kinds: [rayJob], failing: [rayJob], error: new Error('unreachable') };
+    plans['cluster-b'] = { kinds: [rayJob], failing: [rayJob] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(1));
+    expect(harness.current.kindFailures[0].cluster).toBe('cluster-b');
+  });
+
+  // Cluster names are kubeconfig contexts, and an EKS ARN holds a slash.
+  it('keeps one cluster apart from another whose name extends it past a slash', async () => {
+    clustersRef.current = ['a', 'a/b'];
+    plans['a'] = { kinds: [rayJob], failing: [rayJob], error: new Error('unreachable') };
+    plans['a/b'] = { kinds: [rayJob], failing: [rayJob] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(1));
+    expect(harness.current.kindFailures[0].cluster).toBe('a/b');
+    expect(harness.current.errorsByCluster).toHaveProperty('a');
+  });
+
+  it('gives failures of colliding-looking clusters distinct keys', async () => {
+    clustersRef.current = ['a', 'a/b'];
+    plans['a'] = { kinds: ['b/v1, Kind=X'], failing: ['b/v1, Kind=X'] };
+    plans['a/b'] = { kinds: ['v1, Kind=X'], failing: ['v1, Kind=X'] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.kindFailures).toHaveLength(2));
+    const keys = harness.current.kindFailures.map(failure => failure.key);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it('keeps the rows of a cluster when another whose name it extends reports', async () => {
+    clustersRef.current = ['a', 'a/b'];
+    plans['a'] = { kinds: [rayJob] };
+    plans['a/b'] = { kinds: [rayJob] };
+
+    const harness = renderHarness();
+
+    await waitFor(() => expect(harness.current.loading).toBe(false));
+    expect(harness.current.rows?.map(row => row.id).sort()).toEqual(
+      [`a/${rayJob}`, `a/b/${rayJob}`].sort()
+    );
+  });
+
   it('reports a per-kind list error without making it fatal', async () => {
     plans['cluster-a'] = { kinds: ['broken', 'deployment'], failing: ['broken'] };
 
     const harness = renderHarness();
 
     await waitFor(() =>
-      expect(harness.current.errorsByKind['cluster-a/broken']?.message).toBe(
-        'broken failed to list'
-      )
+      expect(failureMessage(harness.current, 'cluster-a\u0000broken')).toBe('broken failed to list')
     );
     expect(harness.current.error).toBeNull();
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
@@ -218,7 +344,7 @@ describe('useWorkloadRows', () => {
 
     await waitFor(() => expect(harness.current.loading).toBe(false));
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
-    expect(harness.current.errorsByKind['cluster-a/deployment']?.message).toBe(
+    expect(failureMessage(harness.current, 'cluster-a\u0000deployment')).toBe(
       'deployment forbidden in team-b'
     );
     expect(harness.current.error).toBeNull();
@@ -231,7 +357,7 @@ describe('useWorkloadRows', () => {
 
     await waitFor(() => expect(harness.current.loading).toBe(false));
     expect(harness.current.rows).toEqual([{ id: 'cluster-a/deployment', name: 'deployment' }]);
-    expect(harness.current.errorsByKind).toEqual({});
+    expect(harness.current.kindFailures).toEqual([]);
   });
 
   it('reports a kind whose group discovery failed, naming its cluster', async () => {
@@ -243,7 +369,7 @@ describe('useWorkloadRows', () => {
     const harness = renderHarness();
 
     await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(harness.current.errorsByKind['cluster-a/rayjob']?.message).toBe(
+    expect(failureMessage(harness.current, 'cluster-a\u0000rayjob')).toBe(
       'discovery failed for ray.io/v1'
     );
     expect(harness.current.error).toBeNull();
@@ -363,7 +489,7 @@ describe('useWorkloadRows', () => {
     harness.rerender();
 
     await waitFor(() =>
-      expect(harness.current.errorsByKind['cluster-a/deployment']?.message).toBe(
+      expect(failureMessage(harness.current, 'cluster-a\u0000deployment')).toBe(
         'deployment failed to list'
       )
     );
@@ -410,40 +536,55 @@ describe('useWorkloadRows', () => {
     expect(useKartaWasm.mock.calls.slice(-1)[0]?.[0]).toBe(1);
   });
 
-  // listCatalog reads through the engine, so a failed load knocks out every
-  // cluster's definitions. Blaming the cluster would point at the wrong thing
-  // and say it twice.
-  it('does not blame a cluster for the engine failing to load', async () => {
-    const wasm = new Error('wasm load failed');
-    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: wasm });
-    // A catalog-only cluster: no definitions survive, so it reports fatally.
-    plans['cluster-a'] = { kinds: [], error: new Error('wasm load failed') };
-
+  // The fetchers are unmounted while the failure shows, so what they reported
+  // stays in the hook, engine message included. Without a reset it surfaces as
+  // a cluster failure the moment the engine error clears.
+  it('drops what the fetchers reported before the failure when a retry is asked for', async () => {
+    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: new Error('wasm failed') });
+    plans['cluster-a'] = { kinds: [], error: new Error('wasm failed') };
     const harness = renderHarness();
+    await waitFor(() => expect(harness.current.engineError).not.toBeNull());
+    await waitFor(() => expect(harness.current.errorsByCluster).toHaveProperty(['cluster-a']));
 
-    await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(harness.current.engineError?.message).toBe('wasm load failed');
+    useKartaWasm.mockReturnValue({ karta: null, loading: true, error: null });
+    act(() => harness.current.retryEngine());
+
     expect(harness.current.errorsByCluster).toEqual({});
-    expect(harness.current.warningsByCluster).toEqual({});
   });
 
-  it('still reports a cluster failure unrelated to the engine', async () => {
-    useKartaWasm.mockReturnValue({
-      karta: null,
-      loading: false,
-      error: new Error('wasm load failed'),
-    });
-    plans['cluster-a'] = { kinds: [], error: new Error('cluster-a unreachable') };
+  // The page unmounts the fetchers while the failure shows. What they reported
+  // before stays in the hook, and stale rows would satisfy the wait for the
+  // fresh ones, so the table would read as loaded with the old data.
+  it('forgets rows and kind errors from before the failure when a retry is asked for', async () => {
+    plans['cluster-a'] = { kinds: ['deployment', 'pytorchjob'], partial: ['pytorchjob'] };
+    let latest: UseWorkloadRowsResult | undefined;
+    function PageLike() {
+      latest = useWorkloadRows();
+      return <>{latest.engineError ? null : latest.fetchers}</>;
+    }
+    const { rerender } = render(<PageLike />);
+    await waitFor(() => expect(latest?.rows).toHaveLength(2));
+    expect(failureMessage(latest, 'cluster-a\u0000pytorchjob')).toBeDefined();
 
-    const harness = renderHarness();
+    useKartaWasm.mockReturnValue({ karta: null, loading: false, error: new Error('wasm failed') });
+    rerender(<PageLike />);
+    expect(latest?.engineError).not.toBeNull();
 
-    await waitFor(() => expect(harness.current.loading).toBe(false));
-    expect(harness.current.errorsByCluster['cluster-a']?.message).toBe('cluster-a unreachable');
+    // The fresh fetchers report their cluster but no rows yet.
+    plans['cluster-a'] = {
+      kinds: ['deployment', 'pytorchjob'],
+      pending: ['deployment', 'pytorchjob'],
+    };
+    useKartaWasm.mockReturnValue({ karta: {}, loading: false, error: null });
+    act(() => latest?.retryEngine());
+
+    expect(latest?.rows).toBeNull();
+    expect(latest?.kindFailures).toEqual([]);
   });
 
-  // Rows are metadata and need no engine: only the status column does. A
-  // failed 19MB fetch must not blank a table that would have been full.
-  it('reports an engine failure without hiding the rows', async () => {
+  // Rows are metadata and need no engine, so the hook keeps returning them. The
+  // page decides what to show.
+  it('reports an engine failure and still returns the rows', async () => {
     useKartaWasm.mockReturnValue({
       karta: null,
       loading: false,

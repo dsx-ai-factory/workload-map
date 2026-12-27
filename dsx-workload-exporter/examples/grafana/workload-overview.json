@@ -258,10 +258,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
+          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
           "refId": "StandardVariableQuery"
         },
-        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
+        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\"}, job)",
         "refresh": 1,
         "sort": 1,
         "multi": false,
@@ -280,10 +280,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\", job=`${dcgm_job:raw}`, ${dcgm_namespace_label:raw}=~\"$namespace\"}, UUID)",
+          "query": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\", job=`${dcgm_job:raw}`, ${dcgm_namespace_label:raw}=~\"$namespace\"}, UUID)",
           "refId": "StandardVariableQuery"
         },
-        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\", job=`${dcgm_job:raw}`, ${dcgm_namespace_label:raw}=~\"$namespace\"}, UUID)",
+        "definition": "label_values({cluster=`${cluster:raw}`,__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_GPU_UTIL_RATIO|DCGM_FI_PROF_GR_ENGINE_ACTIVE|DCGM_FI_DEV_FB_USED\", job=`${dcgm_job:raw}`, ${dcgm_namespace_label:raw}=~\"$namespace\"}, UUID)",
         "refresh": 1,
         "sort": 1,
         "multi": true,
@@ -4665,6 +4665,1014 @@
         "w": 24,
         "h": 1
       }
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 142,
+        "w": 24,
+        "h": 1
+      },
+      "id": 400,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Distinct mapped physical GPUs backing selected KAI consumer workloads, counted once per cluster and GPU UUID. Reservation Pods are excluded.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "noValue": "Unavailable",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  },
+                  {
+                    "color": "teal",
+                    "value": 0
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 143,
+            "w": 6,
+            "h": 3
+          },
+          "id": 401,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "count(group by (cluster,UUID) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} and on (cluster,gpu_group,node) dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"})) or (0 * count(dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Shared physical GPUs",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Distinct consumer workloads using KAI shared-GPU groups, including unmapped consumer groups when GPU device is All. Reservation Pods are excluded.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "noValue": "Unavailable",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  },
+                  {
+                    "color": "blue",
+                    "value": 0
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 143,
+            "w": 6,
+            "h": 3
+          },
+          "id": 402,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "count(group by (cluster,workload_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))))) or (0 * count(dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Shared-GPU workloads",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Active consumer Pods in KAI shared-GPU groups. The rules exclude the configured reservation namespace. When the exporter records Pod phase, they also exclude Pods in the Succeeded or Failed phase.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "noValue": "Unavailable",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  },
+                  {
+                    "color": "blue",
+                    "value": 0
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 143,
+            "w": 6,
+            "h": 3
+          },
+          "id": 403,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "count(group by (cluster,namespace,pod_uid) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))))) or (0 * count(dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Shared-GPU consumer Pods",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Distinct KAI sharing groups with unmapped consumers, ambiguous reservation swaps, missing or invalid DCGM telemetry, or zero active consumers.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "noValue": "Unavailable",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 143,
+            "w": 6,
+            "h": 3
+          },
+          "id": 404,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "count(group by (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} unless on (cluster,UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100)) or dsx:shared_gpu_device:unattributed{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"})) or (0 * count(dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}))",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Unmapped or unmeasured groups",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Consumer workloads using KAI shared GPUs. Reservation Pods are excluded. Shared device utilization shows the whole physical GPU reading and must not be summed across rows. Estimated equal share splits the device value evenly across active consumer Pods in the sharing group and is not measured per-workload compute. Status explains missing readings and mappings. Missing usage cells show Unavailable when other rows have readings. If all readings are missing, Grafana hides both usage columns and keeps Status.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "inspect": true
+              },
+              "noValue": "Unavailable"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Workload"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "targetBlank": false,
+                        "title": "Inspect workload",
+                        "url": "d/dsx-example-structure/workload-structure?${datasource:queryparam}&${exporter_job:queryparam}&${cadvisor_job:queryparam}&${dcgm_job:queryparam}&${namespace:queryparam}&var-workload_uid=${__data.fields[\"Workload UID\"]:percentencode}&from=${__from}&to=${__to}&${dcgm_namespace_label:queryparam}&${cluster:queryparam}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Workload UID"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Kind"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 115
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Physical GPU"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 215
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Consumer Pods"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 130
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Shared device utilization"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 195
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Estimated equal share"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 185
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Status"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "options": {
+                          "ambiguous_mapping": {
+                            "color": "#ff9830",
+                            "text": "Ambiguous mapping"
+                          },
+                          "measured": {
+                            "color": "#73bf69",
+                            "text": "Measured"
+                          },
+                          "missing_telemetry": {
+                            "color": "#f2cc0c",
+                            "text": "Missing telemetry"
+                          },
+                          "unmapped_group": {
+                            "color": "#e02f44",
+                            "text": "Unmapped group"
+                          }
+                        },
+                        "type": "value"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 165
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 146,
+            "w": 24,
+            "h": 10
+          },
+          "id": 405,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": false,
+                "displayName": "Workload"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "label_join(count by (cluster,workload_name,workload_uid,workload_kind,physical_gpu) (label_replace(dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}, \"physical_gpu\", \"$1\", \"UUID\", \"(.+)\") or label_replace(label_join(dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} or (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"})), \"physical_gpu\", \"@\", \"gpu_group\", \"node\"), \"physical_gpu\", \"Unmapped ($1)\", \"physical_gpu\", \"(.+)\")), \"row_key\", \"|\", \"cluster\", \"workload_uid\", \"physical_gpu\")",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "__auto",
+              "range": false,
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "label_join(label_replace(max by (cluster,workload_name,workload_uid,workload_kind,UUID) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100)), \"physical_gpu\", \"$1\", \"UUID\", \"(.+)\"), \"row_key\", \"|\", \"cluster\", \"workload_uid\", \"physical_gpu\")",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "__auto",
+              "range": false,
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "label_join(label_replace(sum by (cluster,workload_name,workload_uid,workload_kind,UUID) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100) / on (cluster,gpu_group,node) group_left dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`}), \"physical_gpu\", \"$1\", \"UUID\", \"(.+)\"), \"row_key\", \"|\", \"cluster\", \"workload_uid\", \"physical_gpu\")",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "__auto",
+              "range": false,
+              "refId": "C"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "label_join(max by (cluster,workload_uid,physical_gpu,status) (label_replace(label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100)) * 0 + 1, \"physical_gpu\", \"$1\", \"UUID\", \"(.+)\"), \"status\", \"measured\", \"\", \"\") or label_replace(label_replace((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) (dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} unless on (cluster,UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100))) * 0 + 2, \"physical_gpu\", \"$1\", \"UUID\", \"(.+)\"), \"status\", \"missing_telemetry\", \"\", \"\") or label_replace(label_replace(label_join((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`} and on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"})) * 0 + 3, \"physical_gpu\", \"@\", \"gpu_group\", \"node\"), \"physical_gpu\", \"Unmapped ($1)\", \"physical_gpu\", \"(.+)\"), \"status\", \"ambiguous_mapping\", \"\", \"\") or label_replace(label_replace(label_join((dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} and on (cluster,gpu_group,node) (dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} unless on (cluster,gpu_group,node) dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`})) * 0 + 4, \"physical_gpu\", \"@\", \"gpu_group\", \"node\"), \"physical_gpu\", \"Unmapped ($1)\", \"physical_gpu\", \"(.+)\"), \"status\", \"unmapped_group\", \"\", \"\")), \"row_key\", \"|\", \"cluster\", \"workload_uid\", \"physical_gpu\")",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "__auto",
+              "range": false,
+              "refId": "D"
+            }
+          ],
+          "title": "KAI shared GPUs by consumer workload / device utilization vs estimated equal share",
+          "transformations": [
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "A"
+              },
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^Value(?: #A)?$",
+                "renamePattern": "Consumer Pods"
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "B"
+              },
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^Value(?: #B)?$",
+                "renamePattern": "Shared device utilization"
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "C"
+              },
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^Value(?: #C)?$",
+                "renamePattern": "Estimated equal share"
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "A"
+              },
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "row_key",
+                    "workload_name",
+                    "workload_uid",
+                    "workload_kind",
+                    "physical_gpu",
+                    "Consumer Pods"
+                  ]
+                }
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "B"
+              },
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "row_key",
+                    "Shared device utilization"
+                  ]
+                }
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "C"
+              },
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "row_key",
+                    "Estimated equal share"
+                  ]
+                }
+              }
+            },
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "D"
+              },
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "row_key",
+                    "status"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "joinByField",
+              "options": {
+                "byField": "row_key",
+                "mode": "outerTabular"
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "workload_name",
+                    "workload_kind",
+                    "workload_uid",
+                    "physical_gpu",
+                    "Consumer Pods",
+                    "Shared device utilization",
+                    "Estimated equal share",
+                    "status"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "workload_name": 0,
+                  "workload_kind": 1,
+                  "physical_gpu": 2,
+                  "Consumer Pods": 3,
+                  "Shared device utilization": 4,
+                  "Estimated equal share": 5,
+                  "status": 6,
+                  "workload_uid": 7
+                },
+                "renameByName": {
+                  "workload_name": "Workload",
+                  "workload_kind": "Kind",
+                  "physical_gpu": "Physical GPU",
+                  "status": "Status",
+                  "workload_uid": "Workload UID"
+                }
+              }
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Whole-device DCGM utilization for each shared physical GPU backing selected consumer workloads. One series per physical GPU. Do not sum across consumer workloads.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "opacity",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "showPoints": "never",
+                "spanNulls": false
+              },
+              "decimals": 1,
+              "max": 100,
+              "min": 0,
+              "noValue": "Unavailable",
+              "unit": "percent"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 156,
+            "w": 12,
+            "h": 8
+          },
+          "id": 406,
+          "interval": "30s",
+          "maxDataPoints": 400,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "sortBy": "Last *",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster,UUID) (((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100) and on (cluster,gpu_group,node) dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"})",
+              "format": "time_series",
+              "instant": false,
+              "legendFormat": "{{UUID}} whole device",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Shared physical GPU utilization over time (whole-device reading)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Estimated equal-share utilization summed across each workload's active consumer Pods on a shared GPU. Splits device busy time evenly across active group consumers rather than measuring per-workload compute.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "opacity",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "showPoints": "never",
+                "spanNulls": false
+              },
+              "decimals": 1,
+              "max": 100,
+              "min": 0,
+              "noValue": "Unavailable",
+              "unit": "percent",
+              "links": [
+                {
+                  "targetBlank": false,
+                  "title": "Inspect workload",
+                  "url": "d/dsx-example-structure/workload-structure?${datasource:queryparam}&${exporter_job:queryparam}&${cadvisor_job:queryparam}&${dcgm_job:queryparam}&${namespace:queryparam}&var-workload_uid=${__field.labels.workload_uid:percentencode}&from=${__from}&to=${__to}&${dcgm_namespace_label:queryparam}&${cluster:queryparam}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 156,
+            "w": 12,
+            "h": 8
+          },
+          "id": 407,
+          "interval": "30s",
+          "maxDataPoints": 400,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "sortBy": "Last *",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "sum by (cluster,workload_name,workload_uid,UUID) (dsx:shared_gpu_consumer:info{cluster=`${cluster:raw}`,job=`${exporter_job:raw}`,namespace=~\"$namespace\",workload_name=~\"$workload\",workload_uid!=\"\",pod_uid!=\"\"} * on (cluster,gpu_group,node) group_left (UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100) / on (cluster,gpu_group,node) group_left dsx:shared_gpu_group:consumers{cluster=`${cluster:raw}`})",
+              "format": "time_series",
+              "instant": false,
+              "legendFormat": "{{workload_name}} / {{UUID}} (estimated equal share)",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Estimated equal-share GPU utilization by workload over time (1/N split, not measured compute)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Coverage and mapping diagnostics across KAI shared-GPU rules. Surfaces ambiguous reservation swaps, consumer groups without a valid reservation mapping, mapped devices missing valid DCGM samples, and reserved GPUs with zero active consumer Pods.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "inspect": true
+              },
+              "noValue": "Unavailable"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Diagnostic"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "options": {
+                          "ambiguous_mapping": {
+                            "color": "#ff9830",
+                            "text": "Ambiguous device-group mapping"
+                          },
+                          "missing_telemetry": {
+                            "color": "#f2cc0c",
+                            "text": "Missing or invalid DCGM telemetry"
+                          },
+                          "unattributed_device": {
+                            "color": "#5794f2",
+                            "text": "Reserved GPU with no active consumers"
+                          },
+                          "unmapped_consumers": {
+                            "color": "#e02f44",
+                            "text": "Unmapped consumer group"
+                          }
+                        },
+                        "type": "value"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 260
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Affected count"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 164,
+            "w": 24,
+            "h": 8
+          },
+          "id": 408,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": false,
+                "displayName": "Diagnostic"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster,UUID,gpu_group,node,issue) (label_replace(dsx:shared_gpu_device:ambiguous{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}, \"issue\", \"ambiguous_mapping\", \"\", \"\") or label_replace(label_replace(dsx:shared_gpu_group:unmapped_consumers{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}, \"UUID\", \"Unmapped\", \"UUID\", \"^$\"), \"issue\", \"unmapped_consumers\", \"\", \"\") or label_replace((dsx:shared_gpu_device:group{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"} unless on (cluster,UUID) ((dsx:shared_gpu_util:device_by_job{cluster=`${cluster:raw}`,job=`${dcgm_job:raw}`,UUID=~\"$gpu_device\"} >= 0) <= 100)), \"issue\", \"missing_telemetry\", \"\", \"\") or label_replace(dsx:shared_gpu_device:unattributed{cluster=`${cluster:raw}`,UUID=~\"$gpu_device\"}, \"issue\", \"unattributed_device\", \"\", \"\"))",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "__auto",
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "KAI shared-GPU coverage and mapping diagnostics",
+          "transformations": [
+            {
+              "filter": {
+                "id": "byRefId",
+                "options": "A"
+              },
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^Value(?: #A)?$",
+                "renamePattern": "Affected count"
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "issue",
+                    "UUID",
+                    "gpu_group",
+                    "node",
+                    "Affected count"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "issue": 0,
+                  "UUID": 1,
+                  "gpu_group": 2,
+                  "node": 3,
+                  "Affected count": 4
+                },
+                "renameByName": {
+                  "issue": "Diagnostic",
+                  "UUID": "Physical GPU",
+                  "gpu_group": "Sharing group",
+                  "node": "Node"
+                }
+              }
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "title": "KAI SHARED GPUS / expand when KAI shared-GPU rules are installed",
+      "type": "row"
     }
   ]
 }

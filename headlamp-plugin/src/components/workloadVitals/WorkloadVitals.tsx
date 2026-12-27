@@ -6,7 +6,7 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { isRunning } from '../../lib/karta/phases';
+import { isRunning } from '../../status/phases';
 import { NOT_AVAILABLE, runtimeOf } from './vitals';
 
 interface VitalsTile {

@@ -3,8 +3,8 @@
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useEffect, useRef } from 'react';
-import { KARTA_CRD_NAME } from '../../lib/karta/definitions';
-import { isForbidden } from '../../lib/karta/isForbidden';
+import { KARTA_CRD_NAME } from '../../k8s/definitions';
+import { isForbidden } from '../../k8s/isForbidden';
 
 // Told when the CRD read failed in a way a retry may fix, and with null once it no longer has.
 export type ReportCRDError = (cluster: string, error: Error | null) => void;

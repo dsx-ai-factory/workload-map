@@ -27,6 +27,10 @@ groups:
             )
           ) == 1)
 
+      - record: dsx:shared_gpu_consumer:info
+        expr: |
+          dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
+
       - record: dsx:shared_gpu_device:candidate
         expr: |
           max by (cluster, UUID, gpu_group, node) (
@@ -52,21 +56,23 @@ groups:
 
       - record: dsx:shared_gpu_group:consumers
         expr: |
-          count by (cluster, gpu_group, node) (
-            dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
-          )
+          count by (cluster, gpu_group, node) (dsx:shared_gpu_consumer:info)
+
+      - record: dsx:shared_gpu_util:device_by_job
+        expr: |
+          max by (cluster, job, UUID) (DCGM_FI_DEV_GPU_UTIL)
+          * on (cluster, UUID) group_left (gpu_group, node)
+            dsx:shared_gpu_device:group
 
       - record: dsx:shared_gpu_util:device
         expr: |
-          max by (cluster, UUID) (DCGM_FI_DEV_GPU_UTIL)
-          * on (cluster, UUID) group_left (gpu_group, node)
-            dsx:shared_gpu_device:group
+          max without (job) (dsx:shared_gpu_util:device_by_job)
 
       - record: dsx:shared_gpu_util:by_consumer
         expr: |
           dsx:shared_gpu_util:device
           * on (cluster, gpu_group, node) group_right (UUID)
-            dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid="",pod_phase!~"Succeeded|Failed"}
+            dsx:shared_gpu_consumer:info
 
       - record: dsx:shared_gpu_util:equal_share
         expr: |

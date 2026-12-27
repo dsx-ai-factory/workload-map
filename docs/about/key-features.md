@@ -64,6 +64,8 @@ The `kli` command-line tool inspects workloads through their definitions. It sup
 | `definitions` | Lists the definitions from the built-in catalog and the cluster, or outputs one definition by name. |
 | `validate` | Checks a definition file. |
 
+Use `--timeout` with `get`, `describe`, or `definitions` to limit the total time the command spends reading from Kubernetes.
+
 ### APIs and SDKs
 
 | Component | Description |

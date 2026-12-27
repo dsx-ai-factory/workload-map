@@ -51,6 +51,16 @@ generation command. CI regenerates these files again and rejects stale contents.
 Each run targets `main` and the three newest release branches. Branches named
 `vX.Y` and `release-X.Y` are sorted together by version.
 
+On each release branch, Renovate puts Kubernetes patch and digest updates in one PR.
+It still looks up patches separately, so a newer minor release cannot hide a patch.
+
+Renovate groups security fixes for `golang.org/x/*` modules into one PR per target branch.
+These modules often update the same indirect dependencies.
+
+On `main`, Renovate groups routine Go toolchain minor updates with Helm and other
+build tool updates. It opens a separate PR for Go patches even when a newer Go
+minor release is available.
+
 On `main`, minor and patch updates are grouped into one PR per ecosystem.
 Routine major updates on `main` run on January 1, April 1, July 1, and October 1, in UTC.
 Indirect Go dependencies stay on the security-only policy during this window.
@@ -87,6 +97,50 @@ The filter depends on published Go version metadata. It cannot resolve missing
 metadata or prove API, behavior, or Go patch compatibility. Reviewers must still
 read the changes and the CI results. Release branches retain their patch and
 digest updates within these limits.
+
+## Operator Updates and Recordings
+
+The `Renovate operators` workflow checks two groups at a time on `main` at 04:00 UTC
+every Sunday and on the first day of each quarter. Only the quarterly dates
+allow major upgrades. To retry one group, dispatch the workflow with its
+`operator` name. Renovate rebases stale bot drafts before recording.
+Each group's `check-updates.sh` supplies its release policy. Knative/Kourier and
+Kubeflow/MPI update together. Trainer v2 needs an API migration. Tool, Ray runtime
+and Gateway API pins are outside this workflow. Kueue, Argo Rollouts, OpenKruise
+and Volcano have update checks and still need manual recordings.
+
+Renovate opens a draft PR for the selected pins in `hack/e2e/global.env`.
+A read-only job checks the diff, installs the candidate in a fresh kind cluster,
+and verifies the installed versions. The recording audit compares Ginkgo's
+discovery and recording reports. Each selected flow must run and write its
+YAML file. Replay checks the states against the catalog.
+A cert-manager change exercises KServe and the cert-manager webhook. Fake GPU
+Operator exercises Grove. KAI exercises Grove and Dynamo.
+
+A fresh runner checks the draft head, recording paths, and Git tree before
+GitHub signs the commit with the bot's DCO sign-off. A read-only job runs
+`make check` on that commit. The publish job verifies the signed SHA, marks
+it successful, and pushes only if the draft head still matches. A retry skips
+heads with successful recordings. On failure, the draft stays available for
+retry. Actions retains logs, reports, installed versions, and image references
+for 14 days.
+
+Set `E2E_OPERATOR_TRACKING_ISSUE` to the full URL of an open issue in a public
+repository, such as `https://github.com/OWNER/REPO/issues/123`.
+Upstream uses `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`. The App
+needs write access to contents, pull requests and commit statuses, and read access
+to issues. Before enabling the schedule, allow the App to create branches under
+`renovate-operators/`.
+
+Forks use `GITHUB_TOKEN`. In the fork's Actions settings, allow GitHub Actions
+to create pull requests. Set `base-branch` when dispatching or calling the
+workflow. A reusable workflow caller must grant `contents: write`,
+`pull-requests: write`, `issues: read`, and `statuses: write`. Scheduled runs
+and the `main` restriction apply to upstream.
+
+To add a group, update `config.go` and `recording_audit_test.go` under
+`hack/operator-updates`. Run `make test-e2e-updates` and `make check` with
+Python 3.10 or newer, then test the update in a fork.
 
 ## Testing a configuration change
 

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { buildTree } = vi.hoisted(() => ({ buildTree: vi.fn() }));
 vi.mock('../../lib/karta/kartaUtil', () => ({ buildTree }));
 
-import type { Definition } from '../../lib/karta/definitions';
+import type { Definition } from '../../k8s/definitions';
 import type { Workload, WorkloadTree } from '../../lib/karta/karta.types';
 import { useWorkloadTree } from './useWorkloadTree';
 

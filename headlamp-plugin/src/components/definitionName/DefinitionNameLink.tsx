@@ -3,7 +3,7 @@
 
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { useContext, useEffect } from 'react';
-import { KARTA_CRD_NAME, KartaCR } from '../../lib/karta/definitions';
+import { KARTA_CRD_NAME, KartaCR } from '../../k8s/definitions';
 import { RouteLink } from '../routeLink/RouteLink';
 import { accessKey, KartaAccessContext } from './KartaAccessContext';
 import { KartaCRDContext } from './KartaCRDContext';

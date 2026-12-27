@@ -3,11 +3,11 @@
 
 import { useThrottle } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { useEffect, useMemo, useRef } from 'react';
-import { Definition } from '../../../lib/karta/definitions';
-import { gvkKey } from '../../../lib/karta/gvkKey';
+import { Definition } from '../../../k8s/definitions';
+import { gvkKey } from '../../../k8s/gvkKey';
+import { isRootWorkload, makeWorkloadClass } from '../../../k8s/workloads';
 import { Workload } from '../../../lib/karta/karta.types';
 import { evaluatePhases } from '../../../lib/karta/kartaUtil';
-import { isRootWorkload, makeWorkloadClass } from '../../../lib/karta/workloads';
 import { buildWorkloadRow } from '../buildRow/buildRow';
 import { WorkloadRow } from '../workloadRow.types';
 

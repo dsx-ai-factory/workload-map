@@ -20,7 +20,7 @@ The Karta Operator is not required. The plugin uses the definitions in the built
 
 ## Open the Workloads Page
 
-In the Headlamp sidebar, select **Karta** > **Workloads**. The page is at the `/karta/workloads` route.
+In the Headlamp sidebar, select **Workload Map** > **Workloads**. The page is at the `/workload-map/workloads` route.
 
 The table lists the workloads in the namespaces and clusters that you selected in Headlamp. A workload appears in the table when two conditions hold:
 
@@ -57,7 +57,9 @@ The Status column shows the normalized statuses that match the workload. A workl
 
 When you sort the table by status, the sort uses the most severe status of each row.
 
-If the plugin cannot compute the status of a workload, the row shows an `Unavailable` chip, and the reason appears when you point at it. If the engine fails to load, the page shows a warning with a **Retry** button above the table. The table keeps its rows, but the status of each workload is unavailable.
+If the plugin cannot compute the status of a workload, the row shows an `Unavailable` chip, and the reason appears when you point at it.
+
+If the engine fails to load, the Workloads page, the Definitions page, and the workload view show an error in place of their content. The error says that the engine failed to load, shows the underlying message, and has a **Retry** button that loads the engine again.
 
 The page also shows a warning when it cannot read a cluster or a type, or when it has partial results for a cluster. The other rows stay in the table.
 
@@ -72,7 +74,7 @@ For the Status filter, a row matches when it has any of the selected statuses.
 
 ## Include Experimental Definitions
 
-A definition with `spec.experimental: true` is excluded by default, from both the catalog and the cluster. To include experimental definitions, open **Settings** > **Plugins** > **karta**, turn on **Enable experimental definitions**, and save. Headlamp stores this setting in the profile of your current browser. If you turn the setting off, the workloads of experimental definitions leave the table.
+A definition with `spec.experimental: true` is excluded by default, from both the catalog and the cluster. To include experimental definitions, open **Settings** > **Plugins** > **workload-map**, turn on **Enable experimental definitions**, and save. Headlamp stores this setting in the profile of your current browser. If you turn the setting off, the workloads of experimental definitions leave the table.
 
 <Note title="Setting in newer builds">
 The experimental setting is available in builds after v0.3.0.
@@ -99,7 +101,7 @@ To run the plugin in Headlamp, build it from a clone of the repository. You need
 
    The `npm start` command watches `src/` and rebuilds the plugin when a file changes. It copies the build files of `karta-wasm/` into the plugin directory of Headlamp.
 
-Headlamp reads its plugin directory only at startup. After the first install, and whenever the set of files in the plugin directory changes, quit the Headlamp desktop app and open it again. Headlamp does not reload plugins while it runs. The plugin directory is `~/Library/Application Support/Headlamp/plugins/karta` on macOS and `~/.config/Headlamp/plugins/karta` on Linux.
+Headlamp reads its plugin directory only at startup. After the first install, and whenever the set of files in the plugin directory changes, quit the Headlamp desktop app and open it again. Headlamp does not reload plugins while it runs. The plugin directory is `~/Library/Application Support/Headlamp/plugins/workload-map` on macOS and `~/.config/Headlamp/plugins/workload-map` on Linux.
 
 If you edit `karta-wasm/main.go`, run `make karta-wasm` from the root of the repository again. Then save any file in `src/`, or restart `npm start`, to load the new binary. `npm start` does not watch the Go source.
 

@@ -5,7 +5,7 @@ import { DateLabel, type TableColumn } from '@kinvolk/headlamp-plugin/lib/Common
 import { useContext } from 'react';
 import { kindDiscovery } from '../../hooks/useServedKinds/useServedKinds';
 import type { GroupVersionKind } from '../../lib/karta/karta.types';
-import { readySortRank, readyStatusItem } from '../../lib/karta/readyCondition';
+import { readySortRank, readyStatusItem } from '../../status/readyCondition';
 import { InfoNote, LoadingDots } from '../dataTable/cells/InfoTooltip';
 import { InstancesCell } from '../dataTable/cells/InstancesCell';
 import { StatusCell } from '../dataTable/cells/StatusCell';

@@ -37,7 +37,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
     </a>
   ),
 }));
-vi.mock('../../lib/karta/definitions', () => ({
+vi.mock('../../k8s/definitions', () => ({
   KARTA_CRD_NAME: 'kartas.run.ai',
   KartaCR: { useGet: kartaGet },
 }));
@@ -51,7 +51,7 @@ vi.mock('../dataTable/cells/StatusCell', () => ({
   StatusCell: ({ items }: any) => <span>{items.map((item: any) => item.label).join(',')}</span>,
 }));
 
-import type { Definition } from '../../lib/karta/definitions';
+import type { Definition } from '../../k8s/definitions';
 import { type HeaderWorkload, WorkloadHeader } from './WorkloadHeader';
 
 function definition(origin: 'cluster' | 'catalog'): Definition {

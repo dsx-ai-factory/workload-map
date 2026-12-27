@@ -12,6 +12,8 @@ const { clustersRef, api, crdRequests, definitionsAttempts } = vi.hoisted(() => 
     crd: {} as Record<string, 'ok' | 503 | 403 | 404>,
     // Whether the access reviews of a cluster fail.
     accessFails: {} as Record<string, boolean>,
+    // The engine fails to load until this many attempts have been made.
+    engineFailsUntil: 0,
   },
   crdRequests: [] as string[],
   definitionsAttempts: [] as number[],
@@ -97,6 +99,13 @@ const DISCOVERY = {
   loading: false,
   error: null,
 };
+vi.mock('../../hooks/useKartaWasm/useKartaWasm', () => ({
+  useKartaWasm: (attempt = 0) => ({
+    karta: null,
+    error: attempt < api.engineFailsUntil ? new Error('wasm load failed') : null,
+    loading: false,
+  }),
+}));
 vi.mock('../../hooks/useServedKinds/useServedKinds', () => ({ useServedKinds: () => DISCOVERY }));
 
 const listed = (name: string, origin: 'cluster' | 'catalog') => ({
@@ -146,6 +155,7 @@ beforeEach(() => {
   api.accessFails = {};
   crdRequests.length = 0;
   definitionsAttempts.length = 0;
+  api.engineFailsUntil = 0;
 });
 
 describe('DefinitionsPage links after a failed read', () => {
@@ -227,5 +237,21 @@ describe('DefinitionsPage links after a failed read', () => {
     // Only the checks were asked again: the CRD was read once and the definitions never reloaded.
     expect(requestsTo('west')).toBe(2);
     expect(Math.max(...definitionsAttempts)).toBe(0);
+  });
+
+  // The real rows hook, so the catalog is read again only if Retry actually
+  // gets the fetchers to mount.
+  it('shows the engine error without reading definitions, then recovers on Retry', async () => {
+    api.engineFailsUntil = 1;
+    render(<DefinitionsPage />);
+
+    expect(screen.getByText('The Karta engine failed to load')).toBeTruthy();
+    expect(definitionsAttempts).toHaveLength(0);
+
+    retry();
+
+    expect(await screen.findByRole('link', { name: 'pytorchjob' })).toBeTruthy();
+    expect(screen.queryByText('The Karta engine failed to load')).toBeNull();
+    expect(definitionsAttempts.length).toBeGreaterThan(0);
   });
 });

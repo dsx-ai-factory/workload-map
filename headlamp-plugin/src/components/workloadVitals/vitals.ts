@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
-import { hasEnded, isRunning, isSuspended } from '../../lib/karta/phases';
+import { hasEnded, isRunning, isSuspended } from '../../status/phases';
 
 // Shown in place of a figure that cannot be known, such as usage when the
 // metrics API is missing. Never 0: zero is a measurement.

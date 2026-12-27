@@ -9,7 +9,9 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 }));
 vi.mock('../dataTable/TextFilter', () => ({ TextFilter: () => null }));
 vi.mock('../dataTable/SelectFilter', () => ({ SelectFilter: () => null }));
-vi.mock('../dataTable/cells/StatusCell', () => ({ StatusCell: () => null }));
+vi.mock('../dataTable/cells/StatusCell', () => ({
+  StatusCell: ({ items }: any) => <span data-items={JSON.stringify(items)} />,
+}));
 vi.mock('./WorkloadNameLink', () => ({
   WorkloadNameLink: ({ workload }: any) => <span data-workload={JSON.stringify(workload)} />,
 }));
@@ -42,5 +44,36 @@ describe('workload column', () => {
       namespace: 'ml',
       name: 'bert',
     });
+  });
+});
+
+describe('status column', () => {
+  const cell = (original: Record<string, unknown>) => {
+    const column = buildWorkloadColumns(false).find(c => c.id === 'status')!;
+    const { container } = render(<>{(column.Cell as any)({ row: { original } })}</>);
+    return JSON.parse(container.querySelector('[data-items]')!.getAttribute('data-items')!);
+  };
+
+  // The link needs both the cluster and the name: the same name on two
+  // clusters is two unrelated resources.
+  it('points Undefined at the definition of its own cluster', () => {
+    const items = cell({
+      cluster: 'prod',
+      phases: ['Undefined'],
+      definitionName: 'pytorchjob',
+    });
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      label: 'Undefined',
+      definition: { cluster: 'prod', name: 'pytorchjob' },
+    });
+  });
+
+  it('gives Undefined no link for a built-in definition', () => {
+    const [item] = cell({ cluster: 'prod', phases: ['Undefined'] });
+
+    expect(item.label).toBe('Undefined');
+    expect(item.definition).toBeUndefined();
   });
 });

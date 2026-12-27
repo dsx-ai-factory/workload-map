@@ -265,15 +265,18 @@ A sharing group is keyed by `(gpu_group, node)`. The core is one join on `UUID`
 followed by a join that matches each consumer in the group.
 
 ```promql
-# dsx:shared_gpu_util:device
-max by (UUID) (DCGM_FI_DEV_GPU_UTIL)
+# dsx:shared_gpu_util:device_by_job
+max by (job, UUID) (DCGM_FI_DEV_GPU_UTIL)
 * on (UUID) group_left (gpu_group, node)
   dsx:shared_gpu_device:group
+
+# dsx:shared_gpu_util:device
+max without (job) (dsx:shared_gpu_util:device_by_job)
 
 # dsx:shared_gpu_util:by_consumer
 dsx:shared_gpu_util:device
 * on (gpu_group, node) group_right (UUID)
-  dsx:pod_attribution:unique{observation_valid="true",namespace!="kai-resource-reservation",gpu_group!="",gpu_uuid=""}
+  dsx:shared_gpu_consumer:info
 
 # dsx:shared_gpu_util:equal_share
 dsx:shared_gpu_util:by_consumer
@@ -281,11 +284,17 @@ dsx:shared_gpu_util:by_consumer
   dsx:shared_gpu_group:consumers
 ```
 
-`namespace!="kai-resource-reservation"` keeps an unannotated reservation Pod
-from being counted as a consumer during a swap. Replace it with the configured
-reservation namespace when it differs from the default. The rules file also adds
-`pod_phase!~"Succeeded|Failed"` to both consumer selectors, which is harmless
-when the `pod_phase` label is not configured.
+`dsx:shared_gpu_util:device_by_job` preserves the DCGM scrape job so the
+dashboards can select its utilization and telemetry status. The other
+utilization series aggregate across DCGM jobs. Their consumer `job` label
+identifies the workload exporter, not the DCGM scrape.
+
+`dsx:shared_gpu_consumer:info` records each active consumer Pod even when its
+GPU mapping or utilization reading is missing. Its
+`namespace!="kai-resource-reservation"` matcher excludes reservation Pods
+before they receive a GPU UUID. If KAI uses a different reservation namespace,
+change that matcher in this rule. When the exporter supplies `pod_phase`,
+the rule also excludes `Succeeded` and `Failed` Pods.
 
 `dsx:shared_gpu_device:group` holds one row per shared device, taken from
 reservation rows whose annotation has the `GPU-` UUID form and kept only while
@@ -294,18 +303,20 @@ in `dsx:shared_gpu_device:ambiguous` instead of failing the join for every
 group. `dsx:shared_gpu_util:by_consumer` repeats the whole-device value on every
 consumer to show shared-device activity alongside each consumer's workload
 identity. Summing these values across consumers counts the same device more than once. `dsx:shared_gpu_util:equal_share`
-splits the device value evenly across the consumers present, and its selector
-must match `dsx:shared_gpu_group:consumers` so device time does not leak.
+splits the device value evenly because `dsx:shared_gpu_group:consumers`
+counts the same Pods from `dsx:shared_gpu_consumer:info`.
 Neither series measures the compute each consumer actually used, and a requested
 GPU fraction is a scheduler grant rather than a measured share, so prefer
 per-process measurements as weights when the sharing stack provides them.
 
-Three series report coverage and belong on any dashboard that uses these rules:
+Three series report overall mapping and telemetry coverage:
 `dsx:shared_gpu_device:unattributed` (a mapped device whose group has no
 consumer), `dsx:shared_gpu_group:unmapped_consumers` (consumers whose
 reservation row is missing, not yet annotated, invalid or ambiguous, usually a
 selection or definition problem) and `dsx:shared_gpu_device:unmeasured` (a
-mapped device with no DCGM series).
+mapped device with no DCGM series from any job). The Grafana shared-GPU panels
+derive missing telemetry for the selected job from
+`dsx:shared_gpu_util:device_by_job`.
 
 The following query uses the equal share to calculate utilized GPU-hours per workload over one hour.
 

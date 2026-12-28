@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+# A running Argo Workflow, as returned by kubectl get workflow -o yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: etl-nightly-7xk2p
+  generateName: etl-nightly-
+  namespace: data
+  generation: 3
+  labels:
+    workflows.argoproj.io/phase: Running
+spec:
+  entrypoint: main
+  serviceAccountName: etl-runner
+  templates:
+    - name: main
+      steps:
+        - - name: extract
+            template: extract
+        - - name: load
+            template: load
+    - name: extract
+      container:
+        image: ghcr.io/example/etl:v1.4.2
+        command: [python, extract.py]
+        resources:
+          requests: {cpu: 500m, memory: 512Mi}
+          limits: {cpu: "1", memory: 1Gi}
+    - name: load
+      container:
+        image: ghcr.io/example/etl:v1.4.2
+        command: [python, load.py]
+        resources:
+          requests: {cpu: 500m, memory: 512Mi}
+          limits: {cpu: "1", memory: 1Gi}
+status:
+  phase: Running
+  startedAt: "2026-12-01T02:00:03Z"
+  finishedAt: null
+  progress: 1/2
+  conditions:
+    - type: PodRunning
+      status: "True"
+  nodes:
+    etl-nightly-7xk2p:
+      id: etl-nightly-7xk2p
+      name: etl-nightly-7xk2p
+      type: Steps
+      templateName: main
+      phase: Running
+    etl-nightly-7xk2p-1460911587:
+      id: etl-nightly-7xk2p-1460911587
+      name: etl-nightly-7xk2p[0].extract
+      type: Pod
+      templateName: extract
+      phase: Succeeded
+    etl-nightly-7xk2p-3328749021:
+      id: etl-nightly-7xk2p-3328749021
+      name: etl-nightly-7xk2p[1].load
+      type: Pod
+      templateName: load
+      phase: Running

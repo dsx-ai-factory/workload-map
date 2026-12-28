@@ -115,13 +115,10 @@ func allowedStrings[T ~string](allowed []T) []string {
 }
 
 // NewOutputFlag returns an Enum backing the -o/--output flag, defaulting to
-// table. A command rendering no extra columns leaves wide out, so the flag
-// rejects it at parse time rather than the command rejecting it later.
-func NewOutputFlag(supportsWide bool) *Enum[generator.Output] {
-	allowed := []generator.Output{generator.OutputTable}
-	if supportsWide {
-		allowed = append(allowed, generator.OutputWide)
-	}
+// table. Formats only some commands render, such as wide, come in extra, so a
+// command that cannot render one rejects it at parse time rather than later.
+func NewOutputFlag(extra ...generator.Output) *Enum[generator.Output] {
+	allowed := append([]generator.Output{generator.OutputTable}, extra...)
 	allowed = append(allowed, generator.OutputJSON, generator.OutputYAML)
 	return NewEnum("output", generator.OutputTable, allowed...)
 }

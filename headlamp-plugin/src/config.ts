@@ -7,6 +7,6 @@ export interface KartaConfig {
   enableExperimental?: boolean;
 }
 
-const configStore = new ConfigStore<KartaConfig>('karta');
+const configStore = new ConfigStore<KartaConfig>('workload-map');
 
 export const useKartaConfig = configStore.useConfig();

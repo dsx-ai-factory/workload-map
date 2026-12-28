@@ -31,7 +31,7 @@ export function WorkloadNameLink({ workload }: { workload: WorkloadRef }) {
   );
 
   // Activity dedups on the id, so it carries every field of the identity.
-  const id = `karta-workload ${workloadKey(workload)}`;
+  const id = `workload-map-workload ${workloadKey(workload)}`;
 
   const openDrawer = (event: MouseEvent) => {
     if (!isPlainClick(event)) {

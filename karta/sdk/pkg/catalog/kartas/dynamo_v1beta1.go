@@ -31,6 +31,10 @@ const (
 	// sets group-key to a hash unique to each group.
 	dynamoV1beta1ReplicaKey = `.metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"]`
 
+	// Single-node Grove pods belong to no scaling group, only to a PodCliqueSet. Deployment pods
+	// carry neither label, and a missing replica key is an error, so they fall back to "0".
+	dynamoV1beta1SingleNodeReplicaKey = `.metadata.labels["grove.io/podcliqueset-replica-index"] // "0"`
+
 	// The controller writes state=failed for any reconcile error and clears it on the next
 	// good reconcile, so failed reads Degraded. These Ready reasons mark a stored
 	// configuration the controller never fixes by itself. Operators before the classified
@@ -112,6 +116,7 @@ func DynamoV1beta1() *v1alpha1.Karta {
 						PodSelector: &v1alpha1.PodSelector{
 							ComponentTypeSelector:     &v1alpha1.ComponentTypeSelector{KeyPath: dynamoV1beta1RoleKey, Value: ptr.To("main")},
 							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: dynamoV1beta1ComponentID},
+							ReplicaSelector:           &v1alpha1.ReplicaSelector{KeyPath: dynamoV1beta1SingleNodeReplicaKey},
 						},
 					},
 					// Leader and worker sit directly under the root: under a shared multi-instance

@@ -17,7 +17,8 @@ func main() {
 
 func registerKartaAPI() {
 	kartaAPI := js.Global().Get("Object").New()
-	kartaAPI.Set("buildTree", js.FuncOf(jsBuildTree))
-	kartaAPI.Set("listCatalog", js.FuncOf(jsListCatalog))
+	kartaAPI.Set("buildTree", js.FuncOf(recoverable(jsBuildTree)))
+	kartaAPI.Set("attributePods", js.FuncOf(recoverable(jsAttributePods)))
+	kartaAPI.Set("listCatalog", js.FuncOf(recoverable(jsListCatalog)))
 	js.Global().Set("karta", kartaAPI)
 }

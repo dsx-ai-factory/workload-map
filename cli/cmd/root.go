@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 
+	"github.com/dsx-ai-factory/workload-map/cli/pkg/generator"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version"
 )
 
@@ -63,7 +64,7 @@ func NewRootCommand() *cobra.Command {
 
 	kubeFlags.AddFlags(cmd.PersistentFlags())
 	cobra.CheckErr(cmd.RegisterFlagCompletionFunc("namespace", completeNamespaces))
-	withOutput(cmd, cmd.PersistentFlags(), true)
+	withOutput(cmd, cmd.PersistentFlags(), generator.OutputWide)
 	withConfig(cmd)
 	cmd.PersistentFlags().Bool(flagCatalogExperimentalDefinitions, false, "Include experimental Karta definitions")
 

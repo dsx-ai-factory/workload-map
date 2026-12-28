@@ -92,6 +92,11 @@ var _ = Describe("DynamoGraphDeployment v1beta1 replicas", func() {
 		Expect(gang(lws("0", "0", "2308c767"), "leader")).NotTo(Equal(gang(lws("1", "0", "5255fba5"), "leader")))
 	})
 
+	It("keys single-node pods by PodCliqueSet replica, or 0 without Grove", func() {
+		Expect(role(pod(map[string]string{"grove.io/podcliqueset-replica-index": "1"}), "component")).To(Equal("1"))
+		Expect(role(pod(nil), "component")).To(Equal("0"))
+	})
+
 	It("keys Grove pods by scaling group replica", func() {
 		Expect(role(grove("0", "ldr"), "leader")).To(Equal("0"))
 		Expect(role(grove("1", "wkr"), "worker")).To(Equal("1"))

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 NVIDIA Corporation
 
-# Closes a pull request from an author without write access unless its
-# description names an open issue of this repository that is assigned to the
-# author, with a closing keyword such as "Fixes #123".
+# Closes a pull request unless its description names an open issue of this
+# repository that is assigned to the author, with a closing keyword such as
+# "Fixes #123". A reopen by a user with write access ends the check.
 # Set the repository variable PR_GATE_ENFORCE to "true" to comment and close. Otherwise the job only logs.
 
 name: PR issue gate

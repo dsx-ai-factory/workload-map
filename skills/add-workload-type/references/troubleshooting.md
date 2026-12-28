@@ -65,7 +65,7 @@ Raised by the Go Component API when reading a definition.
 | `extracted a pod spec with no containers`, with a replica count | The spec path points at the wrong level, or a `fragmentedPodSpecDefinition` has no `containersPath`. | Check the path with jq against the CR. For a fragmented spec with no container field, run without `--strict` (step 7). |
 | `status: Running,Initializing` (two or more statuses) | Two rules match the same object, often one on a condition the controller never clears. | Make the rules exclusive (step 5 in `SKILL.md`). Do not widen the prediction. |
 | `predicted but not extracted` for the root key | The read side does not extract the root's scale and spec paths. | Never list the root. Predict `status:` alone for a root-only definition and check root read paths with jq. |
-| `replicas=<none>` with no warning | The spec carries no count, an `omitempty` field is absent, or the component has bounds only. | Expected. Leave `replicas` out of that prediction. Do not write `replicasPath: 1`. |
+| `replicas=<none>` and exit 0, with no `extracted a pod spec with no containers` line | The spec carries no count, an `omitempty` field is absent, or the component has bounds only. | Expected. Leave `replicas` out of that prediction. Do not write `replicasPath: 1`. |
 | Unresolved status warning on the CR with no status | No rule matches, as intended. | Predict `status: [Undefined]` and run without `--strict`. |
 | Zero instances warning under `--strict` | The CR references its items (`pipelineRef`, a template reference) instead of defining them inline. | Run without `--strict` and state the expected zero in the summary. |
 | Every failure exits 1 | `go run` turns every non-zero exit into 1. | Build with `go build -o <scratch>/verify ./hack/karta-verify`, run `<scratch>/verify` unpiped, and read `$?`: 2 mismatch, 3 warnings. |
@@ -125,7 +125,7 @@ These pass validation but behave incorrectly. Check them first when a definition
   legitimate when a kind must also be declared for RBAC or owner traversal (for
   example a scaling-group kind that is both a component and an ancestor to walk).
   Duplicate only with that intent, not by accident.
-- A role selector key copied from the nearest sample without checking the target
+- A role selector key copied from the nearest sample, not taken from the target
   controller's real pod labels. Role-label keys are operator-specific (PyTorchJob
   `training.kubeflow.org/replica-type` vs MPIJob `training.kubeflow.org/job-role`),
   so a copied key silently matches nothing. Read the controller's actual pod

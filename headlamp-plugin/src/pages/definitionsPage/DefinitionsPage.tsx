@@ -22,7 +22,7 @@ const FAILURE_MESSAGES = {
   },
 };
 
-// Route target for /karta/definitions: one row per definition per selected
+// Route target for /workload-map/definitions: one row per definition per selected
 // cluster.
 export function DefinitionsPage() {
   const {

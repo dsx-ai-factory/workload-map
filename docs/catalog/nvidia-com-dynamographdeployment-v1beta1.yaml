@@ -59,6 +59,8 @@ spec:
             value: main
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
+          replicaSelector:
+            keyPath: .metadata.labels["grove.io/podcliqueset-replica-index"] // "0"
       - name: leader
         ownerRef: dynamographdeployment
         specDefinition:

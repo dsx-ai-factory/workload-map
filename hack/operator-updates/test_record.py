@@ -147,6 +147,28 @@ def service(tool, args):
             git(root, "commit", "--amend", "-qm", "different commit, same parent")
 
 
+class RecordingFilters(unittest.TestCase):
+    def test_record_e2e_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            go = Path(directory) / "go"
+            write(go, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            go.chmod(0o755)
+            env = {"PATH": directory + os.pathsep + os.environ["PATH"], "KUBECONFIG": os.devnull, "VERSION": "test"}
+            for label, flow in (("", ""), ("does-not-exist", ""), ("pod", "does-not-exist"), ("pod", "running")):
+                with self.subTest(label=label, flow=flow):
+                    output = subprocess.check_output(
+                        ["make", "-s", "record-e2e", f"WORKLOADS={label}", f"FLOW={flow}"],
+                        cwd=HERE.parents[2], env=env, text=True,
+                    )
+                    args = output.splitlines()
+                    flags = args[args.index("-args", args.index("./flows")) + 1:]
+                    self.assertIn("-ginkgo.fail-on-empty", flags)
+                    if label:
+                        self.assertIn(f"-ginkgo.label-filter={label}", flags)
+                    if flow:
+                        self.assertIn(f"-ginkgo.focus={flow}", flags)
+
+
 class Lifecycle(unittest.TestCase):
     def invoke(self, case="", state=None):
         temp = tempfile.TemporaryDirectory()

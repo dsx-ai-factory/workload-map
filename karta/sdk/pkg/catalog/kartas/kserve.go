@@ -29,7 +29,10 @@ func KServe() *v1alpha1.Karta {
 							MessageFieldName: ptr.To("message"),
 						},
 						StatusMappings: v1alpha1.StatusMappings{
-							Running: []v1alpha1.StatusMatcher{{ByConditions: []v1alpha1.ExpectedCondition{
+							Running: []v1alpha1.StatusMatcher{{ByExpression: &v1alpha1.ExpressionMatcher{
+								Expression:     `.status.deploymentMode == "Standard" and any(.status.conditions[]?; .type == "Ready" and .status == "True")`,
+								ExpectedResult: "true",
+							}}, {ByConditions: []v1alpha1.ExpectedCondition{
 								{Type: "PredictorReady", Status: ptr.To("True")},
 								{Type: "RoutesReady", Status: ptr.To("True")},
 								{Type: "LatestDeploymentReady", Status: ptr.To("True")},
@@ -55,7 +58,7 @@ func KServe() *v1alpha1.Karta {
 								PodAffinityPath:       ptr.To(".spec.predictor.affinity.podAffinity"),
 								NodeAffinityPath:      ptr.To(".spec.predictor.affinity.nodeAffinity"),
 								ContainersPath:        ptr.To(".spec.predictor.containers"),
-								ContainerPath:         ptr.To(`.spec.predictor | ( (.[]?  | select(type =="object" and .storageUri )))`),
+								ContainerPath:         ptr.To(`.spec.predictor | (.model // (.[]? | select(type == "object" and .storageUri)))`),
 								PriorityClassNamePath: ptr.To(".spec.predictor.priorityClassName"),
 							},
 						},
@@ -71,18 +74,20 @@ func KServe() *v1alpha1.Karta {
 						},
 					},
 					{
-						Name:     "transformer",
-						Kind:     &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
-						OwnerRef: ptr.To("inferenceservice"),
+						Name:           "transformer",
+						Kind:           &v1alpha1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+						OwnerRef:       ptr.To("inferenceservice"),
+						InstanceIdPath: ptr.To(`select(.spec.transformer != null) | "transformer"`),
 						SpecDefinition: &v1alpha1.SpecDefinition{
-							PodSpecPath:  ptr.To(".spec.transformer"),
-							MetadataPath: ptr.To(".spec.transformer"),
+							PodSpecPath:  ptr.To("select(.spec.transformer != null) | .spec.transformer"),
+							MetadataPath: ptr.To("select(.spec.transformer != null) | .spec.transformer"),
 						},
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
-							MinReplicasPath: ptr.To(".spec.transformer.minReplicas"),
-							MaxReplicasPath: ptr.To(".spec.transformer.maxReplicas"),
+							MinReplicasPath: ptr.To("select(.spec.transformer != null) | .spec.transformer.minReplicas"),
+							MaxReplicasPath: ptr.To("select(.spec.transformer != null) | .spec.transformer.maxReplicas"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
+							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{IdPath: `"transformer"`},
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
 								KeyPath: `.metadata.labels["component"]`,
 								Value:   ptr.To("transformer"),

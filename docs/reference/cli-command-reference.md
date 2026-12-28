@@ -15,7 +15,7 @@ kli [command] [options]
 To print the version of the CLI, run `kli --version` or `kli -v`. To print the help of a command, run the command with `--help` or `-h`.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` is available in CLI builds after v0.4.1.
 </Note>
 
 ## Commands
@@ -38,12 +38,14 @@ kli get (TYPE[/NAME] [NAME] | --all-types) [options]
 
 The type match is lenient. It is not case-sensitive, and it accepts the singular, the plural, and the `kubectl` short names. The `-o wide` option adds the `ORIGIN` column, which shows where the definition that resolved the workload came from.
 
+The `-o name` option prints one `TYPE/NAME` line per workload, for example `jobset.v1alpha2.jobset.x-k8s.io/train`, and nothing for an empty result. `TYPE` is `kind.version.group`, so two types that share a kind stay distinct. A core type, which has no group, prints as the bare kind, for example `pod/debug-shell`. `kli get` and `kli describe` accept each line back as `TYPE/NAME`. The line carries no namespace, so pass `-n` when the workload is not in the current namespace. Only `kli get` accepts `-o name`. A default output of `name` from the config file or `KARTA_OUTPUT` applies to `kli get` alone, and `kli describe` and `kli definitions` print their table.
+
 | Option | Description |
 | --- | --- |
-| `--all-types` | Lists the top-level workloads of every type that a definition covers, instead of naming a type. The output has a `TYPE` column. |
+| `--all-types` | Lists the top-level workloads of every type that a definition covers, instead of naming a type. The table output has a `TYPE` column. |
 | `--chunk-size <n>` | The page size of the API list. The value `0` lists without paging. It bounds the pressure of each request, not the total memory or the time to the first row. The default is `500`. |
-| `--no-headers` | Omits the header row of the table. It has no effect on JSON or YAML output. |
-| `-o`, `--output` | The output format: `table`, `wide`, `json`, or `yaml`. The default is `table`. |
+| `--no-headers` | Omits the header row of table and wide output. It has no effect on other formats. |
+| `-o`, `--output` | The output format: `table`, `wide`, `name`, `json`, or `yaml`. The default is `table`. |
 | `--phase <phase>` | Filters by normalized phase. Repeat the option for more than one phase. The filter applies after the definition resolves, so it does not reduce the cost of the API calls. The values are `Undefined`, `Resuming`, `Suspending`, `Suspended`, `Running`, `Failed`, `Completed`, `Initializing`, and `Degraded`. |
 | `-l`, `--selector <selector>` | A label selector on the root of the workload, in `kubectl` syntax. |
 
@@ -61,6 +63,9 @@ kli get jobset --phase Degraded --phase Failed -l team=nlp -o json
 
 # Every running workload in the namespace, whatever its type
 kli get --all-types --phase Running
+
+# Describe every failed JobSet
+kli get jobset --phase Failed -o name | while IFS= read -r w; do kli describe "$w"; done
 ```
 
 If the CLI cannot resolve a listed workload, it reports the workload and its
@@ -128,7 +133,7 @@ Give a name to address one definition, or use `--group`, and optionally `--kind`
 | `--component-limit <n>` | The maximum number of child components listed for each definition after the root. The value `0` lists every component. It applies to the table output only. The default is `3`. |
 | `--group <group>` | Shows the definitions that cover this API group. |
 | `--kind <kind>` | Shows the definitions that cover this kind. It needs `--group`. |
-| `--no-headers` | Omits the header row of the table. It has no effect on JSON or YAML output. |
+| `--no-headers` | Omits the header row of table and wide output. It has no effect on other formats. |
 | `-o`, `--output` | The output format: `table`, `wide`, `json`, or `yaml`. The default is `table`. The `wide` format adds the `APIVERSION` column. |
 | `--version <version>` | Shows the definitions that cover this version. It needs `--kind`. |
 
@@ -185,6 +190,12 @@ kli completion [bash|fish|powershell|zsh]
 ```
 
 For how to load the script, refer to [Set Up Shell Completion](../observability/inspect-workloads-with-the-cli.md#set-up-shell-completion).
+
+## Read Timeout
+
+`kli get`, `kli describe`, and `kli definitions` accept `--timeout <duration>`. One deadline covers discovery, definition lookups, workload list pages, and reads of pods and their owners. Include a unit, for example `10s` or `2m`. The default is `0`, which disables the command deadline. A negative duration is a usage error.
+
+When the deadline expires, `kli` cancels outstanding requests and exits with code `1`. It does not fall back to the built-in catalog. You can also set `--request-timeout` to limit each request separately. The first limit reached applies to that request.
 
 ## Global Options
 

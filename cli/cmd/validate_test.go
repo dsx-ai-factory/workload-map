@@ -236,6 +236,9 @@ metadata:
 			Entry("several leading separators", "\n--- # comment\n\n---\n  # comment\n---\n", ""),
 			Entry("a leading empty document with an end marker", "---\n...\n---\n", ""),
 			Entry("leading separators with CRLF line endings", "---\r\n# comment\r\n---\r\n", ""),
+			Entry("leading separators with CR line endings", "---\r# comment\r---\r", ""),
+			Entry("leading separators after a byte order mark", "\ufeff---\n---\n", ""),
+			Entry("leading separators after a directive", "%YAML 1.1\n---\n---\n", ""),
 		)
 
 		It("still reports the findings of a definition after an empty document", func() {
@@ -252,6 +255,22 @@ metadata:
 				GinkgoHelper()
 				Expect(exitStatus(err)).To(Equal(ExitUsage))
 				Expect(err).To(MatchError(ContainSubstring("line 5: ")))
+			})
+		})
+
+		It("reports a syntax error after an empty document as a parse error", func() {
+			validateBoth("---\n---\nkind: [\n", func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("parse ")))
+			})
+		})
+
+		It("reads the content after a comment that ends in a carriage return", func() {
+			validateBoth("# comment\rbogus: 1\n"+readCatalog(pytorchCatalog), func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("unknown field \"bogus\"")))
 			})
 		})
 

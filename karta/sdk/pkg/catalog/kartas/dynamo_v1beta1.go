@@ -16,12 +16,14 @@ const (
 	dynamoV1beta1Multinode  = `.spec.components[]? | select(.multinode != null and .type != "lpx")`
 
 	// The pod's role inside a multinode component. LeaderWorkerSet marks the leader as
-	// worker-index 0; Grove names the leader clique with an -ldr suffix and the worker
-	// cliques with -wkr, optionally followed by a rank.
-	dynamoV1beta1RoleKey = `if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then ` +
+	// worker-index 0. Grove names the leader clique after the component with an -ldr suffix,
+	// and the worker cliques with -wkr, optionally followed by a rank. The component name is
+	// part of the match because a forced single-node scaling group names its clique after the
+	// component alone, and that name can itself end in -ldr or -wkr.
+	dynamoV1beta1RoleKey = `((.metadata.labels["nvidia.com/dynamo-component"] // "") | ascii_downcase) as $component | if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then ` +
 		`(if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) ` +
-		`elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" ` +
-		`elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" ` +
+		`elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-ldr")) then "leader" ` +
+		`elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-wkr") or (sub("-[0-9]+$"; "") | endswith($component + "-wkr"))) then "worker" ` +
 		`else "main" end`
 
 	dynamoV1beta1ComponentID = `.metadata.labels["nvidia.com/dynamo-component"]`

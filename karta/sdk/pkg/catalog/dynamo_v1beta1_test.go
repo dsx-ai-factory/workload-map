@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -104,6 +105,29 @@ var _ = Describe("DynamoGraphDeployment v1beta1 replicas", func() {
 		Expect(role(forced("1"), "component")).To(Equal("1"))
 	})
 
+	DescribeTable("tells Grove roles apart when the component name ends in a role suffix",
+		func(component, clique, want string) {
+			p := pod(map[string]string{
+				"nvidia.com/dynamo-component":                  component,
+				"grove.io/podcliquescalinggroup":               "graph-0-" + strings.ToLower(component),
+				"grove.io/podcliquescalinggroup-replica-index": "0",
+				"grove.io/podclique":                           "graph-0-" + strings.ToLower(component) + "-0-" + clique,
+			})
+			for _, name := range []string{"component", "leader", "worker"} {
+				matches, err := p.MatchesComponentType(ctx, child(name).PodSelector.ComponentTypeSelector)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(matches).To(Equal(name == want), name)
+			}
+		},
+		Entry("forced single-node -wkr", "decode-wkr", "decode-wkr", "component"),
+		Entry("forced single-node -wkr with a number", "decode-wkr-1", "decode-wkr-1", "component"),
+		Entry("forced single-node -ldr", "decode-ldr", "decode-ldr", "component"),
+		Entry("multinode -wkr leader", "decode-wkr", "decode-wkr-ldr", "leader"),
+		Entry("multinode -ldr worker", "decode-ldr", "decode-ldr-wkr", "worker"),
+		Entry("multinode ranked worker", "decode", "decode-wkr-1", "worker"),
+		Entry("multinode mixed-case leader", "Decode", "decode-ldr", "leader"),
+	)
+
 	DescribeTable("reads the single-node minimum",
 		func(fields map[string]any, want int32) {
 			component := map[string]any{"name": "decode", "type": "decode", "replicas": int64(3)}
@@ -130,9 +154,9 @@ var _ = Describe("DynamoGraphDeployment v1beta1 replicas", func() {
 	)
 
 	It("keys Grove pods by scaling group replica", func() {
-		Expect(role(grove("0", "ldr"), "leader")).To(Equal("0"))
-		Expect(role(grove("1", "wkr"), "worker")).To(Equal("1"))
-		Expect(gang(grove("0", "ldr"), "leader")).To(Equal(gang(grove("0", "wkr"), "worker")))
-		Expect(gang(grove("0", "ldr"), "leader")).NotTo(Equal(gang(grove("1", "ldr"), "leader")))
+		Expect(role(grove("0", "decode-ldr"), "leader")).To(Equal("0"))
+		Expect(role(grove("1", "decode-wkr"), "worker")).To(Equal("1"))
+		Expect(gang(grove("0", "decode-ldr"), "leader")).To(Equal(gang(grove("0", "decode-wkr"), "worker")))
+		Expect(gang(grove("0", "decode-ldr"), "leader")).NotTo(Equal(gang(grove("1", "decode-ldr"), "leader")))
 	})
 })

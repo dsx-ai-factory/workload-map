@@ -55,7 +55,7 @@ spec:
         instanceIdPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .name
         podSelector:
           componentTypeSelector:
-            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            keyPath: ((.metadata.labels["nvidia.com/dynamo-component"] // "") | ascii_downcase) as $component | if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-wkr") or (sub("-[0-9]+$"; "") | endswith($component + "-wkr"))) then "worker" else "main" end
             value: main
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
@@ -71,7 +71,7 @@ spec:
         instanceIdPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .name
         podSelector:
           componentTypeSelector:
-            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            keyPath: ((.metadata.labels["nvidia.com/dynamo-component"] // "") | ascii_downcase) as $component | if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-wkr") or (sub("-[0-9]+$"; "") | endswith($component + "-wkr"))) then "worker" else "main" end
             value: leader
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
@@ -87,7 +87,7 @@ spec:
         instanceIdPath: .spec.components[]? | select(.multinode != null and .type != "lpx") | .name
         podSelector:
           componentTypeSelector:
-            keyPath: if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith("-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | test("-wkr(-[0-9]+)?$")) then "worker" else "main" end
+            keyPath: ((.metadata.labels["nvidia.com/dynamo-component"] // "") | ascii_downcase) as $component | if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] != null then (if .metadata.labels["leaderworkerset.sigs.k8s.io/worker-index"] == "0" then "leader" else "worker" end) elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-ldr")) then "leader" elif .metadata.labels["grove.io/podcliquescalinggroup"] != null and ((.metadata.labels["grove.io/podclique"] // "") | endswith($component + "-wkr") or (sub("-[0-9]+$"; "") | endswith($component + "-wkr"))) then "worker" else "main" end
             value: worker
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]

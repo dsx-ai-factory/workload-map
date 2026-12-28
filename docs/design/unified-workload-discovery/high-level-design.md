@@ -54,6 +54,31 @@ The whole controller at work, with the CR exporter, the metrics exporter and the
 
 ![The unified controller end to end](workload-controller.gif)
 
+## What Changes for Users
+
+This section sets the behavior a user can rely on. The exact Helm values and their examples are an API, and are agreed in the implementation issues before the controller's configuration is written.
+
+| User | Today | With the unified controller |
+| --- | --- | --- |
+| Reads the exporter's metrics | Scrapes today's exporter | The same metrics from the same Service name, port, and labels. They stay the same until the release that removes today's exporter, which turns finished Pods and cluster Karta definitions off by default; a setting keeps each of them on |
+| Installs the exporter with the `karta` chart | Sets the `exporter` values | Moves to the `workloadDiscovery` values in the three stages below |
+| Wants workloads in the Kubernetes API | Has no Workload CRs | Can turn on the CR exporter, a separate output that is off by default and does not depend on the metrics |
+| Uses kli or Headlamp | Each tool discovers workloads by itself | The same roots and grouping as the controller, when the tool can read the controller's configuration; otherwise it says that results can differ |
+
+An exporter user moves in three stages (refer to Helm Chart):
+
+1. Opt-in. Nothing changes by default. A user can switch to the unified controller early, and switch back.
+2. Switch. A chart upgrade with the same `exporter` values runs the unified controller. The user then moves the values to `workloadDiscovery`.
+3. Removal. The `exporter` values no longer work, so they must be moved before this upgrade.
+
+Edge cases a user can meet:
+
+- `exporter` is still enabled at the removal release: the render fails with a message, so the metrics do not disappear silently (refer to Helm Chart).
+- Both `exporter` and `workloadDiscovery` are enabled: the render fails (refer to Helm Chart).
+- The installer restricts what the controller can list: the controller still becomes ready, and only the Pods whose owners it cannot list stay unresolved (refer to Helm Chart).
+- The controller restarts: it writes and deletes no CRs until the tree is rebuilt (refer to Restart, Readiness, and Replicas).
+- A workload is too large for one CR: the CR is still written with exact Pod counts, its Pod list is cut, and a condition says so (refer to Workload Events and Consumers).
+
 ## The In-Memory Workload Tree
 
 The controller keeps one in-memory entry per workload, shaped like the Workload CR. Using the CR's shape means the CR exporter can copy an entry to a CR without translating it, and readers already know the model.

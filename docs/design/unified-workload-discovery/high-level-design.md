@@ -789,28 +789,34 @@ Wrapper kinds live in the shared discovery part, not in a consumer's settings, b
 
 ## Helm Chart
 
-The controller ships in the existing `karta` chart and takes the place of today's exporter there. Today the chart installs the exporter as its own Deployment from the `exporter` values; after the switch it installs the unified controller instead, so a cluster never runs both discovery loops.
+The controller ships in the existing `karta` chart and replaces today's exporter there in stages. Today the chart installs the exporter as its own Deployment from the `exporter` values. A new `workloadDiscovery` block installs the unified controller instead. The chart renders one or the other, never both, so a cluster does not run two discovery loops side by side.
 
 | Chart part | Today's exporter | Unified controller |
 | --- | --- | --- |
 | Values | `exporter` | A new `workloadDiscovery` block, laid out like the configuration above: shared discovery, grouping, and one section per consumer |
-| Workload | One Deployment, one replica | One Deployment, two replicas with leader election on, so a standby is warm (refer to Restart, Readiness, and Replicas) |
+| Workload | One Deployment, one replica | One Deployment, two replicas with leader election on, so a standby is warm (refer to Restart, Readiness, and Replicas). It keeps the Deployment name and selector labels, because a Deployment's selector cannot change in place and installers check the Deployment by name |
 | CRDs | The Karta CRD | Adds the Workload CRD, generated from its API types like the Karta CRD, never edited by hand |
 | RBAC | `workloadRules`: list and watch on every resource by default | The same `workloadRules`, plus access to the leader election Lease whenever leader election is on, whichever consumers are enabled, and one rule set per enabled part: Workload CRs and the freshness object for the CR exporter, and Karta objects only when cluster definitions are on |
 | Service and ServiceMonitor | Metrics on port 8080 | The same name, port and labels, so existing scrape configs and dashboards keep working |
 | Configuration | A ConfigMap rendered from `exporter` | A ConfigMap rendered from `workloadDiscovery`, in the controller's own format |
 
-Owner kinds need list and watch, not only workload kinds. Discovery climbs every owner, and a static Pod's owner is its Node. A kind the controller cannot list keeps the tree from becoming ready, so the default `workloadRules` stays list and watch on every resource, as today.
+Owner kinds need list and watch, not only workload kinds. Discovery climbs every owner, and a static Pod's owner is its Node. The default `workloadRules` therefore stays list and watch on every resource, as today. An installer can restrict the list. As today, an owner kind the controller cannot list does not stop it from becoming ready, unless the kind is configured as required: only the Pods that climb through that kind stay unresolved, with a permission-denied reason.
 
 Helm installs the files under `crds/` on the first install and never upgrades them, so the chart's CRD upgrader hook applies them on every install and upgrade. The hook is on by default and picks up every file under `crds/`, so it covers the Workload CRD after its RBAC, which names only the Karta CRD today, also names the Workload CRD. A user who sets `crdUpgrader.enabled=false` applies CRD changes by hand, so a Workload CRD change also ships with an upgrade note.
 
-Upgrade from today's exporter:
+Upgrade from today's exporter, in three stages:
 
-- The release that replaces today's exporter still accepts `exporter` values. The chart maps each setting to its place in `workloadDiscovery`, renders only the unified controller, and prints a deprecation note. Setting both blocks fails the render.
-- `exporter.kartaDefinitionSource.cluster.enabled` maps to the enricher's cluster definitions setting, so its default stays on in that release (open question 9). The install notes point to the kli check.
-- The shared setting that keeps finished Pods is on by default in that release, because today's exporter keeps their series and has no setting for it. A user who does not want them can turn it off.
+| Stage | `exporter.enabled` runs | `workloadDiscovery.enabled` runs | What a user does |
+| --- | --- | --- | --- |
+| Opt-in | Today's exporter | The unified controller | Nothing, or turns `exporter` off and `workloadDiscovery` on to try it. Swapping the two switches back is the rollback |
+| Switch | The unified controller, with the `exporter` values mapped | The unified controller | Upgrades with the same values, then moves them to `workloadDiscovery` |
+| Removal | Nothing: the render fails with a message | The unified controller | Has moved the values before upgrading |
+
+- Turning on both `exporter.enabled` and `workloadDiscovery.enabled` fails the render, at every stage. The check is on the two switches, not on the blocks, because the chart's defaults always fill the `exporter` block.
+- At the switch, the chart maps each `exporter` setting to its place in `workloadDiscovery`, renders only the unified controller, and prints a deprecation note. `exporter.image` is not mapped, because the controller is a new image.
 - A setting with no place in the unified controller fails the render with a message naming it, instead of being dropped.
-- A later release removes the `exporter` values, together with the flip of the cluster definitions and finished Pods defaults.
+- The opt-in and switch releases keep the metrics the same. Cluster definitions stay on (open question 9), and so do finished Pods, because today's exporter keeps their series and has no setting for it. A user can turn either off in `workloadDiscovery`. The install notes point to the kli check.
+- The removal release drops the `exporter` values and today's exporter, together with the flip of the cluster definitions and finished Pods defaults. It fails the render if `exporter.enabled` is still set. Without that check, Helm would ignore the leftover block and the metrics would disappear with no error.
 
 How long the chart keeps the `exporter` values is open question 10.
 
@@ -820,21 +826,22 @@ The unified controller replaces the exporter's own discovery in steps, so the ex
 
 1. Build the controller in the Karta repo with discovery, the tree, the Karta enricher, and the metrics exporter.
 2. Carry today's exporter Pod association setting over as a grouping rule, so its metrics keep the same workload identity.
-3. Measure the metrics path at 30K Pods: API load, memory, time to reflect changes, drain, and recovery after restart.
-4. Ship the controller in the `karta` chart in place of today's exporter (refer to Helm Chart). The metrics stay the same, so finished Pods and Karta definitions from the cluster stay on in this release, as they are in today's exporter.
-5. Add the CR exporter, off by default.
-6. Measure the CR path at 30K Pods, with the CR exporter on.
-7. Move kli and Headlamp to the shared discovery logic.
-8. In a later release, switch finished Pods and Karta definitions from the cluster to off by default (open question 9).
+3. Ship the controller in the `karta` chart as an opt-in. Today's exporter stays the default path (refer to Helm Chart).
+4. Measure the metrics path at 30K Pods, on the opt-in chart: API load, memory, time to reflect changes, drain, and recovery after restart.
+5. Switch: the `exporter` values now run the unified controller. The metrics stay the same, so finished Pods and Karta definitions from the cluster stay on in this release, as they are in today's exporter.
+6. Add the CR exporter, off by default.
+7. Measure the CR path at 30K Pods, with the CR exporter on.
+8. Move kli and Headlamp to the shared discovery logic.
+9. In a later release, remove today's exporter and its values, and switch finished Pods and Karta definitions from the cluster to off by default (open questions 9 and 10).
 
-Step 8 changes metrics in two ways, and both need planning before it:
+Step 9 changes metrics in two ways, and both need planning before it:
 
 - Karta definitions from the cluster. Today's exporter reads them by default, and the unified controller's final default is the built-in catalog only. An exporter user with custom definitions or catalog overrides in the cluster would see Karta status and component metrics change when the default flips. Open question 9 proposes how to stage it.
 - Finished Pods. Today's exporter keeps a finished Pod's series until the Pod is deleted, and the unified controller's final default leaves finished Pods out. After the flip, a Pod's series end when the Pod finishes. A user who needs them sets the option that keeps finished Pods. The release note for the flip names the option.
 
 ## Delivery Plan
 
-Each row is one pull request, tracked as a sub-issue of [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). Needs lists the pull requests that must merge first. The numbers match the epic's task list.
+Each row is one pull request, tracked as a sub-issue of [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). Needs lists the pull requests that must merge first. The numbers up to 13 match the epic's task list; 14 and 15 are split out of 12, and get their issues when that work is planned.
 
 | PR | Phase | Scope | Needs | Design section |
 | --- | --- | --- | --- | --- |
@@ -844,18 +851,20 @@ Each row is one pull request, tracked as a sub-issue of [issue #805](https://git
 | 3 | 1 | Controller skeleton: the binary, its configuration, leader election, and the readiness gate | 2 | Restart, Readiness, and Replicas |
 | 4 | 1 | Metrics exporter on the tree, compared against today's exporter's output | 3; Karta metrics also 6 | Workload Events and Consumers |
 | 5 | 1 | Grouping rules; today's Pod association becomes one rule | 2 | Grouping Workloads Under a Parent |
-| 10 | 1 | Scale test of the metrics path at 30K Pods, before the switch: API load, memory, time to reflect a change, drain, and recovery | 4, 5, 6 | Goals and Non-Goals |
-| 12 | 1 | Helm chart: the unified controller replaces today's exporter in the `karta` chart and installs the Workload CRD, with the `exporter` values mapped; updates the Helm Chart Values reference and the install page | 4, 5, 6, 7, 10 | Helm Chart |
+| 12 | 1 | Helm chart: the unified controller as an opt-in in the `karta` chart, next to today's exporter, and the Workload CRD; updates the Helm Chart Values reference and the install page | 4, 5, 6, 7 | Helm Chart |
+| 10 | 1 | Scale test of the metrics path at 30K Pods, before the switch: API load, memory, time to reflect a change, drain, and recovery | 4, 5, 6, 12 | Goals and Non-Goals |
+| 14 | 1 | Switch from today's exporter: the `exporter` values run the unified controller, with the value mapping, a deprecation note, and an upgrade guide | 10, 12 | Helm Chart; Migration |
 | 6 | 2 | Karta enricher: built-in catalog, cluster definitions as a setting, the kli check | 2 | Karta Enricher |
 | 7 | 2 | Workload CRD | D | The Workload CR with Karta Enrichment |
 | 8 | 2 | CR exporter, with Karta in the CR as a setting; adds its chart values if 12 has merged | 3, 7 | Workload Events and Consumers |
 | 9 | 2 | Freshness signal; adds its chart values if 12 has merged | 3 | Decisions and Open Questions, question 5 |
 | 13 | 3 | Scale test of the CR path at 30K Pods, with the CR exporter on: API load, memory, time to reflect a change, drain, and recovery | 8, 10 | Goals and Non-Goals |
 | 11 | 4 | kli and Headlamp on the shared library, with the grouping rules and wrapper kinds read from the controller's ConfigMap | 1, 5, 9, 12 | kli and Headlamp |
+| 15 | 5 | Remove today's exporter and its values, with a clear failure for leftover `exporter` values; finished Pods and cluster definitions off by default | 14; known installers have moved (open question 10) | Helm Chart; Migration |
 
-The Helm chart is numbered 12 so the epic's existing numbers stay the same. It belongs to phase 1, because migration step 4 ships the controller in place of today's exporter, but it needs two pull requests from phase 2: the Karta enricher, because today's exporter publishes Karta status and the switch cannot drop it, and the Workload CRD, which the chart installs.
+The Helm chart is numbered 12 so the epic's existing numbers stay the same. It belongs to phase 1, because migration step 3 ships the controller as an opt-in, but it needs two pull requests from phase 2: the Karta enricher, because today's exporter publishes Karta status and the unified controller must publish it too, and the Workload CRD, which the chart installs.
 
-The scale test is two pull requests, so the switch does not wait for the CR exporter. 10 measures the metrics path and must pass before 12 replaces today's exporter. 13 measures the CR path after 8.
+The scale test is two pull requests, so the switch does not wait for the CR exporter. 10 measures the metrics path on the opt-in chart and must pass before 14 moves exporter users to the unified controller. 13 measures the CR path after 8.
 
 ## Alternatives Considered
 
@@ -894,9 +903,9 @@ Still open:
 7. Building the tree: separated or combined (refer to Karta enricher). Two writers (discovery and the Karta enricher) or one builder that takes both inputs? Proposed: separated, with shared watches, a revision guard on Karta results, and definitions as an optional source of grouping rules later.
 8. Per-Pod matching. The Workload CR has status.pods\[\].matching: whether the Pod matches the controller's device filters, true for every Pod when no filter is set. The CR exporter covers every workload, GPU and CPU. Should the field stay, filled from a shared device filter setting, so readers can still pick out GPU Pods; be always true; or be dropped? Proposed: keep it, filled from the device use the tree already holds for metrics. Dropping it or making it always true would leave readers no way to pick out GPU Pods.
 9. Cluster definitions when replacing today's exporter. Today's exporter reads Karta definitions from the cluster by default; the unified controller's default is the built-in catalog only. Options: flip the default at the switch and document it; keep the old default only for upgrades from the exporter chart; detect Karta objects at install time with Helm lookup, which returns nothing under GitOps tools that render templates without cluster access; or stage the change over two releases. Proposed: stage it, with a check.
-   - The release that replaces today's exporter keeps cluster definitions on, so migration step 4 changes no metrics. When the setting is on by default rather than set explicitly, the controller logs a deprecation warning that says the default changes in a later release.
+   - The release that replaces today's exporter keeps cluster definitions on, so migration step 5 changes no metrics. When the setting is on by default rather than set explicitly, the controller logs a deprecation warning that says the default changes in a later release.
    - A kli check lists the Karta objects in the cluster and the workloads they match, so a user can see whether to set the option before the flip. The chart's install notes point to it.
    - A later release flips the default to the built-in catalog only, together with the finished Pods default. A user who still needs cluster definitions sets the option; everyone else stops paying for the Karta watch and its RBAC.
    Still to decide: the release that flips the default, and whether the warning also fires when cluster definitions are on but the cluster has no Karta objects.
-10. Chart values when replacing today's exporter. Keep accepting the `exporter` values for one release and map them to `workloadDiscovery`, keep them for longer, or rename nothing and let `exporter` configure the unified controller? Proposed: map them for one release, with a deprecation note, and remove them in the release that flips the cluster definitions default, so users change their values once.
+10. Chart values when replacing today's exporter. Keep accepting the `exporter` values for one release and map them to `workloadDiscovery`, keep them for longer, or rename nothing and let `exporter` configure the unified controller? Proposed: map them for at least one release, with a deprecation note, and until the known installers that set them have moved. Remove them in the release that flips the cluster definitions default, so users change their values once.
 11. Owners that are not controllers. Discovery follows only the controlling owner, as today's exporter, kli, and Headlamp do. Some operators link a child to its workload only through an owner reference with `controller: false`: a Flink application's JobManager Deployment points to its FlinkDeployment that way, and so does a Strimzi entity operator Deployment to its Kafka. The child then becomes a root of its own, and with a definition for the parent kind the parent shows up as a second, Pod-less workload. [PR #695](https://github.com/dsx-ai-factory/workload-map/pull/695), not merged yet, proposes that `kli get` follow every owner when there is no controller, but discovery needs exactly one root per Pod. Proposed: after the migration, follow the owner when an object has no controlling owner and all its owner references point to one object; with several, follow the one whose kind a Karta definition covers, otherwise stop. It changes `workload_uid` for these workloads' Pod metrics, so it ships as its own change with a release note, not with the switch from today's exporter. Dependencies with no owner reference at all, such as the etcd and MinIO the Milvus operator installs, are a separate case ([issue #685](https://github.com/dsx-ai-factory/workload-map/issues/685)).

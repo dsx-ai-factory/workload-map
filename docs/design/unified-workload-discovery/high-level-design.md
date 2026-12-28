@@ -5,7 +5,7 @@
 
 This page is the high-level design for one controller that discovers workloads once and serves both the Workload CRD, one Workload CR per workload, and the metrics exporter. It covers the in-memory workload tree, discovery and grouping, the Karta enricher, the consumers, the Workload CR, the Helm chart, the migration, and the delivery plan, and leaves code-level changes to a follow-up implementation plan.
 
-Read it before reviewing or building any part of the unified controller, and use the open questions at the end to see what is still undecided. The work is tracked in [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). For how today's exporter discovers and evaluates workloads, see the [DSX workload exporter implementation design](../metrics-exporter/README.md).
+Read it before reviewing or building any part of the unified controller, and use the open questions at the end to see what is still undecided. The work is tracked in [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). For how today's exporter discovers and evaluates workloads, refer to the [DSX workload exporter implementation design](../metrics-exporter/README.md).
 
 ## Problem
 
@@ -550,6 +550,7 @@ CR exporter rules:
 - It does not start deleting CRs until discovery has rebuilt the tree after a start; otherwise a restart would delete every CR.
 - It changes only the CRs it manages, marked with its own label. It never deletes a CR without that label, even when the workload is missing from the tree.
 - Every entry in the tree gets a CR, and a workload with no entry has none. A workload with no Pods has an entry only when it is a grouping parent with a linked child, or when the Karta enricher is on and a definition covers its kind (refer to open question 1).
+- A workload too large for one CR still gets one: the Pod list is cut at a limit, the Pod counts stay exact, and a condition says that the list was cut. The limit and the condition are settled with the Workload CRD.
 
 How the CR exporter handles events, step by step:
 

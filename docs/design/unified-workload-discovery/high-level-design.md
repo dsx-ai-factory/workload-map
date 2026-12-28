@@ -3,7 +3,7 @@
 
 # Unified Workload Discovery: One Controller for Workload CRs and Metrics
 
-This page is the high-level design for one controller that discovers workloads once and serves both the Workload CRD, one Workload CR per workload, and the metrics exporter. It covers the in-memory workload tree, discovery and grouping, the Karta enricher, the consumers, the Workload CR, the Helm chart, the migration and the delivery plan, and leaves code-level changes to a follow-up implementation plan.
+This page is the high-level design for one controller that discovers workloads once and serves both the Workload CRD, one Workload CR per workload, and the metrics exporter. It covers the in-memory workload tree, discovery and grouping, the Karta enricher, the consumers, the Workload CR, the Helm chart, the migration, and the delivery plan, and leaves code-level changes to a follow-up implementation plan.
 
 Read it before reviewing or building any part of the unified controller, and use the open questions at the end to see what is still undecided. The work is tracked in [issue #805](https://github.com/dsx-ai-factory/workload-map/issues/805). For how today's exporter discovers and evaluates workloads, see the [DSX workload exporter implementation design](../metrics-exporter/README.md).
 
@@ -32,13 +32,13 @@ Goals:
 - One discovery logic, taken from the exporter, for mapping each Pod to its root owner.
 - Consumers are pluggable and enabled by configuration: a CR exporter that keeps Workload CRs, and a metrics exporter.
 - A Karta enricher adds Karta results to the tree for the consumers that need them.
-- Readers get one Workload CR per workload wherever the CR exporter is on. Finished Pods are left out of status.pods by default, and status.lastReconcileTime moves only when the CR is written, so it is not a liveness signal (see open question 5). The Karta fields are optional.
+- Readers get one Workload CR per workload wherever the CR exporter is on. Finished Pods are left out of status.pods by default, and status.lastReconcileTime moves only when the CR is written, so it is not a liveness signal (refer to open question 5). The Karta fields are optional.
 - Handle 30K Pods per cluster with flat API load: owners read from watched caches, no periodic API calls per workload.
 
 Non-goals:
 
 - Changing what Karta matches or how Karta definitions are written.
-- Changing the metrics the exporter publishes, except that finished Pods have no Pod series by default.
+- Changing the metrics the exporter publishes when the unified controller replaces it. A later release turns finished Pods off by default, and their Pod series go with them (refer to Migration).
 - New kinds of consumers beyond the CR exporter and the metrics exporter, in this design.
 - Code-level changes; a follow-up implementation plan covers them.
 
@@ -62,16 +62,18 @@ Each entry holds:
 
 - the root owner: its kind, name and identity;
 - the owner chain from the root down to the Pods;
-- the Pods that belong to the workload, with the fields consumers need (phase, node, device use). Finished Pods (Failed, Succeeded) are left out by default; a shared setting keeps them until they are deleted;
+- the Pods that belong to the workload, with the fields consumers need (phase, node, device use). Finished Pods (Failed, Succeeded) are left out by default; a shared setting keeps them until they are deleted. The release that replaces today's exporter turns that setting on;
 - Karta results, when the Karta enricher is on: the matched definition and what it adds to the tree.
 
 An entry is created from three sources:
 
 - discovery, when a Pod maps to a root that has no entry yet;
-- grouping, part of discovery, when a grouping rule links a workload to a parent that has no entry yet. The parent's entry has no Pods of its own, and it exists whether or not the Karta enricher is on;
+- grouping, part of discovery, when a grouping rule links a workload to a parent that has no entry yet. The parent's entry has no Pods of its own. With the Karta enricher off, it exists while it has at least one linked child;
 - the Karta enricher, when Karta knows a workload that has no Pods yet, for example a suspended or pending job.
 
 All sources key the entry by the same root, so a workload that Karta found first and whose Pods appear later stays one entry.
+
+An entry stays while it has a Pod, a linked child, or a claim from the Karta enricher. When the last of these goes, the entry goes, even if the root object still exists. The tree after a restart is therefore the same as before it, because each of the three can be read again from the cluster (refer to open question 1).
 
 Two parts write to the tree: discovery writes the owner chain, the Pods, the parent links and the grouping parents, and the Karta enricher writes Karta results and the workloads Karta knows without Pods. Consumers only read it. The tree is rebuilt from the cluster on every start. Whether to also save it for a quicker recovery is an open question.
 
@@ -113,13 +115,14 @@ type ObjectRef struct {
 type Workload struct {
 	Key      Key
 	Root     ObjectRef
-	Owners   []OwnerNode  // merged owner tree, from the root down to the Pods
-	Pods     []Pod        // finished Pods only when configured
-	Karta    *KartaResult // nil when the enricher is off or has not evaluated the workload yet
-	Parent   *ParentLink  // set on a grouped child
-	Children ChildrenInfo // set on a parent: count and rule, not the list
-	Sources  SourceSet    // who created or keeps the entry: Discovery, Grouping, Karta
-	Revision uint64       // bumped on every change; lets a consumer skip work it already did
+	Owners   []OwnerNode       // merged owner tree, from the root down to the Pods
+	Pods     []Pod             // finished Pods only when configured
+	Karta    *KartaResult      // nil when the enricher is off or has not evaluated the workload yet
+	Parent   *ParentLink       // set on a grouped child, only when the parent is valid
+	Grouped  *metav1.Condition // RuleMatched, ParentMissing, or ParentInvalid; nil when no rule selects the workload
+	Children ChildrenInfo      // set on a parent: count and rule, not the list
+	Sources  SourceSet         // who created or keeps the entry: Discovery, Grouping, Karta
+	Revision uint64            // bumped on every change; lets a consumer skip work it already did
 }
 
 type OwnerNode struct {
@@ -144,9 +147,8 @@ type KartaResult struct {
 }
 
 type ParentLink struct {
-	Parent  ObjectRef
-	Rule    string
-	Grouped metav1.Condition // RuleMatched, ParentMissing, ParentInvalid
+	Parent ObjectRef
+	Rule   string
 }
 
 type ChildrenInfo struct {
@@ -221,8 +223,12 @@ Write side, one interface per writer:
 type DiscoveryWriter interface {
 	// UpsertPod places a Pod under its root, merging its owner chain into the tree.
 	// Moving a Pod to another root removes it from the old one in the same call.
+	// Every call bumps the revision, even when no stored field changed: discovery also
+	// calls it when the labels, annotations, or owner references of a Pod change.
 	UpsertPod(ctx context.Context, root ObjectRef, chain []ObjectRef, pod Pod) error
 
+	// RemovePod removes a Pod from its workload. Removing the last Pod drops the
+	// entry, unless it has linked children or Karta still knows it.
 	RemovePod(ctx context.Context, podUID types.UID) error
 
 	// RemoveRoot drops the entry when its root is deleted, unless Karta still
@@ -231,10 +237,13 @@ type DiscoveryWriter interface {
 	// with the link cleared.
 	RemoveRoot(ctx context.Context, root Key) error
 
-	// SetParent links or unlinks a child (nil link) after a grouping rule runs.
-	// Linking creates the parent's entry if it has none, with source Grouping.
-	// Unlinking the last child keeps the parent's entry while the parent object exists.
-	SetParent(ctx context.Context, child Key, link *ParentLink) error
+	// SetParent records the outcome of the grouping rules for a child.
+	// A non-nil link is always a valid parent: linking creates the parent's entry
+	// if it has none, with source Grouping. A nil link unlinks the child, and
+	// unlinking the last child drops the parent's entry unless Karta still knows it.
+	// grouped is stored on the child on its own, so a missing or invalid parent is
+	// reported with a nil link and creates no entry. It is nil when no rule selects the child.
+	SetParent(ctx context.Context, child Key, link *ParentLink, grouped *metav1.Condition) error
 
 	// MarkSynced is called once after the initial rebuild; it flips Ready.
 	MarkSynced()
@@ -254,7 +263,8 @@ type KartaWriter interface {
 	// EnsureWorkload creates an entry for a workload Karta knows before it has Pods.
 	EnsureWorkload(ctx context.Context, root ObjectRef) error
 
-	// ForgetWorkload removes Karta's claim; the entry goes only if discovery has no Pods for it.
+	// ForgetWorkload removes Karta's claim; the entry goes only if
+	// discovery has no Pods or linked children for it.
 	ForgetWorkload(ctx context.Context, key Key) error
 }
 ```
@@ -352,7 +362,7 @@ The example fills in two shapes the API above leaves open: KartaComponent has an
 
 ## Discovery: From Each Pod to Its Root Workload
 
-Discovery uses today's exporter's logic to map each Pod to its root owner, then adds the Pod to that root's workload. A separate discovery evaluation chose the exporter's logic over a design built around the Workload CR, with the CRs as its state, on matching correctness and API cost (see Alternatives considered).
+Discovery uses today's exporter's logic to map each Pod to its root owner, then adds the Pod to that root's workload. A separate discovery evaluation chose the exporter's logic over a design built around the Workload CR, with the CRs as its state, on matching correctness and API cost (refer to Alternatives considered).
 
 How the tree is built, step by step:
 
@@ -369,12 +379,12 @@ How it works, at a high level:
 Three things are added to the exporter's logic for this design:
 
 - keeping the merged owner tree, not only the root and the Pods;
-- reacting only to the Pod changes that matter to the tree: changes that can move a Pod to another workload, and changes to the Pod fields the tree stores (phase, node, device use);
+- reacting only to the Pod changes that matter to the tree: changes that can move a Pod to another workload, and changes to the Pod fields the tree stores (phase, node, device use), and changes to the Pod's labels, annotations, and owner references, which Karta reads and the tree does not store;
 - finding a changed owner's descendants directly, instead of rescanning the namespace.
 
-One function decides which owner the climb follows. The climb, the change filter, the descendant lookup and the Karta enricher's check that an object is a root all use it, so a later change to the rule (open question 11) applies everywhere at once.
+One function decides which owner the climb follows. The climb, the change filter, the descendant lookup, and the Karta enricher's check that an object is a root all use it, so a later change to the rule (open question 11) applies everywhere at once.
 
-With finished Pods off (the default), a Pod that moves to Failed or Succeeded leaves its workload, and the workload gets an event. A bare Pod is its own root, so its workload is removed when it finishes; if it was grouped, its parent's child count drops.
+With finished Pods off, a Pod that moves to Failed or Succeeded leaves its workload, and the workload gets an event. A bare Pod is its own root, so its workload is removed when it finishes; if it was grouped, its parent's child count drops.
 
 ### Grouping Workloads Under a Parent
 
@@ -397,18 +407,18 @@ Limits for the first version (open question 6):
 - At most one parent per workload, and no cycles.
 - The parent is a real object with a UID.
 - A rule applies only to Pods with no controller owner. A Pod owned by a Job or another controller keeps its root.
-- A parent's Karta definition sets no component on its children's Pods. The enricher writes only the parent's entry, so the revision check on that one entry covers the result. Today's catalog needs nothing more: the Kueue definition has only a root component. If a definition later gives children's Pods a component, the tree can bump a parent's revision whenever a child changes and keep those components on the parent's entry, so the single-entry write and its revision check still hold.
+- A parent's Karta definition sets no component on its children's Pods. A child's own definition still does. For the parent, the enricher writes only the parent's entry, so the revision check on that one entry covers the result. Today's catalog needs nothing more: the Kueue definition has only a root component. If a definition later gives children's Pods a component, the tree can bump a parent's revision whenever a child changes and keep those components on the parent's entry, so the single-entry write and its revision check still hold.
 
 Lifecycle follows the owner rules:
 
 - A parent created after its children: the children wait, with Grouped False and reason ParentMissing, as discovery waits for an owner created after its Pod. With Kueue this is the normal path, since Kueue creates its Workload after it sees the Pods.
 - A parent with no owner reference back to the Pod: Grouped False with reason ParentInvalid, and the Pod stays its own workload.
 - The first linked child creates the parent's entry, with Karta on or off. The parent object is read from discovery's watch on the rule's parent kind, which is also how discovery checks its owner references.
-- A parent whose children are all gone keeps its entry while the parent object exists, as open question 1 proposes for workloads whose Pods all went away.
-- A deleted parent: its entry goes, unless Karta still knows it, and the children stay, with the link cleared.
+- A parent whose children are all gone loses its entry when the Karta enricher is off, as open question 1 proposes for workloads whose Pods all went away. A new linked child creates it again. When the enricher is on and a definition covers the parent's kind, the entry stays while the parent object exists.
+- A deleted parent: its entry goes, unless Karta still knows it. The children stay, with the link cleared and Grouped False with reason ParentMissing.
 - A child that stops matching the rule, for example after a label change, is unlinked.
 
-Grouping rules live in the shared discovery library, so kli, Headlamp and the controller group Pods alike, not only find the same roots.
+Grouping rules live in the shared discovery library, so kli, Headlamp, and the controller group Pods alike when they use the same rules, not only find the same roots. For where the rules come from, refer to kli and Headlamp.
 
 ## Karta Enricher
 
@@ -423,18 +433,21 @@ What the enricher reads, and from where:
 | Enricher job | What it needs | Where it comes from |
 | --- | --- | --- |
 | Workload status and phases | The root object and its status | Karta's own watches on the kinds it covers, not the tree |
-| Pod-level results: which component each Pod belongs to | The workload's Pods, and when that set changes | The tree: discovery has already mapped each Pod to its root |
+| Pod-level results: which component each Pod belongs to | The workload's Pods, and when that set or a Pod's metadata changes | The tree: discovery has already mapped each Pod to its root |
+| Pod-level results: the component and instance of one Pod | The Pod object: its labels, annotations, and owner references | Discovery's Pod cache, with no API call |
 
-The enricher reads only the workload's Pod membership from the tree; it does not use the owner chain. Reading it from the tree avoids a second Pod watch and a second owner climb, which would be a copy of discovery. Tree events are also the right trigger for Pod-level results: a Pod that joins, finishes or moves changes the component mapping even when the root object has not changed.
+The enricher reads only the workload's Pod membership from the tree; it does not use the owner chain. Reading it from the tree avoids a second Pod watch and a second owner climb, which would be a copy of discovery. Tree events are also the right trigger for Pod-level results: a Pod that joins, finishes, moves, or is relabelled can change the component mapping even when the root object has not changed.
+
+The Pod objects come from the cache behind discovery's Pod watch, so the tree does not copy their metadata. The two cannot leave a stale result. The enricher reads the entry first and the Pods after it, and the cache holds a change before discovery handles it, so the Pods are at least as new as the entry. If a Pod changes after the enricher reads it, discovery bumps the entry's revision, and the workload is evaluated again. A Pod that is in the entry but no longer in the cache was deleted: the enricher skips it, and the entry changes when discovery handles the delete.
 
 Karta can know a workload before it has Pods, for example a suspended or pending job. So the enricher also notifies the tree about workloads, not only about results:
 
 | Karta sees | The tree does |
 | --- | --- |
 | A workload of a covered kind is found | Creates its entry if missing, with no Pods yet |
-| That workload is deleted | Removes its entry, unless discovery still maps Pods to it |
+| That workload is deleted | Removes its entry, unless discovery still maps Pods or links children to it |
 | A cluster Karta definition is added (when enabled) | Creates entries for the existing workloads that definition now covers, and enriches them |
-| A cluster Karta definition is removed (when enabled) | Removes the Karta results; removes entries that only Karta created and that have no Pods |
+| A cluster Karta definition is removed (when enabled) | Removes the Karta results; removes entries that have no Pods and no linked children |
 
 A change that the enricher itself made does not trigger the enricher again, so enrichment cannot loop. It does trigger the other consumers, so they see the Karta results and the Pod-less workloads.
 
@@ -494,7 +507,7 @@ Option B, combined:
 2. Consumers    read rev 11 and write once
 ```
 
-There is one writer, so no state without a component and no race between writers. The cost is on the Pod path. The Pod is placed only after the definition is evaluated, so a slow evaluation delays placement of every Pod in a covered workload. A Pod whose root no definition covers, such as a bare Pod, skips evaluation.
+There is one writer, so no state without a component and no race between writers. The cost is on the Pod path. The Pod is placed only after the definition is evaluated, so a slow evaluation delays placement of every Pod in a covered workload. A Pod whose root no definition covers skips evaluation. A bare Pod does not, because the built-in core-pod-v1 definition covers it.
 
 The table below follows a longer sequence and counts the events each option gives.
 
@@ -533,10 +546,10 @@ CR exporter rules:
 - Disabled by default. When enabled, it covers every workload, GPU and CPU alike.
 - Karta in the CR is configurable: when it is enabled for the CR exporter, the Karta results are added to the Workload CR.
 - Only one controller replica writes CRs, chosen by leader election.
-- No per-CR heartbeat. It writes a CR only when the CR differs from the tree, so a quiet cluster makes no per-workload writes. Readers learn that the CRs are current from one controller-level freshness signal instead (see open question 5).
+- No per-CR heartbeat. It writes a CR only when the CR differs from the tree, so a quiet cluster makes no per-workload writes. Readers learn that the CRs are current from one controller-level freshness signal instead (refer to open question 5).
 - It does not start deleting CRs until discovery has rebuilt the tree after a start; otherwise a restart would delete every CR.
 - It changes only the CRs it manages, marked with its own label. It never deletes a CR without that label, even when the workload is missing from the tree.
-- A workload that has no Pods gets a CR only when it is a grouping parent or the Karta enricher is on (see open question 1).
+- Every entry in the tree gets a CR, and a workload with no entry has none. A workload with no Pods has an entry only when it is a grouping parent with a linked child, or when the Karta enricher is on and a definition covers its kind (refer to open question 1).
 
 How the CR exporter handles events, step by step:
 
@@ -567,7 +580,7 @@ The Workload CR holds one workload: its owner tree, its Pods and its conditions,
 | `KartaEvaluated` condition | Optional | True with reason Matched; False with reason NoDefinition when no definition covers the workload |
 | `Ready` condition | Core | Reasons include Reconciled, and NoPods for a workload with no Pods |
 | status.children | Optional | On a parent: the number of children and the rule. A count, not the list, so a child added or removed does not rewrite a large parent CR |
-| Grouped condition | Optional | On a child: True with reason RuleMatched; False with reason ParentMissing or ParentInvalid |
+| Grouped condition | Optional | On a workload that a grouping rule selects: True with reason RuleMatched; False with reason ParentMissing or ParentInvalid, and then the CR has no spec.parent |
 | status.lastReconcileTime | Core | Set when the CR exporter writes the CR, not on a timer, so it is not a liveness signal; readers use the controller's freshness signal (open question 5) |
 
 Why the split: the matched definition and the component structure describe what the workload is, so they sit on the root node in `spec`. Phases change often, so they sit in `status`, where updates do not bump `metadata.generation`.
@@ -672,6 +685,12 @@ spec:
     kind: Pod
     name: train-a-head
     uid: b882...
+    karta:                                          # the Pod's own definition, not the parent's
+      definition: { source: Catalog, name: core-pod-v1 }
+      components:
+        - name: pod
+          kind: { version: v1, kind: Pod }
+          instances: [ { replicas: 1 } ]
     resources: []
   parent:                                           # set by discovery from a grouping rule
     group: kueue.x-k8s.io
@@ -684,9 +703,12 @@ status:
   pods:
     - name: train-a-head
       phase: Running
-      # no karta: today's Kueue definition has no Pod component
+      karta: { component: pod }                     # from core-pod-v1
+  karta:
+    phases: [Running]
   conditions:
     - { type: Ready, status: "True", reason: Reconciled }
+    - { type: KartaEvaluated, status: "True", reason: Matched }
     - { type: Grouped, status: "True", reason: RuleMatched }   # on a grouped child
 ```
 
@@ -722,7 +744,7 @@ status:
 ```
 
 - Each Pod is in exactly one CR, its child's. The parent's status.pods stays empty.
-- The Karta enricher evaluates the parent's definition against the Kueue Workload's own conditions, and the phases go on the parent. Today's definition has only the root component, so the child Pods get no Karta component. Giving them one needs a definition change, like the membership field in step 4 of the build comparison.
+- The Karta enricher evaluates the parent's definition against the Kueue Workload's own conditions, and the phases go on the parent. Each child is a bare Pod, so the built-in core-pod-v1 definition matches it, and its Pod gets the component pod and its own phases. Today's Kueue definition has only the root component, so the parent adds no component to the child Pods. Giving them a role in the group needs a definition change, like the membership field in step 4 of the build comparison.
 - Before Kueue admits the group, the Pods exist but are held by Kueue's scheduling gate. The children show Pending Pods, and the parent is Initializing, because train-a has Admitted False.
 - A Kueue Workload for a Job needs no grouping: Kueue makes it a child of the Job, and the Job stays the root, with no parent or children fields.
 - Normal workloads (Jobs, PyTorchJobs, Deployments) have no spec.parent and no status.children.
@@ -735,7 +757,10 @@ Decided: kli and Headlamp use the same discovery logic as the controller, packag
 - With the controller and the CR exporter running, they can read the Workload CRs instead and skip discovery. They check the controller's freshness signal first (open question 5): if it is missing or too old, they run discovery themselves.
 - A parent shows as one workload that expands to its children. From CRs, the children are listed by the parent-UID label.
 
-Either way, kli, Headlamp and the controller agree on which workload a Pod belongs to, because they run the same matching and grouping rules.
+The shared library covers the logic, not the configured values. On-demand discovery gets the values that decide a Pod's workload, the grouping rules and the wrapper kinds, in this order:
+
+- When the controller is installed and the user can read its ConfigMap, kli and Headlamp use the values in it. They then agree with the controller on which workload a Pod belongs to.
+- Otherwise, they use the defaults: the built-in wrapper list and no grouping rules. If the controller is installed but its ConfigMap cannot be read, they say that their workloads can differ from the controller's.
 
 ## Restart, Readiness, and Replicas
 
@@ -753,7 +778,7 @@ Configuration has a shared part, read by discovery, and one part per consumer. A
 
 | Area | What it sets | Default |
 | --- | --- | --- |
-| Discovery (shared) | Namespaces to watch, wrapper kinds to skip when picking the root, root kinds to include or exclude, whether to keep finished Pods | All namespaces except system ones; the exporter's current wrapper list; finished Pods off |
+| Discovery (shared) | Namespaces to watch, wrapper kinds to skip when picking the root, root kinds to include or exclude, whether to keep finished Pods | All namespaces except system ones; the exporter's current wrapper list; finished Pods off. The release that replaces today's exporter keeps finished Pods on (refer to Migration) |
 | Grouping (shared) | Rules that link workloads to a parent: a Pod selector, the parent's kind, and the Pod label holding the parent's name | No rules. Today's exporter Pod association maps to one rule |
 | CR exporter | On or off; whether Karta results go into the CR; labels and annotations to copy | Off. When on: every workload, GPU and CPU |
 | Metrics exporter | On or off; the exporter's current metric settings | Same as today's exporter's default |
@@ -768,22 +793,23 @@ The controller ships in the existing `karta` chart and takes the place of today'
 | Chart part | Today's exporter | Unified controller |
 | --- | --- | --- |
 | Values | `exporter` | A new `workloadDiscovery` block, laid out like the configuration above: shared discovery, grouping, and one section per consumer |
-| Workload | One Deployment, one replica | One Deployment, two replicas with leader election on, so a standby is warm (see Restart, Readiness, and Replicas) |
+| Workload | One Deployment, one replica | One Deployment, two replicas with leader election on, so a standby is warm (refer to Restart, Readiness, and Replicas) |
 | CRDs | The Karta CRD | Adds the Workload CRD, generated from its API types like the Karta CRD, never edited by hand |
-| RBAC | `workloadRules`: list and watch on every resource by default | The same `workloadRules`, plus one rule set per enabled part: the lease, Workload CRs and the freshness object for the CR exporter, and Karta objects only when cluster definitions are on |
+| RBAC | `workloadRules`: list and watch on every resource by default | The same `workloadRules`, plus access to the leader election Lease whenever leader election is on, whichever consumers are enabled, and one rule set per enabled part: Workload CRs and the freshness object for the CR exporter, and Karta objects only when cluster definitions are on |
 | Service and ServiceMonitor | Metrics on port 8080 | The same name, port and labels, so existing scrape configs and dashboards keep working |
 | Configuration | A ConfigMap rendered from `exporter` | A ConfigMap rendered from `workloadDiscovery`, in the controller's own format |
 
 Owner kinds need list and watch, not only workload kinds. Discovery climbs every owner, and a static Pod's owner is its Node. A kind the controller cannot list keeps the tree from becoming ready, so the default `workloadRules` stays list and watch on every resource, as today.
 
-Helm installs the files under `crds/` on the first install and never upgrades them. That already holds for the Karta CRD, so a Workload CRD change ships with an upgrade note, the same way.
+Helm installs the files under `crds/` on the first install and never upgrades them, so the chart's CRD upgrader hook applies them on every install and upgrade. The hook is on by default and picks up every file under `crds/`, so it covers the Workload CRD after its RBAC, which names only the Karta CRD today, also names the Workload CRD. A user who sets `crdUpgrader.enabled=false` applies CRD changes by hand, so a Workload CRD change also ships with an upgrade note.
 
 Upgrade from today's exporter:
 
 - The release that replaces today's exporter still accepts `exporter` values. The chart maps each setting to its place in `workloadDiscovery`, renders only the unified controller, and prints a deprecation note. Setting both blocks fails the render.
 - `exporter.kartaDefinitionSource.cluster.enabled` maps to the enricher's cluster definitions setting, so its default stays on in that release (open question 9). The install notes point to the kli check.
+- The shared setting that keeps finished Pods is on by default in that release, because today's exporter keeps their series and has no setting for it. A user who does not want them can turn it off.
 - A setting with no place in the unified controller fails the render with a message naming it, instead of being dropped.
-- A later release removes the `exporter` values, together with the flip of the cluster definitions default.
+- A later release removes the `exporter` values, together with the flip of the cluster definitions and finished Pods defaults.
 
 How long the chart keeps the `exporter` values is open question 10.
 
@@ -791,14 +817,19 @@ How long the chart keeps the `exporter` values is open question 10.
 
 The unified controller replaces the exporter's own discovery in steps, so the exporter's metrics stay available throughout.
 
-1. Build the controller in the Karta repo with discovery, the tree and the metrics exporter, and ship it in the `karta` chart in place of today's exporter (see Helm Chart). It replaces today's exporter with the same metrics, so Karta definitions from the cluster stay on in this release, as they are in today's exporter (open question 9).
+1. Build the controller in the Karta repo with discovery, the tree, the Karta enricher, and the metrics exporter.
 2. Carry today's exporter Pod association setting over as a grouping rule, so its metrics keep the same workload identity.
-3. Add the CR exporter, off by default.
-4. Measure at 30K Pods: API load, memory, time to reflect changes, drain and recovery after restart.
-5. Move kli and Headlamp to the shared discovery logic.
-6. In a later release, switch Karta definitions from the cluster to off by default (open question 9).
+3. Measure the metrics path at 30K Pods: API load, memory, time to reflect changes, drain, and recovery after restart.
+4. Ship the controller in the `karta` chart in place of today's exporter (refer to Helm Chart). The metrics stay the same, so finished Pods and Karta definitions from the cluster stay on in this release, as they are in today's exporter.
+5. Add the CR exporter, off by default.
+6. Measure the CR path at 30K Pods, with the CR exporter on.
+7. Move kli and Headlamp to the shared discovery logic.
+8. In a later release, switch finished Pods and Karta definitions from the cluster to off by default (open question 9).
 
-One metrics-visible change needs planning before step 6: Karta definitions from the cluster. Today's exporter reads them by default, and the unified controller's final default is the built-in catalog only. An exporter user with custom definitions or catalog overrides in the cluster would see Karta status and component metrics change when the default flips. Open question 9 proposes how to stage it.
+Step 8 changes metrics in two ways, and both need planning before it:
+
+- Karta definitions from the cluster. Today's exporter reads them by default, and the unified controller's final default is the built-in catalog only. An exporter user with custom definitions or catalog overrides in the cluster would see Karta status and component metrics change when the default flips. Open question 9 proposes how to stage it.
+- Finished Pods. Today's exporter keeps a finished Pod's series until the Pod is deleted, and the unified controller's final default leaves finished Pods out. After the flip, a Pod's series end when the Pod finishes. A user who needs them sets the option that keeps finished Pods. The release note for the flip names the option.
 
 ## Delivery Plan
 
@@ -808,19 +839,22 @@ Each row is one pull request, tracked as a sub-issue of [issue #805](https://git
 | --- | --- | --- | --- | --- |
 | D | Design | This design | None | This page |
 | 1 | 1 | Shared discovery library: the owner climb, merged owner trees, and a filter for Pod changes that can move a Pod | D | Discovery: From Each Pod to Its Root Workload |
-| 2 | 1 | In-memory workload tree: reader, notifier and writer APIs, revisions and readiness | 1 | The In-Memory Workload Tree |
+| 2 | 1 | In-memory workload tree: reader, notifier, and writer APIs, revisions, and readiness | 1 | The In-Memory Workload Tree |
 | 3 | 1 | Controller skeleton: the binary, its configuration, leader election, and the readiness gate | 2 | Restart, Readiness, and Replicas |
 | 4 | 1 | Metrics exporter on the tree, compared against today's exporter's output | 3; Karta metrics also 6 | Workload Events and Consumers |
 | 5 | 1 | Grouping rules; today's Pod association becomes one rule | 2 | Grouping Workloads Under a Parent |
-| 12 | 1 | Helm chart: the unified controller replaces today's exporter in the `karta` chart, with the `exporter` values mapped; updates the Helm Chart Values reference and the install page | 4, 5, 6 | Helm Chart |
+| 10 | 1 | Scale test of the metrics path at 30K Pods, before the switch: API load, memory, time to reflect a change, drain, and recovery | 4, 5, 6 | Goals and Non-Goals |
+| 12 | 1 | Helm chart: the unified controller replaces today's exporter in the `karta` chart and installs the Workload CRD, with the `exporter` values mapped; updates the Helm Chart Values reference and the install page | 4, 5, 6, 7, 10 | Helm Chart |
 | 6 | 2 | Karta enricher: built-in catalog, cluster definitions as a setting, the kli check | 2 | Karta Enricher |
 | 7 | 2 | Workload CRD | D | The Workload CR with Karta Enrichment |
 | 8 | 2 | CR exporter, with Karta in the CR as a setting; adds its chart values if 12 has merged | 3, 7 | Workload Events and Consumers |
 | 9 | 2 | Freshness signal; adds its chart values if 12 has merged | 3 | Decisions and Open Questions, question 5 |
-| 10 | 3 | Scale test at 30K Pods: API load, memory, time to reflect a change, drain and recovery | 4, 8 | Goals and Non-Goals |
-| 11 | 4 | kli and Headlamp on the shared library | 1, 5, 9 | kli and Headlamp |
+| 13 | 3 | Scale test of the CR path at 30K Pods, with the CR exporter on: API load, memory, time to reflect a change, drain, and recovery | 8, 10 | Goals and Non-Goals |
+| 11 | 4 | kli and Headlamp on the shared library, with the grouping rules and wrapper kinds read from the controller's ConfigMap | 1, 5, 9, 12 | kli and Headlamp |
 
-The Helm chart is numbered 12 so the epic's existing numbers stay the same. It belongs to phase 1, because migration step 1 ships the controller in place of today's exporter, but it needs the Karta enricher from phase 2: today's exporter publishes Karta status, so the switch cannot drop it.
+The Helm chart is numbered 12 so the epic's existing numbers stay the same. It belongs to phase 1, because migration step 4 ships the controller in place of today's exporter, but it needs two pull requests from phase 2: the Karta enricher, because today's exporter publishes Karta status and the switch cannot drop it, and the Workload CRD, which the chart installs.
+
+The scale test is two pull requests, so the switch does not wait for the CR exporter. 10 measures the metrics path and must pass before 12 replaces today's exporter. 13 measures the CR path after 8.
 
 ## Alternatives Considered
 
@@ -842,7 +876,7 @@ Decided:
 | Workloads Karta knows without Pods | The Karta enricher notifies the tree when such a workload is found or deleted, and when a cluster Karta definition is added or removed (cluster definitions are off by default) |
 | CR exporter scope | Configurable, off by default; when on, every workload, GPU and CPU |
 | Karta in the CR | Configurable; when on, Karta results are added to the Workload CR |
-| Finished Pods | Configurable, off by default: finished Pods are left out. This changes the exporter's behaviour: its Pod metrics keep finished Pods until they are deleted |
+| Finished Pods | Configurable, off by default: finished Pods are left out. This changes the exporter's behaviour: its Pod metrics keep finished Pods until they are deleted. The release that replaces today's exporter therefore keeps them on, and a later release flips the default together with the cluster definitions default |
 | Where it runs | A new controller |
 | Per-CR heartbeat | None. CRs are written only when they differ from the tree; freshness comes from one controller-level signal (open question 5) |
 | Grouping bare Pods | A generic parent and child link between workloads, from configured rules in the shared discovery. The child stores the link; the parent keeps a count. Today's exporter Pod association becomes one rule |
@@ -850,18 +884,18 @@ Decided:
 
 Still open:
 
-1. Workloads with no Pods when Karta is off. Proposed: the controller never creates a workload that has never had Pods, and keeps a workload whose Pods all went away while its root still exists (scale to zero), on by default; it removes it when the root is deleted. With Karta on, the enricher covers workloads that have not had Pods yet. Grouping parents are an exception either way: they never have Pods of their own, and get an entry from their first linked child.
+1. Workloads with no Pods when Karta is off. Proposed: an entry goes with its last Pod, or with its last linked child for a grouping parent, even while its root still exists. The alternative, keeping it until the root is deleted, does not survive a restart: the rebuild starts from Pods, so it cannot find a workload that has none, and the CR exporter would delete its CR. The cost is that a workload scaled to zero loses its CR until it has Pods again. To keep it, turn the Karta enricher on: the enricher covers workloads with no Pods, for the kinds a definition covers.
 2. Metrics with several replicas. Proposed: every replica builds the tree, so a standby is warm; only the leader serves workload metrics and writes CRs. Other replicas expose no workload series, so Prometheus never sees duplicates, and failover takes a leader switch, not a rebuild.
 3. Saving the tree for a quick recovery. Should the controller save the in-memory tree to a file or a ConfigMap, and load it on start before discovery finishes rebuilding? Today a rebuild took 46 s at 10K Pods (the exporter's load test); 2-3 min is estimated at 30K. Points to weigh: a ConfigMap holds at most 1 MiB, so a 30K-Pod tree would need splitting or compression; a file needs a persistent volume to survive a Pod moving to another node; a saved tree is stale on load, so it can only be a starting point, and the CR exporter must still wait for discovery to confirm before deleting CRs. When the CR exporter is on, the Workload CRs could serve as the saved copy instead. A saved copy in a ConfigMap has a second use: when the CR exporter is off, kli and Headlamp can read the tree from it instead of running discovery themselves. A file on the controller's volume does not help them, since they cannot read it. They need read access to that ConfigMap, and they should show how old the saved copy is. The saved copy records when it was saved; whether the controller is still running comes from the freshness signal of open question 5.
 4. Today's exporter's store. Does the Karta enricher keep it as a private cache of Karta results, or does the tree replace it?
 5. Freshness signal in one place. Instead of a per-CR heartbeat, one small object, renewed by the leader, records the last time the controller confirmed that discovery is ready, its watches are healthy, and the CRs match the tree. The tree is kept current by events, not by periodic scans, so the timestamp means "confirmed current at", not "last full scan". A stalled or stopped controller stops renewing, so readers notice. kli, Headlamp and any other CR reader check it once: recent enough, they trust every managed CR; missing or old, they run discovery themselves. Cost: one write per renew period, whatever the cluster size. Still to decide: the object kind (a Lease, or a small ConfigMap that can also carry the controller version and the enabled consumers), the renew period, and the age at which readers stop trusting the CRs. Proposed: keep it apart from the saved tree of open question 3. The saved tree is large and changes with the cluster; this signal is a few fields rewritten on a timer, and mixing them would make every renew rewrite the whole tree.
 6. Grouping limits and naming. Are one level, one parent per workload, a real parent object, and no component on children's Pods enough for the first version? Kueue pod groups and today's Pod association fit them. Should the parent also show expected against present children while a group forms (Kueue's pod-group-total-count)? Proposed: not in the first version. And our CRD and Kueue's are both kind Workload, so kubectl get workloads is ambiguous: keep the name and give ours a distinct short name, or rename the kind?
-7. Building the tree: separated or combined (see Karta enricher). Two writers (discovery and the Karta enricher) or one builder that takes both inputs? Proposed: separated, with shared watches, a revision guard on Karta results, and definitions as an optional source of grouping rules later.
+7. Building the tree: separated or combined (refer to Karta enricher). Two writers (discovery and the Karta enricher) or one builder that takes both inputs? Proposed: separated, with shared watches, a revision guard on Karta results, and definitions as an optional source of grouping rules later.
 8. Per-Pod matching. The Workload CR has status.pods\[\].matching: whether the Pod matches the controller's device filters, true for every Pod when no filter is set. The CR exporter covers every workload, GPU and CPU. Should the field stay, filled from a shared device filter setting, so readers can still pick out GPU Pods; be always true; or be dropped? Proposed: keep it, filled from the device use the tree already holds for metrics. Dropping it or making it always true would leave readers no way to pick out GPU Pods.
 9. Cluster definitions when replacing today's exporter. Today's exporter reads Karta definitions from the cluster by default; the unified controller's default is the built-in catalog only. Options: flip the default at the switch and document it; keep the old default only for upgrades from the exporter chart; detect Karta objects at install time with Helm lookup, which returns nothing under GitOps tools that render templates without cluster access; or stage the change over two releases. Proposed: stage it, with a check.
-   - The release that replaces today's exporter keeps cluster definitions on, so migration step 1 changes no metrics. When the setting is on by default rather than set explicitly, the controller logs a deprecation warning that says the default changes in a later release.
+   - The release that replaces today's exporter keeps cluster definitions on, so migration step 4 changes no metrics. When the setting is on by default rather than set explicitly, the controller logs a deprecation warning that says the default changes in a later release.
    - A kli check lists the Karta objects in the cluster and the workloads they match, so a user can see whether to set the option before the flip. The chart's install notes point to it.
-   - A later release flips the default to the built-in catalog only. A user who still needs cluster definitions sets the option; everyone else stops paying for the Karta watch and its RBAC.
+   - A later release flips the default to the built-in catalog only, together with the finished Pods default. A user who still needs cluster definitions sets the option; everyone else stops paying for the Karta watch and its RBAC.
    Still to decide: the release that flips the default, and whether the warning also fires when cluster definitions are on but the cluster has no Karta objects.
 10. Chart values when replacing today's exporter. Keep accepting the `exporter` values for one release and map them to `workloadDiscovery`, keep them for longer, or rename nothing and let `exporter` configure the unified controller? Proposed: map them for one release, with a deprecation note, and remove them in the release that flips the cluster definitions default, so users change their values once.
-11. Owners that are not controllers. Discovery follows only the controlling owner, as today's exporter, kli and Headlamp do. Some operators link a child to its workload only through an owner reference with `controller: false`: a Flink application's JobManager Deployment points to its FlinkDeployment that way, and so does a Strimzi entity operator Deployment to its Kafka. The child then becomes a root of its own, and with a definition for the parent kind the parent shows up as a second, Pod-less workload. kli fixes this for `kli get` by following every owner when there is no controller ([PR #695](https://github.com/dsx-ai-factory/workload-map/pull/695)), but discovery needs exactly one root per Pod. Proposed: after the migration, follow the owner when an object has no controlling owner and all its owner references point to one object; with several, follow the one whose kind a Karta definition covers, otherwise stop. It changes `workload_uid` for these workloads' Pod metrics, so it ships as its own change with a release note, not with the switch from today's exporter. Dependencies with no owner reference at all, such as the etcd and MinIO the Milvus operator installs, are a separate case ([issue #685](https://github.com/dsx-ai-factory/workload-map/issues/685)).
+11. Owners that are not controllers. Discovery follows only the controlling owner, as today's exporter, kli, and Headlamp do. Some operators link a child to its workload only through an owner reference with `controller: false`: a Flink application's JobManager Deployment points to its FlinkDeployment that way, and so does a Strimzi entity operator Deployment to its Kafka. The child then becomes a root of its own, and with a definition for the parent kind the parent shows up as a second, Pod-less workload. [PR #695](https://github.com/dsx-ai-factory/workload-map/pull/695), not merged yet, proposes that `kli get` follow every owner when there is no controller, but discovery needs exactly one root per Pod. Proposed: after the migration, follow the owner when an object has no controlling owner and all its owner references point to one object; with several, follow the one whose kind a Karta definition covers, otherwise stop. It changes `workload_uid` for these workloads' Pod metrics, so it ships as its own change with a release note, not with the switch from today's exporter. Dependencies with no owner reference at all, such as the etcd and MinIO the Milvus operator installs, are a separate case ([issue #685](https://github.com/dsx-ai-factory/workload-map/issues/685)).

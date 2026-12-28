@@ -51,7 +51,7 @@ spec:
           podTemplateSpecPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .podTemplate
         scaleDefinition:
           replicasPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .replicas
-          minReplicasPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .providerOverride.value.spec.minAvailable // .minAvailable
+          minReplicasPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .providerOverride.value.minAvailable // .providerOverride.value.spec.minAvailable // .minAvailable
         instanceIdPath: .spec.components[]? | select(.multinode == null and .type != "lpx") | .name
         podSelector:
           componentTypeSelector:
@@ -60,7 +60,7 @@ spec:
           componentInstanceSelector:
             idPath: .metadata.labels["nvidia.com/dynamo-component"]
           replicaSelector:
-            keyPath: .metadata.labels["grove.io/podcliqueset-replica-index"] // "0"
+            keyPath: .metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["grove.io/podcliqueset-replica-index"] // "0"
       - name: leader
         ownerRef: dynamographdeployment
         specDefinition:

@@ -31,9 +31,10 @@ const (
 	// sets group-key to a hash unique to each group.
 	dynamoV1beta1ReplicaKey = `.metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["leaderworkerset.sigs.k8s.io/group-key"]`
 
-	// Single-node Grove pods belong to no scaling group, only to a PodCliqueSet. Deployment pods
-	// carry neither label, and a missing replica key is an error, so they fall back to "0".
-	dynamoV1beta1SingleNodeReplicaKey = `.metadata.labels["grove.io/podcliqueset-replica-index"] // "0"`
+	// Single-node Grove pods belong to a scaling group only when the component forces one, and
+	// always to a PodCliqueSet. Deployment pods carry neither label, and a missing replica key
+	// is an error, so they fall back to "0".
+	dynamoV1beta1SingleNodeReplicaKey = `.metadata.labels["grove.io/podcliquescalinggroup-replica-index"] // .metadata.labels["grove.io/podcliqueset-replica-index"] // "0"`
 
 	// The controller writes state=failed for any reconcile error and clears it on the next
 	// good reconcile, so failed reads Degraded. These Ready reasons mark a stored
@@ -110,8 +111,9 @@ func DynamoV1beta1() *v1alpha1.Karta {
 							PodTemplateSpecPath: ptr.To(dynamoV1beta1SingleNode + " | .podTemplate"),
 						},
 						ScaleDefinition: &v1alpha1.ScaleDefinition{
-							ReplicasPath:    ptr.To(dynamoV1beta1SingleNode + " | .replicas"),
-							MinReplicasPath: ptr.To(dynamoV1beta1SingleNode + " | .providerOverride.value.spec.minAvailable // .minAvailable"),
+							ReplicasPath: ptr.To(dynamoV1beta1SingleNode + " | .replicas"),
+							// Grove takes the minimum at value for a forced scaling group, at value.spec for a PodClique.
+							MinReplicasPath: ptr.To(dynamoV1beta1SingleNode + " | .providerOverride.value.minAvailable // .providerOverride.value.spec.minAvailable // .minAvailable"),
 						},
 						PodSelector: &v1alpha1.PodSelector{
 							ComponentTypeSelector:     &v1alpha1.ComponentTypeSelector{KeyPath: dynamoV1beta1RoleKey, Value: ptr.To("main")},

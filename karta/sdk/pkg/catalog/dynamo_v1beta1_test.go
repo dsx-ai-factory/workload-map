@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	v1alpha1 "github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/catalog/kartas"
@@ -96,6 +97,37 @@ var _ = Describe("DynamoGraphDeployment v1beta1 replicas", func() {
 		Expect(role(pod(map[string]string{"grove.io/podcliqueset-replica-index": "1"}), "component")).To(Equal("1"))
 		Expect(role(pod(nil), "component")).To(Equal("0"))
 	})
+
+	It("keys single-node pods of a forced scaling group by scaling group replica", func() {
+		forced := func(replica string) *resource.PodQuerier { return grove(replica, "decode") }
+		Expect(role(forced("0"), "component")).To(Equal("0"))
+		Expect(role(forced("1"), "component")).To(Equal("1"))
+	})
+
+	DescribeTable("reads the single-node minimum",
+		func(fields map[string]any, want int32) {
+			component := map[string]any{"name": "decode", "type": "decode", "replicas": int64(3)}
+			for k, v := range fields {
+				component[k] = v
+			}
+			factory := resource.NewComponentFactoryFromObject(karta, &unstructured.Unstructured{Object: map[string]any{
+				"spec": map[string]any{"components": []any{component}},
+			}})
+			c, err := factory.GetComponent("component")
+			Expect(err).NotTo(HaveOccurred())
+			scales, err := c.GetScale(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(scales["decode"].MinReplicas).To(HaveValue(Equal(want)))
+		},
+		Entry("from a forced scaling group override", map[string]any{
+			"experimental":     map[string]any{"grove": map[string]any{"forceScalingGroup": true}},
+			"providerOverride": map[string]any{"value": map[string]any{"minAvailable": int64(2)}},
+		}, int32(2)),
+		Entry("from a PodClique override", map[string]any{
+			"providerOverride": map[string]any{"value": map[string]any{"spec": map[string]any{"minAvailable": int64(2)}}},
+		}, int32(2)),
+		Entry("from the component", map[string]any{"minAvailable": int64(2)}, int32(2)),
+	)
 
 	It("keys Grove pods by scaling group replica", func() {
 		Expect(role(grove("0", "ldr"), "leader")).To(Equal("0"))

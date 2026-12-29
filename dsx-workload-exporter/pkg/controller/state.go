@@ -35,6 +35,8 @@ type controllerState struct {
 	podQueue       workqueue.TypedRateLimitingInterface[objectJobKey]
 	workloadQueue  workqueue.TypedRateLimitingInterface[workloadJobKey]
 	watchSyncQueue workqueue.TypedRateLimitingInterface[string]
+	// work counts the Pod and workload work that is queued or in progress.
+	work *workTracker
 
 	watches       map[watchKey]*resourceWatch
 	replacements  map[watchKey]*resourceWatch
@@ -96,6 +98,7 @@ type rootState struct {
 func newControllerState(objects *objectCache) *controllerState {
 	return &controllerState{
 		objectCache:            objects,
+		work:                   &workTracker{},
 		watches:                map[watchKey]*resourceWatch{},
 		replacements:           map[watchKey]*resourceWatch{},
 		watchFailures:          map[discovery.WatchRequest]error{},

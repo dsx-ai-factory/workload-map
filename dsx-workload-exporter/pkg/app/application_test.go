@@ -40,9 +40,10 @@ type failingListener struct {
 }
 
 type httpTestRuntime struct {
-	ready   atomic.Bool
-	started chan struct{}
-	stopped chan struct{}
+	ready    atomic.Bool
+	caughtUp atomic.Bool
+	started  chan struct{}
+	stopped  chan struct{}
 }
 
 type httpApplication struct {
@@ -530,6 +531,8 @@ func (f runtimeFunc) Run(ctx context.Context) error { return f(ctx) }
 
 func (runtimeFunc) Ready() bool { return false }
 
+func (runtimeFunc) IsCaughtUp() bool { return false }
+
 func (l failingListener) Accept() (net.Conn, error) { return nil, l.err }
 
 func lifecycleApplication(t *testing.T, runtime controller.Runner) *Application {
@@ -566,6 +569,8 @@ func (r *httpTestRuntime) Run(ctx context.Context) error {
 }
 
 func (r *httpTestRuntime) Ready() bool { return r.ready.Load() }
+
+func (r *httpTestRuntime) IsCaughtUp() bool { return r.caughtUp.Load() }
 
 func (w *blockedResponseWriter) Write(data []byte) (int, error) {
 	w.once.Do(func() {

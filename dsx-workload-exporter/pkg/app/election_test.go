@@ -86,9 +86,11 @@ func TestHTTPStandbyStaysReadyAndServesOnlyItsOwnDiagnostics(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the elector did not start")
 	}
-	// The elector campaigns on the runtime's readiness.
-	require.False(t, ready())
+	// The elector campaigns once the runtime has published what its watches
+	// delivered, not as soon as they are ready.
 	h.runtime.ready.Store(true)
+	require.False(t, ready())
+	h.runtime.caughtUp.Store(true)
 	require.True(t, ready())
 
 	// Readiness does not depend on the Lease, so rolling updates can finish.

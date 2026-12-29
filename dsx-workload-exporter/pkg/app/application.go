@@ -160,7 +160,7 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 	go func() {
 		defer close(electorDone)
 		if a.components.Elector != nil {
-			a.components.Elector.Run(runCtx, a.components.Runtime.Ready)
+			a.components.Elector.Run(runCtx, a.components.Runtime.IsCaughtUp)
 		}
 	}()
 	serverDone := make(chan error, 1)

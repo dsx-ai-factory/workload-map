@@ -10,81 +10,107 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestTrackedQueueCountsAnItemUntilAWorkerFinishesItsLastAdd(t *testing.T) {
-	tracker := &workTracker{}
-	queue := newTrackedQueue(newQueue[string]("tracked-adds"), tracker)
-	queue.Add("a")
-	queue.Add("a")
-	queue.Add("b")
-	require.Equal(t, 2, tracker.outstanding)
+// work drives one tracked queue as its worker would.
+type work[T comparable] struct{ queue *trackedQueue[T] }
 
-	item, _ := queue.Get()
-	require.Equal(t, "a", item)
-	// Added again while a worker holds it, so the queue hands it out again.
-	queue.Add("a")
-	queue.Done("a")
-	require.Equal(t, 2, tracker.outstanding)
-
-	for range 2 {
-		item, _ := queue.Get()
-		queue.Done(item)
-	}
-	require.Zero(t, tracker.outstanding)
-	require.Equal(t, uint64(1), tracker.drains)
-	require.Zero(t, queue.Len())
+func (w work[T]) take(t *testing.T, want T) {
+	t.Helper()
+	item, shutdown := w.queue.Get()
+	require.False(t, shutdown)
+	require.Equal(t, want, item)
 }
 
-func TestTrackedQueueDoesNotWaitForRetries(t *testing.T) {
-	tracker := &workTracker{}
-	queue := newTrackedQueue(newQueue[string]("tracked-retries"), tracker)
-	queue.Add("a")
-	item, _ := queue.Get()
-	queue.AddRateLimited(item)
-	queue.Done(item)
-	require.Zero(t, tracker.outstanding, "the failed attempt published its result")
-
-	retried, _ := queue.Get()
-	queue.Done(retried)
-	require.Zero(t, tracker.outstanding)
+func (w work[T]) finish(t *testing.T, want T) {
+	t.Helper()
+	w.take(t, want)
+	w.queue.Done(want)
 }
 
-func TestWorkTrackerCatchesUpOnADrainAfterReady(t *testing.T) {
-	tracker := &workTracker{}
-	queue := newTrackedQueue(newQueue[string]("tracked-ready"), tracker)
-	finish := func() {
-		item, _ := queue.Get()
-		queue.Done(item)
-	}
+func newWork[T comparable](tracker *workTracker, name string) work[T] {
+	return work[T]{queue: newTrackedQueue(newQueue[T](name), tracker)}
+}
 
-	queue.Add("before-ready")
-	require.False(t, tracker.isCaughtUp(false))
-	finish()
-	queue.Add("snapshot")
-	require.False(t, tracker.isCaughtUp(true), "a drain before ready does not count")
+func TestWorkTrackerIsCaughtUpAtOnceWithoutWork(t *testing.T) {
+	tracker := &workTracker{}
+	newWork[string](tracker, "tracked-idle")
+	require.True(t, tracker.isCaughtUp(true))
+}
+
+func TestWorkTrackerWaitsForTheRootsTheStartupWorkQueues(t *testing.T) {
+	tracker := &workTracker{}
+	pods, roots := newWork[string](tracker, "tracked-pods"), newWork[string](tracker, "tracked-roots")
+	pods.queue.Add("pod")
 	require.False(t, tracker.isCaughtUp(true))
 
-	finish()
-	// New work arrives before the next check, as it does on a busy cluster.
-	queue.Add("later")
-	require.True(t, tracker.isCaughtUp(true), "the snapshot drained after ready")
+	pods.take(t, "pod")
+	// The Pod's worker queues its root.
+	roots.queue.Add("root")
+	pods.queue.Done("pod")
+	require.False(t, tracker.isCaughtUp(true), "the root the Pod queued is not published yet")
+
+	roots.finish(t, "root")
+	require.True(t, tracker.isCaughtUp(true))
 	require.True(t, tracker.isCaughtUp(false), "once caught up, it stays caught up")
 }
 
-func TestWorkTrackerWaitsForADrainAfterReadyReturns(t *testing.T) {
+func TestWorkTrackerCatchesUpWhileWatchTrafficKeepsWorkOutstanding(t *testing.T) {
 	tracker := &workTracker{}
-	queue := newTrackedQueue(newQueue[string]("tracked-unready"), tracker)
-	finish := func() {
-		item, _ := queue.Get()
-		queue.Done(item)
-	}
-	queue.Add("a")
+	pods := newWork[string](tracker, "tracked-busy")
+	pods.queue.Add("a")
+	pods.queue.Add("b")
 	require.False(t, tracker.isCaughtUp(true))
-	// A watch fails, and its work drains before it is ready again.
+
+	// Each startup item is finished once, while events add every item again,
+	// some of them while a worker holds the item. The queue never empties.
+	for range startupGenerations {
+		pods.finish(t, "a")
+		pods.queue.Add("a")
+		pods.take(t, "b")
+		pods.queue.Add("b")
+		pods.queue.Done("b")
+	}
+	require.NotZero(t, pods.queue.Len(), "work is still outstanding")
+	require.True(t, tracker.isCaughtUp(true), "the startup work is published")
+}
+
+func TestWorkTrackerWaitsForAnItemAddedAgainBeforeTheBarrier(t *testing.T) {
+	tracker := &workTracker{}
+	pods := newWork[string](tracker, "tracked-held")
+	pods.queue.Add("a")
+	pods.take(t, "a")
+	// An event changes the object after the worker read it.
+	pods.queue.Add("a")
+	require.False(t, tracker.isCaughtUp(true))
+	pods.queue.Done("a")
+	require.False(t, tracker.isCaughtUp(true), "the worker read the object before the change")
+
+	pods.finish(t, "a")
+	require.True(t, tracker.isCaughtUp(true))
+}
+
+func TestWorkTrackerDoesNotWaitForRetries(t *testing.T) {
+	tracker := &workTracker{}
+	pods := newWork[string](tracker, "tracked-retries")
+	pods.queue.Add("a")
+	require.False(t, tracker.isCaughtUp(true))
+	pods.take(t, "a")
+	pods.queue.AddRateLimited("a")
+	pods.queue.Done("a")
+	require.True(t, tracker.isCaughtUp(true), "the failed attempt published its result")
+}
+
+func TestWorkTrackerStartsOverWhenNotReady(t *testing.T) {
+	tracker := &workTracker{}
+	pods := newWork[string](tracker, "tracked-unready")
+	pods.queue.Add("a")
+	require.False(t, tracker.isCaughtUp(true))
+	// A watch fails, the earlier work drains, and the watch lists again.
 	require.False(t, tracker.isCaughtUp(false))
-	finish()
-	queue.Add("relisted")
-	require.False(t, tracker.isCaughtUp(true), "a drain while not ready does not count")
-	finish()
+	pods.finish(t, "a")
+	pods.queue.Add("relisted")
+	require.False(t, tracker.isCaughtUp(true), "the relisted work is still outstanding")
+
+	pods.finish(t, "relisted")
 	require.True(t, tracker.isCaughtUp(true))
 }
 

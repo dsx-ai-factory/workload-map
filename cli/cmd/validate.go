@@ -118,16 +118,22 @@ func newValidateCommand() *cobra.Command {
 				return err
 			}
 
-			findings := strings.Split(verr.Error(), "\n")
+			// The validator joins its findings, and a message can span lines (a
+			// multi-line JQ expression), so the findings come from the joined
+			// errors rather than from the lines of the text.
+			findings := []error{verr}
+			if joined, ok := verr.(interface{ Unwrap() []error }); ok {
+				findings = joined.Unwrap()
+			}
 			for _, finding := range findings {
-				report.Findings = append(report.Findings, validateFinding{Message: finding})
+				report.Findings = append(report.Findings, validateFinding{Message: finding.Error()})
 			}
 			if isJSON {
 				if writeErr := writeJSON(); writeErr != nil {
 					return writeErr
 				}
 			} else {
-				fmt.Fprintf(out, "INVALID: %s\n  %s\n", report.File, strings.Join(findings, "\n  "))
+				fmt.Fprintf(out, "INVALID: %s\n  %s\n", report.File, strings.ReplaceAll(verr.Error(), "\n", "\n  "))
 			}
 			return fmt.Errorf("%d finding(s) in %s", len(findings), report.File)
 		},

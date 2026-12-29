@@ -218,6 +218,25 @@ metadata:
 				ContainSubstring("failed to parse JQ expression '.spec.x['"))))
 		})
 
+		It("keeps a finding whose message spans lines as one finding", func() {
+			multiline := strings.Replace(brokenDefinition, "replicasPath: '.spec.x['",
+				"replicasPath: |\n            .spec.replicas\n            | .x[", 1)
+
+			stdout, _, err := runValidate(multiline, "-", "-o", "json")
+
+			Expect(exitStatus(err)).To(Equal(ExitError))
+			Expect(err).To(MatchError(ContainSubstring("2 finding(s) in stdin")))
+			report := decodeReport(stdout)
+			Expect(report.Findings).To(HaveLen(2))
+			Expect(report.Findings).To(ContainElement(HaveField("Message",
+				ContainSubstring("child component 'runner' has no owner ref"))))
+			Expect(report.Findings).To(ContainElement(HaveField("Message",
+				ContainSubstring("failed to parse JQ expression '.spec.replicas\n| .x["))))
+
+			_, _, err = runValidate(multiline, "-")
+			Expect(err).To(MatchError(ContainSubstring("2 finding(s) in stdin")))
+		})
+
 		DescribeTable("reports input it cannot read and keeps exit code 2",
 			func(stdin, arg, wantFile, wantMessage string) {
 				stdout, _, err := runValidate(stdin, arg, "-o", "json")

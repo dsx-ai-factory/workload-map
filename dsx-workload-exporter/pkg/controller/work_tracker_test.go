@@ -4,10 +4,15 @@
 package controller
 
 import (
+	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/discovery"
 )
 
 // work drives one tracked queue as its worker would.
@@ -97,6 +102,65 @@ func TestWorkTrackerDoesNotWaitForRetries(t *testing.T) {
 	pods.queue.AddRateLimited("a")
 	pods.queue.Done("a")
 	require.True(t, tracker.isCaughtUp(true), "the failed attempt published its result")
+}
+
+func TestWorkTrackerWaitsForTheRetryOfAnItemKeptOutstanding(t *testing.T) {
+	tracker := &workTracker{}
+	pods := newWork[string](tracker, "tracked-kept")
+	pods.queue.Add("a")
+	require.False(t, tracker.isCaughtUp(true))
+	pods.take(t, "a")
+	pods.queue.keepOutstanding("a")
+	pods.queue.AddRateLimited("a")
+	pods.queue.Done("a")
+	require.False(t, tracker.isCaughtUp(true), "the attempt published nothing")
+
+	pods.finish(t, "a")
+	require.True(t, tracker.isCaughtUp(true))
+}
+
+func TestRunWorkerKeepsOnlyStaleAttemptsOutstanding(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		err                   error
+		isCaughtUpDuringRetry bool
+	}{
+		{name: "worker-stale", err: fmt.Errorf("%w: the root changed", discovery.ErrStale)},
+		{name: "worker-failed", err: discovery.ErrUnavailable, isCaughtUpDuringRetry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := &workTracker{}
+			queue := newTrackedQueue(newQueue[string](tc.name), tracker)
+			queue.Add("pod")
+			require.False(t, tracker.isCaughtUp(true))
+
+			retrying, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			attempts := 0
+			go func() {
+				defer close(stopped)
+				runWorker(t.Context(), queue, func(context.Context, string) error {
+					attempts++
+					if attempts == 1 {
+						return tc.err
+					}
+					close(retrying)
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case <-retrying:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the worker did not retry")
+			}
+			require.Equal(t, tc.isCaughtUpDuringRetry, tracker.isCaughtUp(true))
+
+			close(release)
+			require.Eventually(t, func() bool { return tracker.isCaughtUp(true) }, 5*time.Second, time.Millisecond)
+			queue.ShutDown()
+			<-stopped
+		})
+	}
 }
 
 func TestWorkTrackerStartsOverWhenNotReady(t *testing.T) {

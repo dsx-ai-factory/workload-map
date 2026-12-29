@@ -42,8 +42,8 @@ type barrierQueue interface {
 
 // trackedQueue counts each item's Adds until a worker finishes them, and
 // tells its workTracker when a worker finishes a barrier item. A retry that
-// AddRateLimited schedules after a failed attempt is not counted: the attempt
-// already published its result.
+// AddRateLimited schedules after a failed attempt is not counted, unless the
+// worker kept the item outstanding.
 type trackedQueue[T comparable] struct {
 	workqueue.TypedRateLimitingInterface[T]
 	tracker *workTracker
@@ -128,6 +128,15 @@ func (q *trackedQueue[T]) Get() (T, bool) {
 		q.tracker.mu.Unlock()
 	}
 	return item, shutdown
+}
+
+// keepOutstanding makes Done leave the item a worker holds outstanding, as if
+// the worker had not taken it. The next attempt that takes the item can
+// finish it.
+func (q *trackedQueue[T]) keepOutstanding(item T) {
+	q.tracker.mu.Lock()
+	delete(q.taken, item)
+	q.tracker.mu.Unlock()
 }
 
 // Done finishes the item unless it was added again while a worker held it: the

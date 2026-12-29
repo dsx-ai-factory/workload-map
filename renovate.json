@@ -18,7 +18,8 @@
   ],
   "ignoreDeps": [
     "github.com/dsx-ai-factory/workload-map",
-    "github.com/dsx-ai-factory/workload-map/karta/sdk"
+    "github.com/dsx-ai-factory/workload-map/karta/sdk",
+    "NVIDIA/skills"
   ],
   "ignorePaths": [
     "**/node_modules/**"

@@ -134,6 +134,11 @@ var _ = Describe("chart exporter leader election", func() {
 		}))
 	})
 
+	It("keeps a replica count given on the command line", func() {
+		objects := renderElection("", "--set", "exporter.replicas=8", "--set", "exporter.leaderElection.enabled=true")
+		Expect(*objects.deployment.Spec.Replicas).To(Equal(int32(8)))
+	})
+
 	It("passes the default timings to the exporter, and allows one replica", func() {
 		objects := renderElection("", "--set", "exporter.leaderElection.enabled=true")
 		Expect(*objects.deployment.Spec.Replicas).To(Equal(int32(1)))
@@ -161,9 +166,13 @@ var _ = Describe("chart exporter leader election", func() {
 			"exporter.replicas above 1 requires exporter.leaderElection.enabled=true"),
 		Entry("an explicit false with two replicas", "", []string{"--set", "exporter.replicas=2", "--set", "exporter.leaderElection.enabled=false"},
 			"exporter.replicas above 1 requires exporter.leaderElection.enabled=true"),
-		Entry("a fractional replica count", "exporter:\n  replicas: 1.5\n", nil, "exporter.replicas must be a whole number of 0 or more, not 1.5"),
-		Entry("a negative replica count", "", []string{"--set", "exporter.replicas=-1"}, "exporter.replicas must be a whole number of 0 or more, not -1"),
-		Entry("a null replica count", "", []string{"--set-json", "exporter.replicas=null"}, "exporter.replicas must be a whole number of 0 or more, not <nil>"),
+		Entry("a fractional replica count", "exporter:\n  replicas: 1.5\n", nil, "exporter.replicas must be a whole number of 0 or more, without leading zeros, not 1.5"),
+		Entry("a negative replica count", "", []string{"--set", "exporter.replicas=-1"}, "exporter.replicas must be a whole number of 0 or more, without leading zeros, not -1"),
+		Entry("a null replica count", "", []string{"--set-json", "exporter.replicas=null"}, "exporter.replicas must be a whole number of 0 or more, without leading zeros, not <nil>"),
+		Entry("a leading zero, which Helm would turn into 0 replicas", "", []string{"--set", "exporter.replicas=08", "--set", "exporter.leaderElection.enabled=true"},
+			"exporter.replicas must be a whole number of 0 or more, without leading zeros, not 08"),
+		Entry("a leading zero, which Helm would read as octal", "", []string{"--set", "exporter.replicas=010", "--set", "exporter.leaderElection.enabled=true"},
+			"exporter.replicas must be a whole number of 0 or more, without leading zeros, not 010"),
 		Entry("a quoted true", "", []string{"--set-string", "exporter.leaderElection.enabled=true"}, "exporter.leaderElection.enabled must be true or false"),
 		Entry("a Lease name, which the chart sets", "", []string{"--set", "exporter.leaderElection.leaseName=other"}, "leaseName"),
 		Entry("a misspelled timing", "", []string{"--set", "exporter.leaderElection.leaseDurationSeconds=15"}, "leaseDurationSeconds"),

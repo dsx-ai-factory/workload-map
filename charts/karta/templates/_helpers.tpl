@@ -182,8 +182,8 @@ exporter Pods elect a leader. A null leaderElection turns election off.
 {{- fail "exporter.leaderElection.enabled must be true or false" -}}
 {{- end -}}
 {{- $replicas := .Values.exporter.replicas -}}
-{{- if not (regexMatch "^[0-9]+$" (toString $replicas)) -}}
-{{- fail (printf "exporter.replicas must be a whole number of 0 or more, not %v" $replicas) -}}
+{{- if not (regexMatch "^(0|[1-9][0-9]*)$" (toString $replicas)) -}}
+{{- fail (printf "exporter.replicas must be a whole number of 0 or more, without leading zeros, not %v" $replicas) -}}
 {{- end -}}
 {{- if and (gt (int $replicas) 1) (not $enabled) -}}
 {{- fail "exporter.replicas above 1 requires exporter.leaderElection.enabled=true: without an election every replica serves the same workload series" -}}

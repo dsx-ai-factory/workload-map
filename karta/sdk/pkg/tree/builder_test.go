@@ -42,6 +42,27 @@ var _ = Describe("Build", func() {
 			Expect(componentNames(tree.Children)).To(ConsistOf("master", "worker"))
 		})
 
+		It("exposes the root component without a pod definition as Root", func() {
+			tree, err := Build(ctx, factory)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tree.Root.Name).To(Equal("pyflow"))
+			Expect(tree.Root.Kind).NotTo(BeNil())
+			Expect(tree.Root.Kind.Group).To(Equal("jobs.example.com"))
+			Expect(tree.Root.Kind.Version).To(Equal("v1"))
+			Expect(tree.Root.Kind.Kind).To(Equal("PyFlow"))
+			Expect(tree.Root.HasPodDefinition).To(BeFalse())
+			Expect(tree.Root.Instances).To(HaveLen(1))
+			Expect(tree.Root.Instances[0].ExtractedInstance).NotTo(BeNil())
+		})
+
+		It("gives Root its own copy of the children subtree", func() {
+			tree, err := Build(ctx, factory)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tree.Root.Instances[0].Children).To(Equal(tree.Children))
+			tree.Children[0].Name = "mutated"
+			Expect(componentNames(tree.Root.Instances[0].Children)).To(ConsistOf("master", "worker"))
+		})
+
 		It("produces a single instance for the master component", func() {
 			tree, err := Build(ctx, factory)
 			Expect(err).NotTo(HaveOccurred())
@@ -242,6 +263,16 @@ var _ = Describe("Build", func() {
 			tree, err := Build(ctx, factory)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tree.Children).To(BeEmpty())
+			Expect(tree.Root.Name).To(Equal("job"))
+			Expect(tree.Root.Kind).NotTo(BeNil())
+			Expect(tree.Root.Kind.Group).To(Equal("batch"))
+			Expect(tree.Root.Kind.Version).To(Equal("v1"))
+			Expect(tree.Root.Kind.Kind).To(Equal("Job"))
+			Expect(tree.Root.HasPodDefinition).To(BeTrue())
+			Expect(tree.Root.Instances).To(HaveLen(1))
+			Expect(tree.Root.Instances[0].Scale).NotTo(BeNil())
+			Expect(*tree.Root.Instances[0].Scale.Replicas).To(Equal(int32(5)))
+			Expect(tree.Root.Instances[0].ExtractedInstance).NotTo(BeNil())
 		})
 	})
 })

@@ -100,10 +100,14 @@ type ServingTLSConfig struct {
 }
 
 // ScrapeTLSConfig holds the CA certificates Prometheus trusts for this
-// endpoint and the name it verifies, as in its tls_config.
+// endpoint and the name it verifies, as in its tls_config. Without a name,
+// Prometheus verifies the address it scrapes: PodIPs says that is the Pod's
+// IP addresses, which the exporter reads from the POD_IPS environment
+// variable.
 type ScrapeTLSConfig struct {
 	CAFile     string `yaml:"caFile" json:"caFile"`
 	ServerName string `yaml:"serverName" json:"serverName"`
+	PodIPs     bool   `yaml:"podIPs" json:"podIPs"`
 }
 
 // OTLPDeliveryConfig pushes the gauges every Interval. Endpoint is the full
@@ -404,6 +408,8 @@ func (cfg Config) Validate() error {
 		return errors.New("metrics.delivery.prometheus.tls: certFile and keyFile must be set together")
 	} else if tls.CertFile == "" && tls.Scrape != (ScrapeTLSConfig{}) {
 		return errors.New("metrics.delivery.prometheus.tls.scrape requires certFile and keyFile")
+	} else if tls.Scrape.PodIPs && tls.Scrape.ServerName != "" {
+		return errors.New("metrics.delivery.prometheus.tls.scrape: set serverName or podIPs, not both, as Prometheus verifies serverName instead of the address")
 	}
 	switch delivery := cfg.Metrics.Delivery; delivery.Mode {
 	case "", DeliveryPrometheus:

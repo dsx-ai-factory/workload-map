@@ -31,6 +31,21 @@ import (
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version"
 )
 
+// scrapeTLS says how Prometheus verifies the serving certificate, reading the
+// Pod's IP addresses from the POD_IPS environment variable when Prometheus
+// verifies those.
+func scrapeTLS(cfg config.ScrapeTLSConfig, getenv func(string) string) (app.Scrape, error) {
+	scrape := app.Scrape{CAFile: cfg.CAFile, ServerName: cfg.ServerName}
+	if cfg.PodIPs {
+		ips, err := app.ParsePodIPs(getenv("POD_IPS"))
+		if err != nil {
+			return app.Scrape{}, fmt.Errorf("metrics.delivery.prometheus.tls.scrape.podIPs reads POD_IPS: %w", err)
+		}
+		scrape.IPAddresses = ips
+	}
+	return scrape, nil
+}
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("DSX workload exporter failed", "error", err)
@@ -70,8 +85,11 @@ func run() error {
 	var tlsConfig *tls.Config
 	var tlsValid func() error
 	if files := cfg.Metrics.Delivery.Prometheus.TLS; files.CertFile != "" {
-		if tlsConfig, tlsValid, err = app.ServerTLSConfig(files.CertFile, files.KeyFile,
-			app.Scrape{CAFile: files.Scrape.CAFile, ServerName: files.Scrape.ServerName}); err != nil {
+		scrape, err := scrapeTLS(files.Scrape, os.Getenv)
+		if err != nil {
+			return fmt.Errorf("invalid exporter configuration: %w", err)
+		}
+		if tlsConfig, tlsValid, err = app.ServerTLSConfig(files.CertFile, files.KeyFile, scrape); err != nil {
 			return fmt.Errorf("invalid exporter configuration: %w", err)
 		}
 	}

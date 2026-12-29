@@ -36,8 +36,14 @@ type Peer struct {
 	// certificates in the chain that issued it stand in for them.
 	RootsFile string
 	// ServerName is the name clients verify a server certificate for, when
-	// known. Otherwise a server certificate must name at least one host.
+	// known.
 	ServerName string
+	// IPAddresses are the addresses clients connect to when ServerName is
+	// empty, such as the IP addresses of a Pod that Prometheus scrapes. A
+	// client verifies a server certificate for the address it connects to,
+	// so it must be valid for each of them. With neither, a server
+	// certificate must name at least one host.
+	IPAddresses []net.IP
 }
 
 // Reloader rereads its certificate and key files, and the CA certificates of
@@ -52,9 +58,10 @@ type Reloader struct {
 	keyFile  string
 	peer     Peer
 	log      *slog.Logger
-	// now and parse are replaced in tests.
-	now   func() time.Time
-	parse func(certPEM, keyPEM []byte) (tls.Certificate, error)
+	// now, parse and handshake are replaced in tests.
+	now       func() time.Time
+	parse     func(certPEM, keyPEM []byte) (tls.Certificate, error)
+	handshake func(cert *tls.Certificate, usage x509.ExtKeyUsage) error
 
 	mu sync.Mutex
 	// cert is the pair served, parsed from file contents with digests sums, and
@@ -69,9 +76,15 @@ type Reloader struct {
 	pendingUse  chainUse
 	pendingSums digests
 	// failed is the error for file contents with digests failedSums, so contents
-	// that do not parse are parsed again only once a file changes.
+	// that do not parse are parsed again only once a file changes. A
+	// handshake that timed out can pass on a later try, for example after
+	// the process gets CPU again, so those contents are tried again at
+	// retryAt, and retryDelay is how long the last failure waits. retryAt is
+	// zero for a failure that a later try cannot change.
 	failed     error
 	failedSums digests
+	retryAt    time.Time
+	retryDelay time.Duration
 	// roots are the last CA certificates read from the peer's RootsFile.
 	// rootsErr says why the file cannot be used now, if it cannot: it could
 	// not be read, or its contents, with digest rootsSum, hold no
@@ -129,7 +142,7 @@ var (
 // even when a peer cannot verify it: there is no earlier one to keep. Valid
 // reports that until a peer can.
 func New(certFile, keyFile string, peer Peer) (*Reloader, error) {
-	r := &Reloader{certFile: certFile, keyFile: keyFile, peer: peer, log: slog.Default(), now: time.Now, parse: tls.X509KeyPair}
+	r := &Reloader{certFile: certFile, keyFile: keyFile, peer: peer, log: slog.Default(), now: time.Now, parse: tls.X509KeyPair, handshake: handshake}
 	if err := r.reload(); err != nil {
 		return nil, err
 	}
@@ -182,7 +195,11 @@ func (r *Reloader) Valid() error {
 
 func (r *Reloader) refresh() {
 	if err := r.reload(); err != nil {
-		r.note(slog.LevelWarn, "keeping the last loaded TLS certificate", "error", err)
+		args := []any{"error", err}
+		if errors.Is(err, errHandshakeTimedOut) {
+			args = append(args, "retryIn", r.retryDelay)
+		}
+		r.note(slog.LevelWarn, "keeping the last loaded TLS certificate", args...)
 	}
 }
 
@@ -205,26 +222,27 @@ func (r *Reloader) reload() error {
 		return nil
 	case r.pending != nil && sums == r.pendingSums:
 		return r.promoteWhenValid()
-	case r.failed != nil && sums == r.failedSums:
+	case r.failed != nil && sums == r.failedSums && (r.retryAt.IsZero() || r.now().Before(r.retryAt)):
 		return r.failed
 	}
 
 	cert, err := r.parse(certPEM, keyPEM)
 	if err != nil {
-		r.failed = fmt.Errorf("parse key pair %s and %s: %w", r.certFile, r.keyFile, err)
-		r.failedSums = sums
-		return r.failed
+		return r.fail(sums, fmt.Errorf("parse key pair %s and %s: %w", r.certFile, r.keyFile, err))
 	}
 	use, err := chainUsability(&cert, r.peer, r.roots, r.now())
 	if err != nil {
-		r.failed = fmt.Errorf("parse certificate chain %s: %w", r.certFile, err)
-		r.failedSums = sums
-		return r.failed
+		return r.fail(sums, fmt.Errorf("parse certificate chain %s: %w", r.certFile, err))
 	}
-	if err := handshake(&cert, r.peer.Usage); err != nil {
-		r.failed = fmt.Errorf("key pair %s and %s cannot complete a TLS handshake: %w", r.certFile, r.keyFile, err)
-		r.failedSums = sums
-		return r.failed
+	if err := r.handshake(&cert, r.peer.Usage); err != nil {
+		err = fmt.Errorf("key pair %s and %s cannot complete a TLS handshake: %w", r.certFile, r.keyFile, err)
+		if errors.Is(err, errHandshakeTimedOut) {
+			return r.failForNow(sums, err)
+		}
+		return r.fail(sums, err)
+	}
+	if sums == r.failedSums {
+		r.failed, r.retryAt, r.retryDelay = nil, time.Time{}, 0
 	}
 	if r.cert == nil {
 		r.cert, r.certUse, r.sums = &cert, use, sums
@@ -232,6 +250,23 @@ func (r *Reloader) reload() error {
 	}
 	r.pending, r.pendingUse, r.pendingSums = &cert, use, sums
 	return r.promoteWhenValid()
+}
+
+// fail records err for contents with digests sums until a file changes.
+func (r *Reloader) fail(sums digests, err error) error {
+	r.failed, r.failedSums, r.retryAt, r.retryDelay = err, sums, time.Time{}, 0
+	return err
+}
+
+// failForNow records err for contents with digests sums, and tries them again
+// after a delay that doubles on each failure in a row, up to handshakeRetryMax.
+func (r *Reloader) failForNow(sums digests, err error) error {
+	delay := handshakeRetryFirst
+	if sums == r.failedSums && !r.retryAt.IsZero() {
+		delay = min(2*r.retryDelay, handshakeRetryMax)
+	}
+	r.failed, r.failedSums, r.retryAt, r.retryDelay = err, sums, r.now().Add(delay), delay
+	return err
 }
 
 // reloadRoots rereads the peer's CA certificates, when it has a RootsFile. A
@@ -292,8 +327,23 @@ func parseCertificates(contents []byte) []*x509.Certificate {
 	}
 }
 
-// handshakeTimeout bounds the in-memory handshake that tries a pair.
-const handshakeTimeout = 5 * time.Second
+// handshakeTimeout bounds the in-memory handshake that tries a pair. A var so
+// tests can shorten it.
+var handshakeTimeout = 5 * time.Second
+
+// After a handshake times out, the pair is tried again after handshakeRetryFirst,
+// then after twice as long each time it times out again, up to
+// handshakeRetryMax. Each try can hold handshakes for handshakeTimeout, so the
+// first wait is no shorter than that.
+const (
+	handshakeRetryFirst = 5 * time.Second
+	handshakeRetryMax   = 5 * time.Minute
+)
+
+// errHandshakeTimedOut marks a handshake that did not finish in time. A pair
+// that fails the handshake fails every try, but one that timed out can pass on
+// a later try.
+var errHandshakeTimedOut = errors.New("the in-memory handshake did not finish in time")
 
 // handshake completes a TLS handshake in memory with cert on the side that
 // usage says it is used on, as a server for server authentication and as a
@@ -330,6 +380,11 @@ func handshake(cert *tls.Certificate, usage x509.ExtKeyUsage) error {
 	clientErr := tls.Client(clientEnd, clientConfig).Handshake()
 	_ = clientEnd.Close()
 	sErr := <-serverErr
+	// The side that times out closes its end, so the other side can see only
+	// a closed pipe.
+	if errors.Is(clientErr, os.ErrDeadlineExceeded) || errors.Is(sErr, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("%w after %s", errHandshakeTimedOut, handshakeTimeout)
+	}
 	if err := own(clientErr, sErr); err != nil {
 		return err
 	}
@@ -403,10 +458,10 @@ func (r *Reloader) note(level slog.Level, msg string, args ...any) {
 // certificates above them are not judged. With no issuer in cert, the peer's
 // CA issued the leaf, and only the leaf is judged.
 //
-// A server certificate is verified for the peer's ServerName, and without one
-// it must at least name a host. Every certificate in cert must parse, because
-// a TLS peer rejects a chain with one that does not. now is when to judge why
-// a chain that is never usable is not.
+// A server certificate is verified for the peer's ServerName, or else for each
+// of its IPAddresses, and without either it must at least name a host. Every
+// certificate in cert must parse, because a TLS peer rejects a chain with one
+// that does not. now is when to judge why a chain that is never usable is not.
 func chainUsability(cert *tls.Certificate, peer Peer, trusted *roots, now time.Time) (chainUse, error) {
 	certs := make([]*x509.Certificate, len(cert.Certificate))
 	for i, der := range cert.Certificate {
@@ -473,12 +528,28 @@ func verifyExactly(leaf *x509.Certificate, intermediates []*x509.Certificate, po
 		inter.AddCert(c)
 	}
 	return func(t time.Time) (bool, error) {
-		opts := x509.VerifyOptions{Roots: pool, Intermediates: inter, DNSName: peer.ServerName, CurrentTime: t, KeyUsages: []x509.ExtKeyUsage{peer.Usage}}
+		opts := x509.VerifyOptions{Roots: pool, Intermediates: inter, CurrentTime: t, KeyUsages: []x509.ExtKeyUsage{peer.Usage}}
+		return verifyForHosts(leaf, opts, peer)
+	}
+}
+
+// verifyForHosts verifies leaf with opts for each host a peer verifies it for:
+// the peer's ServerName, else each of its IPAddresses, else none.
+func verifyForHosts(leaf *x509.Certificate, opts x509.VerifyOptions, peer Peer) (bool, error) {
+	hosts := []string{peer.ServerName}
+	if peer.ServerName == "" && len(peer.IPAddresses) > 0 {
+		hosts = nil
+		for _, ip := range peer.IPAddresses {
+			hosts = append(hosts, ip.String())
+		}
+	}
+	for _, host := range hosts {
+		opts.DNSName = host
 		if _, err := leaf.Verify(opts); err != nil {
 			return false, fmt.Errorf("verify for %s: %w", usageName(peer.Usage), err)
 		}
-		return true, nil
 	}
+	return true, nil
 }
 
 // issuersOf returns the certificates in others that issued leaf.
@@ -519,11 +590,8 @@ func verifyThroughIssuers(leaf *x509.Certificate, issuers []*x509.Certificate, p
 			// usage and names are judged.
 			anchors.AddCert(leaf)
 		}
-		opts := x509.VerifyOptions{Roots: anchors, DNSName: peer.ServerName, CurrentTime: t, KeyUsages: []x509.ExtKeyUsage{peer.Usage}}
-		if _, err := leaf.Verify(opts); err != nil {
-			return false, fmt.Errorf("verify for %s: %w", usageName(peer.Usage), err)
-		}
-		return true, nil
+		opts := x509.VerifyOptions{Roots: anchors, CurrentTime: t, KeyUsages: []x509.ExtKeyUsage{peer.Usage}}
+		return verifyForHosts(leaf, opts, peer)
 	}
 }
 

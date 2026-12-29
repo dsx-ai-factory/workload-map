@@ -5,6 +5,7 @@ package tlskeypair
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,9 +14,12 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +127,8 @@ func TestCertificateKeepsTheWorkingPairWhenTheRenewedKeyCannotCompleteAHandshake
 			var logs bytes.Buffer
 			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
 			parses := countParses(pair)
+			clock := time.Now()
+			pair.now = func() time.Time { return clock }
 			served := pair.Certificate()
 
 			writePairWithKey(t, dir, 2, p224Key(t))
@@ -130,11 +136,121 @@ func TestCertificateKeepsTheWorkingPairWhenTheRenewedKeyCannotCompleteAHandshake
 				require.Same(t, served, pair.Certificate(), "crypto/tls cannot sign with a P-224 key")
 			}
 			require.NoError(t, pair.Valid(), "the working pair is still served")
+			clock = clock.Add(time.Hour)
+			require.Same(t, served, pair.Certificate(), "a handshake that fails, rather than timing out, is not tried again")
 			require.Equal(t, 1, *parses, "the pair is parsed once")
 			require.Equal(t, 1, strings.Count(logs.String(), "cannot complete a TLS handshake"), "the reason is logged once")
 			require.Contains(t, logs.String(), "P-224")
 		})
 	}
+}
+
+func TestCertificateTriesARenewalAgainAfterItsHandshakeTimesOut(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), Peer{Usage: x509.ExtKeyUsageServerAuth})
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	pair.log = slog.New(slog.NewTextHandler(&logs, nil))
+	clock := time.Now()
+	pair.now = func() time.Time { return clock }
+	// The first two tries time out, as in a process starved of CPU.
+	tries := 0
+	pair.handshake = func(cert *tls.Certificate, usage x509.ExtKeyUsage) error {
+		tries++
+		if tries <= 2 {
+			return fmt.Errorf("%w after %s", errHandshakeTimedOut, handshakeTimeout)
+		}
+		return handshake(cert, usage)
+	}
+	served := pair.Certificate()
+
+	writePair(t, dir, 2)
+	require.Same(t, served, pair.Certificate(), "the renewal timed out")
+	require.Contains(t, logs.String(), "retryIn=5s")
+	clock = clock.Add(handshakeRetryFirst - time.Nanosecond)
+	for range 3 {
+		require.Same(t, served, pair.Certificate())
+	}
+	require.Equal(t, 1, tries, "the renewal is not tried again before the delay")
+
+	clock = clock.Add(time.Nanosecond)
+	require.Same(t, served, pair.Certificate(), "the second try times out too")
+	require.Equal(t, 2, tries)
+	require.Contains(t, logs.String(), "retryIn=10s", "the delay doubles")
+	clock = clock.Add(2*handshakeRetryFirst - time.Nanosecond)
+	require.Same(t, served, pair.Certificate())
+	require.Equal(t, 2, tries)
+
+	clock = clock.Add(time.Nanosecond)
+	require.EqualValues(t, 2, serial(t, pair.Certificate()), "the renewal is served after a try passes")
+	require.Equal(t, 3, tries)
+	require.NoError(t, pair.Valid())
+}
+
+func TestCertificateWaitsAtMostHandshakeRetryMaxBetweenTries(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1)
+	pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), Peer{Usage: x509.ExtKeyUsageServerAuth})
+	require.NoError(t, err)
+	pair.log = slog.New(slog.DiscardHandler)
+	clock := time.Now()
+	pair.now = func() time.Time { return clock }
+	pair.handshake = func(*tls.Certificate, x509.ExtKeyUsage) error {
+		return fmt.Errorf("%w after %s", errHandshakeTimedOut, handshakeTimeout)
+	}
+	served := pair.Certificate()
+
+	writePair(t, dir, 2)
+	var delays []time.Duration
+	for range 8 {
+		require.Same(t, served, pair.Certificate())
+		delays = append(delays, pair.retryAt.Sub(clock))
+		clock = pair.retryAt
+	}
+	require.Equal(t, []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+		80 * time.Second, 160 * time.Second, handshakeRetryMax, handshakeRetryMax}, delays)
+}
+
+func TestHandshakeReportsATimeoutThatCanPassLater(t *testing.T) {
+	timeout := handshakeTimeout
+	handshakeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { handshakeTimeout = timeout })
+	for name, usage := range map[string]x509.ExtKeyUsage{
+		"a server certificate": x509.ExtKeyUsageServerAuth,
+		"a client certificate": x509.ExtKeyUsageClientAuth,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePair(t, dir, 1)
+			cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+			require.NoError(t, err)
+			// Signing stalls past the deadline, as in a process starved of CPU.
+			release := make(chan struct{})
+			time.AfterFunc(300*time.Millisecond, func() { close(release) })
+			cert.PrivateKey = stalledSigner{Signer: cert.PrivateKey.(crypto.Signer), release: release}
+			require.ErrorIs(t, handshake(&cert, usage), errHandshakeTimedOut)
+		})
+	}
+
+	dir := t.TempDir()
+	writePairWithKey(t, dir, 1, p224Key(t))
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	require.NoError(t, err)
+	err = handshake(&cert, x509.ExtKeyUsageServerAuth)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errHandshakeTimedOut, "a key that cannot sign fails at once")
+}
+
+// stalledSigner signs only after release is closed.
+type stalledSigner struct {
+	crypto.Signer
+	release <-chan struct{}
+}
+
+func (s stalledSigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	<-s.release
+	return s.Signer.Sign(random, digest, opts)
 }
 
 func TestNewRejectsAKeyThatCannotCompleteAHandshake(t *testing.T) {
@@ -376,17 +492,22 @@ func TestCertificateKeepsTheWorkingPairWhenARejectedRenewalOutlivesItsIssuer(t *
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			writePairValid(t, dir, 1, clock.Add(-time.Minute), clock.Add(12*time.Hour))
+			// The working pair chains to the root the peer trusts, so it stays
+			// valid while the renewal is rejected.
+			writeChain(t, dir, 1, clock.Add(-time.Minute), clock.Add(12*time.Hour), root)
 			pair, err := New(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), peer)
 			require.NoError(t, err)
 			pair.now = func() time.Time { return clock }
 			served := pair.Certificate()
+			require.NoError(t, pair.Valid())
 			writeLeaf(t, dir, 2, &x509.Certificate{DNSNames: []string{"exporter.test"}, NotBefore: clock.Add(-time.Minute), NotAfter: clock.Add(12 * time.Hour)},
 				apps, apps.cert)
 			require.Same(t, served, pair.Certificate(), "the issuer may not sign for the name")
+			require.NoError(t, pair.Valid(), "the working pair stays ready")
 
 			clock = clock.Add(2 * time.Hour)
 			require.Same(t, served, pair.Certificate(), "once the issuer has expired, the renewal is still rejected")
+			require.NoError(t, pair.Valid(), "after the issuer has expired, the working pair is still ready")
 			clock = clock.Add(-2 * time.Hour)
 		})
 	}
@@ -397,9 +518,11 @@ func TestCertificateRequiresTheHostPeersVerify(t *testing.T) {
 	root := newIssuer(t, "root", now.Add(-24*time.Hour), now.Add(24*time.Hour), nil)
 	caFile := writeRoots(t, t.TempDir(), root.cert)
 	server := x509.ExtKeyUsageServerAuth
+	podIP, podIPv6 := net.IPv4(127, 0, 0, 1), net.IPv6loopback
 	for name, tc := range map[string]struct {
 		peer     Peer
 		dnsNames []string
+		ips      []net.IP
 		reason   string
 	}{
 		"a Common Name without names":            {peer: Peer{Usage: server}, reason: errNoHost.Error()},
@@ -409,6 +532,22 @@ func TestCertificateRequiresTheHostPeersVerify(t *testing.T) {
 		"the name verified":                      {peer: Peer{Usage: server, ServerName: "exporter.test"}, dnsNames: []string{"exporter.test"}},
 		"any name when none is configured":       {peer: Peer{Usage: server}, dnsNames: []string{"other.test"}},
 		"no names on a client certificate":       {peer: Peer{Usage: x509.ExtKeyUsageClientAuth}},
+		"the Pod IP verified":                    {peer: Peer{Usage: server, IPAddresses: []net.IP{podIP}}, ips: []net.IP{podIP}},
+		"another host than the Pod IP": {
+			peer: Peer{Usage: server, IPAddresses: []net.IP{podIP}}, dnsNames: []string{"other.test"},
+			reason: "for 127.0.0.1 because it doesn't contain any IP SANs",
+		},
+		"another host than the Pod IP, with a CA": {
+			peer: Peer{Usage: server, RootsFile: caFile, IPAddresses: []net.IP{podIP}}, dnsNames: []string{"other.test"},
+			reason: "for 127.0.0.1 because it doesn't contain any IP SANs",
+		},
+		"one of two Pod IPs": {
+			peer: Peer{Usage: server, RootsFile: caFile, IPAddresses: []net.IP{podIP, podIPv6}}, ips: []net.IP{podIP}, reason: "not ::1",
+		},
+		"both Pod IPs": {peer: Peer{Usage: server, RootsFile: caFile, IPAddresses: []net.IP{podIP, podIPv6}}, ips: []net.IP{podIP, podIPv6}},
+		"the name verified rather than the Pod IP": {
+			peer: Peer{Usage: server, ServerName: "exporter.test", IPAddresses: []net.IP{podIP}}, dnsNames: []string{"exporter.test"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -417,7 +556,7 @@ func TestCertificateRequiresTheHostPeersVerify(t *testing.T) {
 			require.NoError(t, err)
 			var logs bytes.Buffer
 			pair.log = slog.New(slog.NewTextHandler(&logs, nil))
-			writeLeaf(t, dir, 2, &x509.Certificate{Subject: pkix.Name{CommonName: "exporter.test"}, DNSNames: tc.dnsNames,
+			writeLeaf(t, dir, 2, &x509.Certificate{Subject: pkix.Name{CommonName: "exporter.test"}, DNSNames: tc.dnsNames, IPAddresses: tc.ips,
 				NotBefore: now.Add(-time.Minute), NotAfter: now.Add(12 * time.Hour)}, root)
 			for range 3 {
 				require.Equal(t, tc.reason == "", serial(t, pair.Certificate()) == 2)

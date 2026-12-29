@@ -50,6 +50,9 @@
   {{- with include "karta.exporter.scrapeServerName" . }}
     {{- $_ := set $scrape "serverName" . }}
   {{- end }}
+  {{- if include "karta.exporter.scrapePodIPs" . }}
+    {{- $_ := set $scrape "podIPs" true }}
+  {{- end }}
   {{- if $scrape }}
     {{- $_ := set $tls "scrape" $scrape }}
   {{- end }}

@@ -219,9 +219,26 @@ var _ = Describe("Prometheus delivery TLS", func() {
 		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}))
 	})
 
-	It("rejects scrape settings without a certificate", func() {
-		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {scrape: {caFile: /ca/ca.crt}}}}}", nil)
-		Expect(err).To(MatchError(ContainSubstring("tls.scrape requires certFile and keyFile")))
+	It("loads that Prometheus verifies the Pod IP addresses", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, podIPs: true}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", PodIPs: true}))
+	})
+
+	DescribeTable("rejects scrape settings without a certificate",
+		func(scrape string) {
+			_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {scrape: "+scrape+"}}}}", nil)
+			Expect(err).To(MatchError(ContainSubstring("tls.scrape requires certFile and keyFile")))
+		},
+		Entry("a CA", "{caFile: /ca/ca.crt}"),
+		Entry("the Pod IP addresses", "{podIPs: true}"),
+	)
+
+	It("rejects the Pod IP addresses together with a name, which Prometheus verifies instead", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {serverName: exporter.test, podIPs: true}}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring("set serverName or podIPs, not both")))
 	})
 
 	DescribeTable("rejects a certificate without its key and the reverse",

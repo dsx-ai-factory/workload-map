@@ -175,6 +175,14 @@ prometheus
 {{- end -}}
 {{- end -}}
 
+{{/* "true" when Prometheus verifies the Pod IP addresses it scrapes: the ServiceMonitor scrapes over HTTPS without a serverName. Empty otherwise. */}}
+{{- define "karta.exporter.scrapePodIPs" -}}
+{{- $monitor := .Values.exporter.serviceMonitor | default dict -}}
+{{- if and $monitor.enabled (include "karta.exporter.tlsSecret" .) (not (include "karta.exporter.scrapeServerName" .)) -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "karta.exporter.scrapeCADir" -}}
 /etc/dsx-workload-exporter-scrape-ca
 {{- end -}}

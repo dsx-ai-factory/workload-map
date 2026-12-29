@@ -145,7 +145,7 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
-| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`. Set only one of `ca.configMap` and `ca.secret`, and leave the other out rather than empty. To switch between them, run `helm upgrade` with `--reset-then-reuse-values`, set the new one, and set the old one to `null`. `insecureSkipVerify` is rejected, because the exporter reports ready only while Prometheus can verify its certificate. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
+| `serviceMonitor.tlsConfig` | `{}` | Verifies the [HTTPS](#https) scrape, for example with `ca` and `serverName`. The exporter judges its certificate with the same `ca` and `serverName`, or without `serverName`, for the Pod's IP addresses that Prometheus scrapes. Set only one of `ca.configMap` and `ca.secret`, and leave the other out rather than empty. To switch between them, run `helm upgrade` with `--reset-then-reuse-values`, set the new one, and set the old one to `null`. `insecureSkipVerify` is rejected, because the exporter reports ready only while Prometheus can verify its certificate. Requires `metrics.delivery.prometheus.tls.existingSecret`. |
 | `metricsPort` | `8080` | The listener, container, probe, and Service share this port. It must be an integer from 1 through 65535. |
 | `metrics.delivery.prometheus.tls.existingSecret` | `""` | Serves the shared listener over [HTTPS](#https) with `tls.crt` and `tls.key` from this Secret. Empty serves plain HTTP. |
 | `metrics.delivery.mode` | `prometheus` | `prometheus` serves `/metrics`. `otlp` pushes to a receiver instead; refer to [OTLP Push](#otlp-push). |
@@ -306,6 +306,11 @@ host its issuer is not allowed to sign for, names no host at all, or has a key
 that TLS cannot sign with, such as a P-224 key. The working
 certificate is kept meanwhile, and the exporter logs why.
 
+The check includes a TLS handshake in memory with the renewed key. A handshake
+that does not finish within 5 seconds, for example while the Pod is short of
+CPU, does not set the renewal aside. The exporter tries it again after 5
+seconds, then waits twice as long after each further timeout, up to 5 minutes.
+
 How exactly the exporter can judge depends on what it knows about Prometheus:
 
 - When `serviceMonitor.tlsConfig.ca` names a ConfigMap or Secret, the chart
@@ -326,8 +331,13 @@ How exactly the exporter can judge depends on what it knows about Prometheus:
   trusts another copy of it. With no issuer in `tls.crt`, only the server
   certificate is checked.
 - When `serviceMonitor.tlsConfig.serverName` is set, the certificate must be
-  valid for that name. Without it, it must name at least one DNS name or IP
-  address, since Prometheus then verifies the address it scrapes.
+  valid for that name. Without it, Prometheus verifies the address it scrapes,
+  which is the Pod's IP address. The chart then passes the Pod's IP addresses
+  to the exporter, and the certificate must be valid for each of them, since
+  the Service's IP family decides which one Prometheus scrapes. A certificate
+  that names only DNS names then fails the check, as it fails the scrape. Set
+  `serverName` to a DNS name in the certificate, such as the Service name in
+  the example above, unless the certificate names the Pod's IP addresses.
 
 A Pod reports ready only while the certificate it serves passes the same check.
 The kubelet's HTTPS probe does not check the certificate. Without this, a new
@@ -350,6 +360,13 @@ metrics:
           caFile: /etc/dsx-workload-exporter/ca.crt
           serverName: dsx-workload-exporter.karta-system.svc
 ```
+
+When Prometheus scrapes the Pod's IP addresses without a `serverName`, set
+`podIPs: true` under `scrape` instead of `serverName`, and set the `POD_IPS`
+environment variable from the `status.podIPs` field with the downward API. The
+exporter then verifies the certificate for each of those addresses, and fails
+to start without the variable. `podIPs` and `serverName` cannot be set
+together.
 
 A writer that keeps the private key and replaces only `tls.crt` should write
 the complete chain, the server certificate followed by its intermediates, to a

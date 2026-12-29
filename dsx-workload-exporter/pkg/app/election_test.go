@@ -38,7 +38,7 @@ func (e *testElector) Run(ctx context.Context, ready func() bool) {
 	e.returned.Store(true)
 }
 
-func (e *testElector) Leading() bool { return e.leading.Load() }
+func (e *testElector) IsLeading() bool { return e.leading.Load() }
 
 func electionStore() store.PublicationStore {
 	publications := store.New()

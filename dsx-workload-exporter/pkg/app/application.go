@@ -50,8 +50,8 @@ type Elector interface {
 	// Run campaigns once ready reports true, until ctx ends. It stops
 	// leading, then hands over leadership, before it returns.
 	Run(ctx context.Context, ready func() bool)
-	// Leading reports whether this replica leads now.
-	Leading() bool
+	// IsLeading reports whether this replica leads now.
+	IsLeading() bool
 }
 
 const shutdownTimeout = 10 * time.Second
@@ -129,7 +129,7 @@ func (a *Application) serveListener(ctx context.Context, listener net.Listener) 
 	}
 	var leading func() bool
 	if a.components.Elector != nil {
-		leading = a.components.Elector.Leading
+		leading = a.components.Elector.IsLeading
 	}
 	registration, err := collector.RegisterLeading(a.provider.Meter("dsx-workload-exporter"), a.components.Store, a.components.ExcludeStatuses, leading)
 	if err != nil {

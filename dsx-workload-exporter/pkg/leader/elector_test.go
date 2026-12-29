@@ -5,6 +5,7 @@ package leader
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,12 +38,12 @@ func TestElectorCampaignsOnlyOnceReady(t *testing.T) {
 	start(t, elector, ready.Load)
 
 	time.Sleep(300 * time.Millisecond)
-	require.False(t, elector.Leading())
+	require.False(t, elector.IsLeading())
 	_, err := client.CoordinationV1().Leases(leaseNamespace).Get(context.Background(), leaseName, metav1.GetOptions{})
 	require.True(t, apierrors.IsNotFound(err), "a replica that is not ready does not touch the Lease: %v", err)
 
 	ready.Store(true)
-	require.Eventually(t, elector.Leading, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
 }
 
 func TestOnlyOneElectorLeadsAndShutdownHandsOver(t *testing.T) {
@@ -50,18 +51,18 @@ func TestOnlyOneElectorLeadsAndShutdownHandsOver(t *testing.T) {
 	a, b := newTestElector(t, client, "a"), newTestElector(t, client, "b")
 	stopA := start(t, a, alwaysReady)
 	stopB := start(t, b, alwaysReady)
-	require.Eventually(t, func() bool { return a.Leading() || b.Leading() }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return a.IsLeading() || b.IsLeading() }, 3*time.Second, 10*time.Millisecond)
 	for deadline := time.Now().Add(1500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		require.False(t, a.Leading() && b.Leading(), "two replicas never lead at once")
+		require.False(t, a.IsLeading() && b.IsLeading(), "two replicas never lead at once")
 	}
 
 	holder, other, stopHolder, otherName := a, b, stopA, "b"
-	if b.Leading() {
+	if b.IsLeading() {
 		holder, other, stopHolder, otherName = b, a, stopB, "a"
 	}
 	stopHolder()
-	require.False(t, holder.Leading(), "a stopped replica no longer leads")
-	require.Eventually(t, other.Leading, 600*time.Millisecond, 10*time.Millisecond,
+	require.False(t, holder.IsLeading(), "a stopped replica no longer leads")
+	require.Eventually(t, other.IsLeading, 600*time.Millisecond, 10*time.Millisecond,
 		"the released Lease is taken on the next retry, not after it expires")
 	lease, err := client.CoordinationV1().Leases(leaseNamespace).Get(context.Background(), leaseName, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -75,16 +76,111 @@ func TestElectorStopsLeadingBeforeItReleasesTheLease(t *testing.T) {
 	client.PrependReactor("update", "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		lease := action.(clienttesting.UpdateAction).GetObject().(*coordinationv1.Lease)
 		if ptr.Deref(lease.Spec.HolderIdentity, "") == "" && !released.Swap(true) {
-			leadingAtRelease.Store(elector.Leading())
+			leadingAtRelease.Store(elector.IsLeading())
 		}
 		return false, nil, nil
 	})
 	stop := start(t, elector, alwaysReady)
-	require.Eventually(t, elector.Leading, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
 
 	stop()
 	require.True(t, released.Load(), "the Lease is released when the replica stops")
 	require.False(t, leadingAtRelease.Load(), "the replica stopped leading before the Lease was released")
+}
+
+func TestElectorStopsLeadingBeforeItReleasesALeaseItCannotRenew(t *testing.T) {
+	client := fake.NewClientset()
+	elector := newTestElector(t, client, "a")
+	var failing atomic.Bool
+	leadingAtRelease := make(chan bool, 1)
+	client.PrependReactor("update", "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		lease := action.(clienttesting.UpdateAction).GetObject().(*coordinationv1.Lease)
+		switch {
+		case ptr.Deref(lease.Spec.HolderIdentity, "") == "":
+			// The release waits, as one sent to a slow API server does.
+			leading := elector.IsLeading()
+			time.Sleep(300 * time.Millisecond)
+			select {
+			case leadingAtRelease <- leading || elector.IsLeading():
+			default:
+			}
+		case failing.Load():
+			return true, nil, apierrors.NewServiceUnavailable("renewals fail")
+		}
+		return false, nil, nil
+	})
+	start(t, elector, alwaysReady)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
+
+	failing.Store(true)
+	select {
+	case leading := <-leadingAtRelease:
+		require.False(t, leading, "the replica stopped leading before it released the Lease it could not renew")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replica did not release the Lease after its renewals failed")
+	}
+}
+
+func TestElectorStopsLeadingWhileARenewalHangs(t *testing.T) {
+	client := fake.NewClientset()
+	elector := newTestElector(t, client, "a")
+	renewals := hangRenewals(t, client, "a")
+	start(t, elector, alwaysReady)
+	// Runs before the elector stops, so a hung renewal cannot block it.
+	t.Cleanup(renewals.resume)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
+
+	renewals.hang.Store(true)
+	renewals.waitHung(t)
+	require.Eventually(t, func() bool { return !elector.IsLeading() }, 1200*time.Millisecond, 10*time.Millisecond,
+		"the replica stops leading once the renew deadline passes, while client-go still waits on the renewal")
+
+	renewals.hang.Store(false)
+	renewals.resume()
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond, "the next renewal restores leading")
+}
+
+func TestElectorIgnoresARenewalThatCompletesAfterItStops(t *testing.T) {
+	client := fake.NewClientset()
+	elector := newTestElector(t, client, "a")
+	renewals := hangRenewals(t, client, "a")
+	stop := start(t, elector, alwaysReady)
+	t.Cleanup(renewals.resume)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
+
+	renewals.hang.Store(true)
+	renewals.waitHung(t)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		stop()
+	}()
+	// Well inside the renew deadline, so only stopping ends leading.
+	require.Eventually(t, func() bool { return !elector.IsLeading() }, 200*time.Millisecond, 5*time.Millisecond,
+		"stopping ends leading at once")
+
+	renewals.hang.Store(false)
+	renewals.resume()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the elector did not return")
+	}
+	require.False(t, elector.IsLeading(), "a renewal sent before the replica stopped does not make it lead again")
+}
+
+func TestALateStartCallbackDoesNotMakeAnEndedCampaignLead(t *testing.T) {
+	elector := newTestElector(t, fake.NewClientset(), "a")
+	campaign, ok := elector.begin(context.Background())
+	require.True(t, ok)
+	callbacks := elector.campaignConfig(campaign).Callbacks
+	elector.held(campaign, time.Now())
+	require.True(t, elector.IsLeading())
+
+	// client-go starts OnStartedLeading in a goroutine that can run last.
+	callbacks.OnStoppedLeading()
+	callbacks.OnStartedLeading(context.Background())
+	require.False(t, elector.IsLeading())
 }
 
 func TestElectorCampaignsAgainAfterLosingTheLease(t *testing.T) {
@@ -102,7 +198,7 @@ func TestElectorCampaignsAgainAfterLosingTheLease(t *testing.T) {
 	})
 	elector := newTestElector(t, client, "a")
 	start(t, elector, alwaysReady)
-	require.Eventually(t, elector.Leading, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, elector.IsLeading, 3*time.Second, 10*time.Millisecond)
 
 	// Another replica holds the Lease and renews it while this one cannot.
 	partitioned.Store(true)
@@ -116,13 +212,13 @@ func TestElectorCampaignsAgainAfterLosingTheLease(t *testing.T) {
 		lease.Spec.LeaseDurationSeconds = ptr.To[int32](1)
 		_, err = leases.Update(context.Background(), lease, metav1.UpdateOptions{})
 		require.NoError(t, err)
-		lost = lost || !elector.Leading()
+		lost = lost || !elector.IsLeading()
 	}
 	require.True(t, lost, "the replica stops leading once it cannot renew past the deadline")
 
 	// The other holder stops renewing, and this replica can reach the API again.
 	partitioned.Store(false)
-	require.Eventually(t, elector.Leading, 4*time.Second, 10*time.Millisecond,
+	require.Eventually(t, elector.IsLeading, 4*time.Second, 10*time.Millisecond,
 		"after the other holder's Lease expires, the replica campaigns again and takes it")
 }
 
@@ -143,12 +239,46 @@ func TestRestartedHolderTakesItsLeaseBackBeforeItExpires(t *testing.T) {
 	// The container restarts in the same Pod, so the new process has the same identity.
 	restarted := newTestElector(t, client, "a")
 	start(t, restarted, alwaysReady)
-	require.Eventually(t, restarted.Leading, time.Second, 10*time.Millisecond,
+	require.Eventually(t, restarted.IsLeading, time.Second, 10*time.Millisecond,
 		"the restarted holder takes its Lease back without waiting for it to expire")
-	require.False(t, standby.Leading())
+	require.False(t, standby.IsLeading())
 }
 
 func alwaysReady() bool { return true }
+
+// hungRenewals holds the identity's renewals while hang is set, until resume.
+type hungRenewals struct {
+	hang       atomic.Bool
+	hung       chan struct{}
+	resumed    chan struct{}
+	hungOnce   sync.Once
+	resumeOnce sync.Once
+}
+
+func hangRenewals(t *testing.T, client *fake.Clientset, identity string) *hungRenewals {
+	t.Helper()
+	r := &hungRenewals{hung: make(chan struct{}), resumed: make(chan struct{})}
+	client.PrependReactor("update", "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		lease := action.(clienttesting.UpdateAction).GetObject().(*coordinationv1.Lease)
+		if r.hang.Load() && ptr.Deref(lease.Spec.HolderIdentity, "") == identity {
+			r.hungOnce.Do(func() { close(r.hung) })
+			<-r.resumed
+		}
+		return false, nil, nil
+	})
+	return r
+}
+
+func (r *hungRenewals) waitHung(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.hung:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no renewal was sent")
+	}
+}
+
+func (r *hungRenewals) resume() { r.resumeOnce.Do(func() { close(r.resumed) }) }
 
 // newTestElector returns an Elector with short timings, as client-go accepts them.
 func newTestElector(t *testing.T, client *fake.Clientset, identity string) *Elector {

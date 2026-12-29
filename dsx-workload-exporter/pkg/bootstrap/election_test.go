@@ -117,10 +117,10 @@ var _ = Describe("exporter leader election", func() {
 				defer close(done)
 				components.Elector.Run(ctx, func() bool { return true })
 			}()
-			Eventually(components.Elector.Leading).WithTimeout(5 * time.Second).Should(BeTrue())
+			Eventually(components.Elector.IsLeading).WithTimeout(5 * time.Second).Should(BeTrue())
 			cancel()
 			Eventually(done).WithTimeout(5 * time.Second).Should(BeClosed())
-			Expect(components.Elector.Leading()).To(BeFalse())
+			Expect(components.Elector.IsLeading()).To(BeFalse())
 
 			holders, paths := leases.recorded()
 			// Acquired and renewed as this replica, then released.

@@ -134,10 +134,11 @@ func pollMetrics(shard string) map[string]*dto.MetricFamily {
 	return pollMetricsAt(fmt.Sprintf("/api/v1/namespaces/exporter-e2e-%s/services/dsx-workload-exporter:8080/proxy/metrics", shard))
 }
 
-// pollMetricsAt reads /metrics through an API server proxy path.
-func pollMetricsAt(path string) map[string]*dto.MetricFamily {
+// pollMetricsAt reads /metrics through an API server proxy path, passing any
+// flags to kubectl.
+func pollMetricsAt(path string, flags ...string) map[string]*dto.MetricFamily {
 	GinkgoHelper()
-	body, err := kubectl("", "get", "--raw", path)
+	body, err := kubectl("", append(flags, "get", "--raw", path)...)
 	if err != nil {
 		fmt.Fprintf(GinkgoWriter, "retrying metrics read: %v\n", err)
 		return nil

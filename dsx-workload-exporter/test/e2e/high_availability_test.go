@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -19,6 +22,12 @@ const (
 	// The release with two replicas and leader election.
 	haExporterNamespace = "exporter-e2e-ha"
 	haWorkloadNamespace = "exporter-workloads-ha"
+	// haPermittedGap bounds the time between two scrape rounds in which a Pod
+	// serves the observed Pod. A release that fails leaves the handover to the
+	// 3s leaseDuration that up.sh sets, and the next try comes within 1.2
+	// times the 500ms retryPeriod. Scraping once a second adds up to a second
+	// on each side.
+	haPermittedGap = 6 * time.Second
 )
 
 var _ = Describe("High availability", Serial, func() {
@@ -41,15 +50,19 @@ var _ = Describe("High availability", Serial, func() {
 		By("electing one holder that serves the Pod, while the ready standby serves only its diagnostics")
 		first := waitForOneHolder(uid, nil)
 
-		By("deleting the holder, after which another ready Pod takes the Lease and serves the Pod")
+		By("deleting the holder, after which another Pod takes the Lease and serves the Pod")
+		stopRecording := recordScrapes(uid)
 		command("", "delete", "pod", first.holder, "-n", haExporterNamespace, "--wait=false")
 		// The standby or the replacement, whichever campaigns first after the
-		// release: the replacement campaigns only after it becomes ready.
+		// release: the replacement campaigns only after it has published its cache.
 		second := waitForOneHolder(uid, []string{first.holder})
+		expectHandover("holder deletion", stopRecording())
 
 		By("restarting the Deployment, after which the rollout finishes and a new Pod holds the Lease")
+		stopRecording = recordScrapes(uid)
 		command("", "rollout", "restart", "deployment/dsx-workload-exporter", "-n", haExporterNamespace)
 		waitForOneHolder(uid, []string{second.holder, second.standby})
+		expectHandover("rolling update", stopRecording())
 	})
 })
 
@@ -119,6 +132,120 @@ func waitForOneHolder(uid string, excluded []string) haPair {
 		return pair.holder != "" && pair.standby != ""
 	})
 	return pair
+}
+
+// haScrape is one exporter Pod's answer during a disruption.
+type haScrape struct {
+	pod    string
+	leader float64
+	serves bool
+}
+
+// haRound is one scrape of every exporter Pod, terminating ones included. A Pod
+// that does not answer is left out.
+type haRound struct {
+	at      time.Time
+	scrapes []haScrape
+}
+
+// recordScrapes scrapes every exporter Pod once a second until the returned
+// function stops it. The function returns the rounds: the first taken when
+// recording starts, the last after it stops.
+func recordScrapes(uid string) func() []haRound {
+	stop := make(chan struct{})
+	result := make(chan []haRound, 1)
+	go func() {
+		defer GinkgoRecover()
+		var rounds []haRound
+		// Sent even when a failed assertion ends the recording early.
+		defer func() { result <- rounds }()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		rounds = append(rounds, scrapeRound(uid))
+		for {
+			select {
+			case <-stop:
+				rounds = append(rounds, scrapeRound(uid))
+				return
+			case <-ticker.C:
+				rounds = append(rounds, scrapeRound(uid))
+			}
+		}
+	}()
+	return func() []haRound {
+		close(stop)
+		return <-result
+	}
+}
+
+func scrapeRound(uid string) haRound {
+	round := haRound{at: time.Now()}
+	out, err := kubectl("", "--request-timeout=2s", "get", "pods", "-n", haExporterNamespace,
+		"-l", "app.kubernetes.io/name=dsx-workload-exporter", "-o", "jsonpath={.items[*].metadata.name}")
+	if err != nil {
+		return round
+	}
+	names := strings.Fields(out)
+	scrapes := make([]*haScrape, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			defer GinkgoRecover()
+			fs := pollMetricsAt(fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:8080/proxy/metrics", haExporterNamespace, name), "--request-timeout=2s")
+			leader := fs["dsx_exporter_leader"].GetMetric()
+			if len(leader) != 1 {
+				return
+			}
+			scrapes[i] = &haScrape{
+				pod:    name,
+				leader: leader[0].GetGauge().GetValue(),
+				serves: len(matching(fs, "dsx_workload_pod_info", map[string]string{"pod_uid": uid})) > 0,
+			}
+		})
+	}
+	wg.Wait()
+	for _, scrape := range scrapes {
+		if scrape != nil {
+			round.scrapes = append(round.scrapes, *scrape)
+		}
+	}
+	return round
+}
+
+// expectHandover checks the rounds recorded through a disruption. A Pod serves
+// the observed Pod exactly when it reports dsx_exporter_leader 1. Two Pods never
+// serve it in two rounds in a row: one round can catch a handover between the
+// scrapes of two Pods. The observed Pod is never missing for longer than
+// haPermittedGap, counted from the start of recording, when a holder served it.
+func expectHandover(disruption string, rounds []haRound) {
+	GinkgoHelper()
+	Expect(rounds).NotTo(BeEmpty())
+	lastServed, longestGap, overlaps := rounds[0].at, time.Duration(0), 0
+	previousOverlap := false
+	for _, round := range rounds {
+		serving := 0
+		for _, scrape := range round.scrapes {
+			Expect(scrape.serves).To(Equal(scrape.leader == 1),
+				"%s: %s reports dsx_exporter_leader %v and serves the Pod: %t, at %s", disruption, scrape.pod, scrape.leader, scrape.serves, round.at.Format(time.RFC3339Nano))
+			if scrape.serves {
+				serving++
+			}
+		}
+		overlap := serving > 1
+		Expect(overlap && previousOverlap).To(BeFalse(), "%s: two Pods serve the Pod in two rounds in a row, at %s", disruption, round.at.Format(time.RFC3339Nano))
+		previousOverlap = overlap
+		if overlap {
+			overlaps++
+		}
+		if serving > 0 {
+			longestGap = max(longestGap, round.at.Sub(lastServed))
+			lastServed = round.at
+		}
+	}
+	fmt.Fprintf(GinkgoWriter, "%s: %d rounds, longest time between rounds with a serving Pod %s, %d rounds with two\n",
+		disruption, len(rounds), longestGap.Round(time.Millisecond), overlaps)
+	Expect(longestGap).To(BeNumerically("<=", haPermittedGap), "%s: the Pod was not served for %s", disruption, longestGap)
+	Expect(lastServed).To(Equal(rounds[len(rounds)-1].at), "%s: no Pod serves the Pod at the end", disruption)
 }
 
 func isPodReady(pod corev1.Pod) bool {

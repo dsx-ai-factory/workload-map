@@ -59,7 +59,10 @@ Namespace handoff checks all four metric families after a populated namespace
 moves between exporters. High availability checks that one ready Pod holds the
 Lease and serves the workload series, and the ready standby serves only its
 diagnostics. It checks this at startup, after the holder is deleted, and after a
-rolling update.
+rolling update. Through the deletion and the update, it scrapes every exporter
+Pod once a second, terminating Pods included. A Pod serves the workload series
+exactly when it reports `dsx_exporter_leader 1`, two Pods never serve them in
+two rounds in a row, and the series are missing for no more than 6 seconds.
 
 The real-operator cases use the bundled catalog definitions. JobSet runs two
 worker Jobs and one evaluator Job. The suite checks each Pod's Job owner and

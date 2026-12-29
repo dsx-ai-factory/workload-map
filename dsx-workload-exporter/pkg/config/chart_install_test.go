@@ -399,18 +399,45 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
 			"--set", "exporter.serviceMonitor.enabled=true",
 			"--set", "exporter.serviceMonitor.tlsConfig.serverName=exporter.test")
-		Expect(exporterDeployment(t, out).Spec.Template.Spec.Volumes).To(HaveLen(2), "the config and the serving Secret")
+		pod := exporterDeployment(t, out).Spec.Template.Spec
+		Expect(pod.Volumes).To(HaveLen(2), "the config and the serving Secret")
+		Expect(pod.Containers[0].Env).NotTo(ContainElement(HaveField("Name", "POD_IPS")), "Prometheus verifies the name, not the address")
 		cfg, err := loadConfig(exporterConfigFile(t, out), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{ServerName: "exporter.test"}))
 	})
+
+	ginkgo.DescribeTable("passes the Pod IP addresses when the ServiceMonitor gives no name, as Prometheus then verifies the address it scrapes",
+		func(want ScrapeTLSConfig, args ...string) {
+			t := ginkgo.GinkgoT()
+			out := renderExporterChart(t, "", append([]string{
+				"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
+				"--set", "exporter.serviceMonitor.enabled=true",
+				// Without GOMEMLIMIT, POD_IPS alone needs the env list.
+				"--set", "exporter.tuning.goMemoryLimit=",
+			}, args...)...)
+			Expect(exporterDeployment(t, out).Spec.Template.Spec.Containers[0].Env).To(Equal([]corev1.EnvVar{{
+				Name:      "POD_IPS",
+				ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.podIPs"}},
+			}}))
+			cfg, err := loadConfig(exporterConfigFile(t, out), nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(want))
+		},
+		ginkgo.Entry("with a CA", ScrapeTLSConfig{CAFile: "/etc/dsx-workload-exporter-scrape-ca/ca.crt", PodIPs: true},
+			"--set", "exporter.serviceMonitor.tlsConfig.ca.secret.name=dsx-exporter-ca",
+			"--set", "exporter.serviceMonitor.tlsConfig.ca.secret.key=ca.crt"),
+		ginkgo.Entry("without one", ScrapeTLSConfig{PodIPs: true}),
+	)
 
 	ginkgo.It("passes no scrape settings without the ServiceMonitor", func() {
 		t := ginkgo.GinkgoT()
 		out := renderExporterChart(t, "", "--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls",
 			"--set", "exporter.serviceMonitor.tlsConfig.ca.configMap.name=dsx-exporter-ca",
 			"--set", "exporter.serviceMonitor.tlsConfig.ca.configMap.key=ca.crt")
-		Expect(exporterDeployment(t, out).Spec.Template.Spec.Volumes).To(HaveLen(2))
+		pod := exporterDeployment(t, out).Spec.Template.Spec
+		Expect(pod.Volumes).To(HaveLen(2))
+		Expect(pod.Containers[0].Env).NotTo(ContainElement(HaveField("Name", "POD_IPS")))
 		Expect(exporterConfigFile(t, out)).NotTo(ContainSubstring("scrape"))
 	})
 
@@ -462,7 +489,7 @@ var _ = ginkgo.Describe("chart exporter serving TLS", func() {
 		ginkgo.Entry("an empty ServiceMonitor CA Secret", "exporter.serviceMonitor.tlsConfig.ca.secret needs a name and a key",
 			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls", "--set", "exporter.serviceMonitor.enabled=true",
 			"--set-json", "exporter.serviceMonitor.tlsConfig.ca.secret={}"),
-		ginkgo.Entry("ServiceMonitor TLS without verification", "exporter.serviceMonitor.tlsConfig.insecureSkipVerify is not supported",
+		ginkgo.Entry("ServiceMonitor TLS without verification", "exporter.serviceMonitor.tlsConfig.insecureSkipVerify is not supported: the exporter reports ready only while Prometheus can verify its certificate. Remove insecureSkipVerify for HTTPS, or clear both existingSecret and tlsConfig for plain HTTP",
 			"--set", "exporter.metrics.delivery.prometheus.tls.existingSecret=dsx-exporter-tls", "--set", "exporter.serviceMonitor.enabled=true",
 			"--set", "exporter.serviceMonitor.tlsConfig.insecureSkipVerify=true"),
 		ginkgo.Entry("a ServiceMonitor CA without its key", "exporter.serviceMonitor.tlsConfig.ca.configMap needs a name and a key",

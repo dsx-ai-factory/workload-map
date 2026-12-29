@@ -5,6 +5,7 @@
 {{- $fipsMode := include "karta.fipsMode" . }}
 {{- $tlsSecret := include "karta.exporter.tlsSecret" . }}
 {{- $scrapeCA := include "karta.exporter.scrapeCA" . | default "{}" | fromJson }}
+{{- $scrapePodIPs := include "karta.exporter.scrapePodIPs" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -85,7 +86,7 @@ spec:
             - {{ printf "--pprof-bind-address=127.0.0.1:%v" (dig "tuning" "pprof" "port" 6060 .Values.exporter) | quote }}
             {{- end }}
           {{- $goMemLimit := include "karta.exporter.goMemoryLimit" . }}
-          {{- if or (ne $fipsMode "off") $goMemLimit }}
+          {{- if or (ne $fipsMode "off") $goMemLimit $scrapePodIPs }}
           env:
             {{- if ne $fipsMode "off" }}
             - name: GODEBUG
@@ -94,6 +95,13 @@ spec:
             {{- with $goMemLimit }}
             - name: GOMEMLIMIT
               value: {{ . | quote }}
+            {{- end }}
+            {{- if $scrapePodIPs }}
+            # Prometheus verifies the address it scrapes, so the exporter judges its certificate for these.
+            - name: POD_IPS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIPs
             {{- end }}
           {{- end }}
           resources:

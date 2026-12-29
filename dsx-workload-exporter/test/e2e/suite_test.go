@@ -138,7 +138,7 @@ func pollMetrics(shard string) map[string]*dto.MetricFamily {
 // flags to kubectl.
 func pollMetricsAt(path string, flags ...string) map[string]*dto.MetricFamily {
 	GinkgoHelper()
-	body, err := kubectl("", append(flags, "get", "--raw", path)...)
+	body, err := kubectl("", append(slices.Clone(flags), "get", "--raw", path)...)
 	if err != nil {
 		fmt.Fprintf(GinkgoWriter, "retrying metrics read: %v\n", err)
 		return nil

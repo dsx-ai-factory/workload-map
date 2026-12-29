@@ -194,6 +194,8 @@ func scrapeRound(uid string) haRound {
 			fs := pollMetricsAt(fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:8080/proxy/metrics", haExporterNamespace, name), "--request-timeout=2s")
 			leader := fs["dsx_exporter_leader"].GetMetric()
 			if len(leader) != 1 {
+				fmt.Fprintf(GinkgoWriter, "scrape round at %s: %s left out, metrics read: %t, %d dsx_exporter_leader samples\n",
+					round.at.Format(time.RFC3339Nano), name, fs != nil, len(leader))
 				return
 			}
 			scrapes[i] = &haScrape{
@@ -245,7 +247,7 @@ func expectHandover(disruption string, rounds []haRound) {
 	fmt.Fprintf(GinkgoWriter, "%s: %d rounds, longest time between rounds with a serving Pod %s, %d rounds with two\n",
 		disruption, len(rounds), longestGap.Round(time.Millisecond), overlaps)
 	Expect(longestGap).To(BeNumerically("<=", haPermittedGap), "%s: the Pod was not served for %s", disruption, longestGap)
-	Expect(lastServed).To(Equal(rounds[len(rounds)-1].at), "%s: no Pod serves the Pod at the end", disruption)
+	Expect(lastServed).To(BeTemporally("==", rounds[len(rounds)-1].at), "%s: no Pod serves the Pod at the end", disruption)
 }
 
 func isPodReady(pod corev1.Pod) bool {

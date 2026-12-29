@@ -476,7 +476,7 @@ The following values set the replicas and the election.
 | `replicas` | `1` | Sets the number of exporter Pods. A value above `1` requires `leaderElection.enabled`. |
 | `leaderElection.enabled` | `false` | Elects one Pod to serve the Pod and workload series. |
 | `leaderElection.leaseDuration` | `15s` | Sets how long a standby waits after the last renewal before it takes the Lease. Use whole seconds. |
-| `leaderElection.renewDeadline` | `10s` | Sets how long the holder tries to renew before it stops serving the series. It must be shorter than `leaseDuration` and longer than 1.2 times `retryPeriod`. |
+| `leaderElection.renewDeadline` | `10s` | Sets how long the holder serves the series after its last renewal of the Lease. It must be shorter than `leaseDuration` and longer than 1.2 times `retryPeriod`. |
 | `leaderElection.retryPeriod` | `2s` | Sets how often each Pod tries to take or renew the Lease. |
 
 The following values run two replicas with the default timings.
@@ -497,9 +497,10 @@ identity in the Lease. To keep one node failure from stopping both Pods, set
 
 Every replica watches the cluster and keeps its cache current. Readiness does
 not depend on the Lease. Both Pods can become ready, and rolling updates finish.
-A Pod campaigns for the Lease only after it first becomes ready. A Pod that is
-still starting does not take over from a Pod with a synchronized cache. A Pod
-that loses the Lease keeps its watches and campaigns again.
+A Pod campaigns for the Lease only after it is ready and has published the Pod
+and workload series for everything its watches delivered. A Pod that is still
+starting does not take over from a Pod with a complete cache. A Pod that loses
+the Lease keeps its watches and campaigns again.
 
 The following table lists what each Pod serves on `/metrics`.
 
@@ -518,9 +519,9 @@ own watches.
 ### Handover
 
 When the holder shuts down, for example during a rolling update, it stops
-serving the Pod and workload series and then releases the Lease. The first ready
-Pod to try next takes it. A standby tries every 1 to 2.2 times `retryPeriod`,
-and a Pod that has just become ready tries within a second. The new holder
+serving the Pod and workload series and then releases the Lease. The first Pod
+to try next takes it. A standby tries every 1 to 2.2 times `retryPeriod`, and a
+Pod that has just published its cache tries within a second. The new holder
 serves the series from its cache on the next scrape. During a rolling update,
 the new holder is often a Pod that the update has just started, and the series
 return after Prometheus discovers and first scrapes that Pod, a few seconds
@@ -530,16 +531,18 @@ When the holder stops without releasing the Lease, for example after a node
 failure, a standby takes the Lease on its first retry after `leaseDuration`
 expires. Until then, no Pod serves the series. When the holder's container
 restarts in the same Pod, for example after a crash, the new process has the
-same identity. It takes the Lease back after it becomes ready, without waiting
-for `leaseDuration`. A shorter `leaseDuration` shortens the gap after a node
+same identity. It takes the Lease back after it has published its cache,
+without waiting for `leaseDuration`. A shorter `leaseDuration` shortens the gap after a node
 failure. It also needs a shorter `renewDeadline`, and the holder then stops
 serving sooner when the API server is slow.
 
-When the holder cannot renew the Lease within `renewDeadline`, it stops serving
-the series. The deadline is shorter than `leaseDuration`, and the holder stops
-before another Pod can take the Lease. Leader election does not guarantee a
-single holder. A paused process or a slow clock can cause a short overlap, in
-which two Pods serve the same series.
+The holder serves the series for at most `renewDeadline` after it sent its last
+successful renewal, even while a later renewal or the release is still waiting
+for the API server. The deadline is shorter than `leaseDuration`, so the holder
+stops before another Pod can take the Lease. A holder process that was paused
+stops serving as soon as it resumes. Leader election does not guarantee a single
+holder. A clock that runs slow, or a virtual machine that was suspended, can
+cause a short overlap, in which two Pods serve the same series.
 
 The Pod and workload series carry the serving Pod's `pod` and `instance` target
 labels. After a handover, the new holder starts new series. Aggregations that
@@ -549,6 +552,11 @@ handover as a short gap.
 To alert when no Pod holds the Lease, or when more than one Pod does, use the
 `DSXExporterNoLeader` and `DSXExporterSeveralLeaders` rules in the
 [example alerts](https://github.com/dsx-ai-factory/workload-map/blob/main/dsx-workload-exporter/examples/grafana/alerting-rules.yaml).
+Both rules group by `cluster`, `namespace`, and `job`, so each cluster in one
+backend needs its own holder. `DSXExporterNoLeader` needs at least one exporter
+Pod that Prometheus scrapes. When no exporter Pod reports, for example after all
+of them are gone, the rule has no series to evaluate and does not fire. Alert on
+the exporter's scrape targets separately, for example on its `up` series.
 Without leader election, the exporter does not serve `dsx_exporter_leader`, and
 these rules do not fire.
 

@@ -2,7 +2,8 @@
 # Copyright (c) 2026 NVIDIA Corporation
 #
 # Leader election alerts: steady state, a handover gap, a crash past the
-# alert duration, an overlap, two releases, and an exporter without election.
+# alert duration, an overlap, two releases, two clusters in one backend, and an
+# exporter without election.
 
 rule_files:
   - ../alerting-rules.yaml
@@ -76,6 +77,39 @@ tests:
         eval_time: 2m
       - alertname: DSXExporterSeveralLeaders
         eval_time: 2m
+
+  - name: each cluster in one backend has its own holder
+    interval: 15s
+    input_series:
+      - series: 'dsx_exporter_leader{cluster="cluster-a",namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+      - series: 'dsx_exporter_leader{cluster="cluster-b",namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+    alert_rule_test:
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+      - alertname: DSXExporterSeveralLeaders
+        eval_time: 2m
+
+  - name: a cluster without a holder alerts while another cluster has one
+    interval: 15s
+    input_series:
+      - series: 'dsx_exporter_leader{cluster="cluster-a",namespace="karta",job="dsx-workload-exporter",pod="exporter-a"}'
+        values: '1x12'
+      - series: 'dsx_exporter_leader{cluster="cluster-b",namespace="karta",job="dsx-workload-exporter",pod="exporter-b"}'
+        values: '0x12'
+    alert_rule_test:
+      - alertname: DSXExporterNoLeader
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cluster: cluster-b
+              namespace: karta
+              job: dsx-workload-exporter
+            exp_annotations:
+              summary: No DSX exporter Pod holds the Lease
+              description: 'No Pod of dsx-workload-exporter in karta serves the Pod and workload series.'
 
   - name: an exporter without leader election does not alert
     interval: 15s

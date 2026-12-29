@@ -16,9 +16,10 @@ groups:
           description: 'Target {{ $labels.instance }} reports {{ $labels.reason }} for scope {{ $labels.scope }}.'
       # With leader election, one exporter Pod reports dsx_exporter_leader 1.
       # A handover leaves no holder for a few seconds, or up to leaseDuration
-      # after a crash. Without leader election, the series is absent.
+      # after a crash. Without leader election, the series is absent. Each
+      # cluster has its own holder, so both rules keep the cluster label.
       - alert: DSXExporterNoLeader
-        expr: max by (namespace, job) (dsx_exporter_leader) == 0
+        expr: max by (cluster, namespace, job) (dsx_exporter_leader) == 0
         for: 1m
         labels:
           severity: warning
@@ -26,7 +27,7 @@ groups:
           summary: No DSX exporter Pod holds the Lease
           description: 'No Pod of {{ $labels.job }} in {{ $labels.namespace }} serves the Pod and workload series.'
       - alert: DSXExporterSeveralLeaders
-        expr: sum by (namespace, job) (dsx_exporter_leader) > 1
+        expr: sum by (cluster, namespace, job) (dsx_exporter_leader) > 1
         for: 1m
         labels:
           severity: warning

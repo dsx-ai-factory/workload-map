@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation -->
 
-# Local evaluation results: add-workload-type
+# Local evaluation results: workload-map-add-workload-type
 
 These are local development measurements of the skill in
-`skills/add-workload-type/`, not the publication benchmark. NVSkills CI
+`skills/workload-map-add-workload-type/`, not the publication benchmark. NVSkills CI
 generates the authoritative `BENCHMARK.md`, skill card, and signature from the
 skill's `evals/evals.json`; its `evals/EVAL.md` describes that suite.
 

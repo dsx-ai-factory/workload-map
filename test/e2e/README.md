@@ -41,4 +41,4 @@ make verify-recordings   # fail if any recorded fixture ended with succeeded: fa
 
 Catalog Definitions in CONTRIBUTING.md lists what a new flow needs. The conventions
 (Fixture, AddState order, Optional steps, predicates, actions, testdata) are in step 8 of
-skills/add-workload-type/SKILL.md, and the engine is described in recorder/README.md.
+skills/workload-map-add-workload-type/SKILL.md, and the engine is described in recorder/README.md.

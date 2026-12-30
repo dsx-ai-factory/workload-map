@@ -99,6 +99,15 @@ does not stop traversal. Missing owners below the boundary still fail.
 `requiredWatchKinds` uses the same format and adds watched kinds, including types
 that have no selected definition or Pods yet.
 
+Each entry in either list is `group/version/Kind`, or `version/Kind` for core
+types. The group must be a DNS-1123 subdomain and the version a DNS-1035 label.
+The kind must be a valid Kubernetes kind, as for a CRD kind: letters, digits, and
+inner hyphens, starting with a letter. Startup stops on
+the first malformed entry with an error that names the setting and the entry's
+position in the list, such as `selection.requiredWatchKinds[2]: invalid kind
+"apps/v1/Deployment!"`. Surrounding whitespace is trimmed and repeated entries
+are dropped.
+
 ### Root Label Filters
 
 Use one `rootSelectors` list for global and kind-specific filters. An entry

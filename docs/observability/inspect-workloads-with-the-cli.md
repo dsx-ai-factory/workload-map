@@ -14,6 +14,7 @@ The `kli` CLI shows which workloads run in a cluster and how each one is structu
 | `kli describe` | Shows one workload as a tree of components with its pods, phase, and requested resources. |
 | `kli definitions` | Lists the definitions that `kli` understands, and exports them. |
 | `kli validate` | Checks a definition file before you apply it. |
+| `kli config view` | Shows each setting of `kli`, its value, and where the value comes from. |
 
 ## Prerequisites
 
@@ -23,7 +24,7 @@ The `kli` CLI shows which workloads run in a cluster and how each one is structu
 The `kli definitions` and `kli validate` commands, and `kli describe -f`, do not need a cluster. Without a reachable cluster, they use the built-in catalog only.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` is available in CLI builds after v0.4.1.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` and the `kli config view` command are available in CLI builds after v0.4.1.
 </Note>
 
 ## Connect to a Cluster
@@ -201,6 +202,20 @@ output: json
 3. `$HOME/.karta/config.yaml`. This file is optional.
 
 The config file accepts the `output` key and the `catalog-experimental-definitions` key. If the file has any other key, `kli` stops with an error. The `-o` option overrides `KARTA_OUTPUT`, and `KARTA_OUTPUT` overrides the config file. A command that does not support the configured format uses the table format instead.
+
+If the output is not in the format that you expect, run `kli config view`. It shows the value that applies and where that value comes from, without a cluster:
+
+```bash
+kli config view
+```
+
+```text
+KEY                               VALUE  SOURCE
+output                            json   environment: KARTA_OUTPUT
+catalog-experimental-definitions  false  default
+```
+
+For the possible sources, refer to [`kli config view`](../reference/cli-command-reference.md#kli-config-view).
 
 ## Use kli in Scripts
 

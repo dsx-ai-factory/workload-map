@@ -72,6 +72,7 @@ func NewRootCommand() *cobra.Command {
 	cmd.AddCommand(newDescribeCommand())
 	cmd.AddCommand(newDefinitionsCommand(kubeFlags))
 	cmd.AddCommand(newValidateCommand())
+	cmd.AddCommand(newConfigCommand())
 
 	cmd.InitDefaultCompletionCmd()
 	for _, sub := range cmd.Commands() {

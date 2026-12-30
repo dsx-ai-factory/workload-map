@@ -101,4 +101,4 @@ go run ./hack/karta-verify \
 The manifest declares `replicas: 3` and `size: 4`. The `group` component reports
 4 while its sibling `leader` reports 3, which is the sibling-consistency failure
 described in the scale section of
-`skills/add-workload-type/references/technical-guide.md`.
+`skills/workload-map-add-workload-type/references/technical-guide.md`.

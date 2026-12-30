@@ -7,6 +7,7 @@
 {{- fail "exporter.kartaDefinitionSource.cluster.enabled must be true or false" }}
 {{- end }}
 {{- $exporter := .Values.exporter }}
+{{- $electing := include "karta.exporter.electing" . }}
 {{- range $name := list "selection" "metrics" "tuning" }}
   {{- if not (kindIs "map" (index $exporter $name)) }}
     {{- fail (printf "exporter.%s must be a map" $name) }}
@@ -34,4 +35,13 @@ data:
       {{- toYaml $exporter.metrics | nindent 6 }}
     tuning:
       {{- omit $exporter.tuning "goMemoryLimit" "pprof" | toYaml | nindent 6 }}
+    {{- if $electing }}
+    leaderElection:
+      enabled: true
+      leaseName: {{ include "karta.exporter.fullname" . }}
+      leaseNamespace: {{ .Release.Namespace }}
+      {{- with omit $exporter.leaderElection "enabled" }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+    {{- end }}
 {{- end }}

@@ -12,6 +12,7 @@ import (
 	kubediscovery "k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
+	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
@@ -24,6 +25,7 @@ import (
 	inventory "github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/kartadefinitioninventory"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/labelevaluator"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/labelresolver"
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/leader"
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/store"
 )
 
@@ -38,6 +40,14 @@ func New(cfg config.Config, kubeConfig *rest.Config) (app.Components, error) {
 	timeout, err := time.ParseDuration(cfg.Tuning.APIClient.RequestTimeout)
 	if err != nil {
 		return app.Components{}, fmt.Errorf("tuning.apiClient.requestTimeout: %w", err)
+	}
+	var elector app.Elector
+	if cfg.LeaderElection.Enabled {
+		// Its own client, so Lease renewals never wait behind list and watch
+		// requests for the shared rate limiter.
+		if elector, err = newElector(cfg.LeaderElection, rest.CopyConfig(kubeConfig)); err != nil {
+			return app.Components{}, err
+		}
 	}
 	kubeConfig = rest.CopyConfig(kubeConfig)
 	if kubeConfig.WarningHandler == nil && kubeConfig.WarningHandlerWithContext == nil {
@@ -107,5 +117,31 @@ func New(cfg config.Config, kubeConfig *rest.Config) (app.Components, error) {
 	if err != nil {
 		return app.Components{}, err
 	}
-	return app.Components{Runtime: runtime, Store: publications, Definitions: definitions, ExcludeStatuses: cfg.Metrics.ExcludeStatuses}, nil
+	return app.Components{Runtime: runtime, Store: publications, Definitions: definitions, ExcludeStatuses: cfg.Metrics.ExcludeStatuses, Elector: elector}, nil
+}
+
+// newElector campaigns as the Pod named by POD_NAME, or the host name.
+func newElector(election config.LeaderElectionConfig, kubeConfig *rest.Config) (*leader.Elector, error) {
+	lease, renew, retry, err := election.Timings()
+	if err != nil {
+		return nil, err
+	}
+	identity := os.Getenv("POD_NAME")
+	if identity == "" {
+		if identity, err = os.Hostname(); err != nil {
+			return nil, fmt.Errorf("leader election identity: %w", err)
+		}
+	}
+	client, err := coordinationv1.NewForConfig(kubeConfig)
+	if err != nil {
+		return nil, err
+	}
+	return leader.New(leader.Config{
+		LeaseName:      election.LeaseName,
+		LeaseNamespace: election.LeaseNamespace,
+		Identity:       identity,
+		LeaseDuration:  lease,
+		RenewDeadline:  renew,
+		RetryPeriod:    retry,
+	}, client)
 }

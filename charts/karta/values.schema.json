@@ -50,6 +50,17 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {},
+        "replicas": {},
+        "leaderElection": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {},
+            "leaseDuration": {},
+            "renewDeadline": {},
+            "retryPeriod": {}
+          }
+        },
         "selection": {},
         "kartaDefinitionSource": {},
         "metrics": {},

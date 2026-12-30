@@ -40,9 +40,10 @@ type failingListener struct {
 }
 
 type httpTestRuntime struct {
-	ready   atomic.Bool
-	started chan struct{}
-	stopped chan struct{}
+	ready    atomic.Bool
+	caughtUp atomic.Bool
+	started  chan struct{}
+	stopped  chan struct{}
 }
 
 type httpApplication struct {
@@ -530,6 +531,8 @@ func (f runtimeFunc) Run(ctx context.Context) error { return f(ctx) }
 
 func (runtimeFunc) Ready() bool { return false }
 
+func (runtimeFunc) IsCaughtUp() bool { return false }
+
 func (l failingListener) Accept() (net.Conn, error) { return nil, l.err }
 
 func lifecycleApplication(t *testing.T, runtime controller.Runner) *Application {
@@ -567,6 +570,8 @@ func (r *httpTestRuntime) Run(ctx context.Context) error {
 
 func (r *httpTestRuntime) Ready() bool { return r.ready.Load() }
 
+func (r *httpTestRuntime) IsCaughtUp() bool { return r.caughtUp.Load() }
+
 func (w *blockedResponseWriter) Write(data []byte) (int, error) {
 	w.once.Do(func() {
 		close(w.entered)
@@ -583,8 +588,15 @@ func (s *blockedCaptureStore) Capture() store.CapturedView {
 
 func startHTTPApplication(t testing.TB, publications store.PublicationStore, wrapHandler func(http.Handler) http.Handler, excludeStatuses ...v1alpha1.ResourceStatus) *httpApplication {
 	t.Helper()
+	return startHTTPComponents(t, Components{Store: publications, ExcludeStatuses: excludeStatuses}, wrapHandler)
+}
+
+// startHTTPComponents serves components with a test runtime and definitions.
+func startHTTPComponents(t testing.TB, components Components, wrapHandler func(http.Handler) http.Handler) *httpApplication {
+	t.Helper()
 	runtime := &httpTestRuntime{started: make(chan struct{}), stopped: make(chan struct{})}
-	application, err := New(Components{Runtime: runtime, Store: publications, Definitions: definitionRunner{}, ExcludeStatuses: excludeStatuses})
+	components.Runtime, components.Definitions = runtime, definitionRunner{}
+	application, err := New(components)
 	if err != nil {
 		t.Fatal(err)
 	}

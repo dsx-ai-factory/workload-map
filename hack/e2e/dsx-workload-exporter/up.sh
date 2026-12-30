@@ -35,3 +35,16 @@ for shard in a b; do
     "$ROOT/hack/e2e/dsx-workload-exporter/values.yaml" \
     --set "exporter.selection.namespaceSelector.matchLabels.exporter-e2e-shard=$shard"
 done
+# Two replicas with leader election. Short timings keep the handovers quick.
+# The shards and both operators leave less than the chart's 512Mi free for
+# each of the two Pods and the rolling update's surge Pod.
+bash "$ROOT/hack/e2e/dsx-workload-exporter/install.sh" \
+  exporter-e2e-ha exporter-e2e-ha \
+  "$ROOT/hack/e2e/dsx-workload-exporter/values.yaml" \
+  --set "exporter.selection.namespaceSelector.matchLabels.exporter-e2e-shard=ha" \
+  --set exporter.resources.requests.memory=128Mi \
+  --set exporter.replicas=2 \
+  --set exporter.leaderElection.enabled=true \
+  --set exporter.leaderElection.leaseDuration=3s \
+  --set exporter.leaderElection.renewDeadline=2s \
+  --set exporter.leaderElection.retryPeriod=500ms

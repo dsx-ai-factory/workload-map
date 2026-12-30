@@ -16,6 +16,8 @@ collect() {
     kubectl --request-timeout=10s -n "exporter-e2e-$shard" logs deploy/dsx-workload-exporter --all-containers \
       >"$ARTIFACTS/exporter-$shard.log" 2>&1 || true
   done
+  kubectl --request-timeout=10s -n exporter-e2e-ha logs -l app.kubernetes.io/name=dsx-workload-exporter \
+    --all-containers --prefix --tail=-1 >"$ARTIFACTS/exporter-ha.log" 2>&1 || true
   kubectl --request-timeout=10s get events -A --sort-by=.lastTimestamp >"$ARTIFACTS/events.txt" 2>&1 || true
   if (( rc != 0 )); then
     kubectl --request-timeout=10s get pods,deployments,statefulsets,jobs,jobsets,leaderworkersets -A -o yaml >"$ARTIFACTS/workloads.yaml" 2>&1 || true
@@ -23,6 +25,11 @@ collect() {
     for shard in a b; do
       kubectl --request-timeout=10s get --raw "/api/v1/namespaces/exporter-e2e-$shard/services/dsx-workload-exporter:8080/proxy/metrics" \
         >"$ARTIFACTS/metrics-$shard.txt" 2>&1 || true
+    done
+    kubectl --request-timeout=10s -n exporter-e2e-ha get lease dsx-workload-exporter -o yaml >"$ARTIFACTS/lease-ha.txt" 2>&1 || true
+    for pod in $(kubectl --request-timeout=10s -n exporter-e2e-ha get pods -l app.kubernetes.io/name=dsx-workload-exporter -o name 2>/dev/null); do
+      kubectl --request-timeout=10s get --raw "/api/v1/namespaces/exporter-e2e-ha/pods/${pod#pod/}:8080/proxy/metrics" \
+        >"$ARTIFACTS/metrics-ha-${pod#pod/}.txt" 2>&1 || true
     done
   fi
   return "$rc"

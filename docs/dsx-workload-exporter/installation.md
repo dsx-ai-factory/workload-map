@@ -58,6 +58,8 @@ curl -fsS http://127.0.0.1:8080/metrics | grep '^dsx_'
 Readiness returns HTTP 200 with an empty body when the definition inventory and
 required watches are healthy. Inspect `dsx_exporter_observation_valid` for
 collection and workload errors. A successful scrape alone does not establish valid observations.
+With leader election, the port forward reaches one Pod. A standby Pod lists only
+`dsx_exporter_observation_valid` and `dsx_exporter_leader 0`.
 Refer to the [metric reference](https://github.com/dsx-ai-factory/workload-map/blob/main/docs/keps/0001-metrics-exporter/README.md#metrics).
 
 ## Configure
@@ -65,7 +67,8 @@ Refer to the [metric reference](https://github.com/dsx-ai-factory/workload-map/b
 The [configuration reference](configuration.md#helm-values) covers namespace
 selection, definition sources, labels, worker counts, resources and permissions.
 To let an existing Prometheus Operator discover the exporter, follow
-[Prometheus integration](configuration.md#prometheus-operator).
+[Prometheus integration](configuration.md#prometheus-operator). To run more than
+one replica, refer to [High Availability](configuration.md#high-availability).
 
 For a catalog-only installation without the Karta CRD, add these flags to the
 install command:

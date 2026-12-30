@@ -35,6 +35,8 @@ type controllerState struct {
 	podQueue       workqueue.TypedRateLimitingInterface[objectJobKey]
 	workloadQueue  workqueue.TypedRateLimitingInterface[workloadJobKey]
 	watchSyncQueue workqueue.TypedRateLimitingInterface[string]
+	// work counts the Pod and workload work that is queued or in progress.
+	work *workTracker
 
 	watches       map[watchKey]*resourceWatch
 	replacements  map[watchKey]*resourceWatch
@@ -96,6 +98,7 @@ type rootState struct {
 func newControllerState(objects *objectCache) *controllerState {
 	return &controllerState{
 		objectCache:            objects,
+		work:                   &workTracker{},
 		watches:                map[watchKey]*resourceWatch{},
 		replacements:           map[watchKey]*resourceWatch{},
 		watchFailures:          map[discovery.WatchRequest]error{},
@@ -139,6 +142,17 @@ func (r *controllerState) unregisterPod(key objectJobKey) {
 	}
 	delete(r.podRoots, key.UID)
 	r.deps.Publications.RemovePod(key.UID)
+}
+
+// lockForEvents write-locks stateMu for a watch event or a source sync. The
+// work queued under it is traffic, which no startup barrier waits for.
+func (r *controllerState) lockForEvents() (unlock func()) {
+	r.stateMu.Lock()
+	r.work.setQueueingTraffic(true)
+	return func() {
+		r.work.setQueueingTraffic(false)
+		r.stateMu.Unlock()
+	}
 }
 
 func (r *controllerState) failPod(key objectJobKey, path []discovery.ObjectRef, cause error, root ...discovery.ObjectRef) error {

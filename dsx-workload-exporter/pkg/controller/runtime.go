@@ -29,6 +29,11 @@ import (
 type Runner interface {
 	Run(context.Context) error
 	Ready() bool
+	// IsCaughtUp reports whether the runtime is ready and has published its
+	// startup work: the work queued when it became ready, the work queued while
+	// it finished that, and the work these queue in turn. Later watch events
+	// do not hold it back. Once true, it stays true.
+	IsCaughtUp() bool
 }
 type Dependencies struct {
 	Discovery    discovery.Discoverer
@@ -124,8 +129,8 @@ func New(config Config, deps Dependencies, reader *Reader) (*Runtime, error) {
 	r.config = config
 	r.deps = deps
 	r.reader = reader
-	r.podQueue = newQueue[objectJobKey]("exporter-pods")
-	r.workloadQueue = newQueue[workloadJobKey]("exporter-workloads")
+	r.podQueue = newTrackedQueue(newQueue[objectJobKey]("exporter-pods"), r.work)
+	r.workloadQueue = newTrackedQueue(newQueue[workloadJobKey]("exporter-workloads"), r.work)
 	r.watchSyncQueue = newQueue[string]("exporter-sources")
 	if config.NamespaceSelector == nil {
 		r.scopes[""] = true
@@ -210,6 +215,12 @@ func (r *Runtime) Ready() bool {
 	return r.state.ready()
 }
 
+// IsCaughtUp reports whether, at some moment after the runtime was ready, no Pod
+// or workload work was queued or in progress.
+func (r *Runtime) IsCaughtUp() bool {
+	return r.state.work.isCaughtUp(r.state.ready())
+}
+
 func (r *controllerState) ready() bool {
 	r.stateMu.RLock()
 	defer r.stateMu.RUnlock()
@@ -269,13 +280,24 @@ func selector(value *metav1.LabelSelector) (labels.Selector, error) {
 	}
 	return metav1.LabelSelectorAsSelector(value)
 }
+
+// runWorker retries failed attempts. An attempt that found its inputs changed
+// while it ran returns ErrStale, and one that needs a watch that has not
+// listed yet returns ErrPending. Neither published its final result, so a
+// tracked queue keeps the item outstanding until a retry does. Other failures
+// are not counted, so one that lasts cannot keep the runtime from catching up.
 func runWorker[T comparable](ctx context.Context, queue workqueue.TypedRateLimitingInterface[T], reconcile func(context.Context, T) error) {
+	tracked, isTracked := queue.(*trackedQueue[T])
 	for {
 		key, shutdown := queue.Get()
 		if shutdown {
 			return
 		}
 		if err := reconcile(ctx, key); err != nil && ctx.Err() == nil {
+			isSettling := errors.Is(err, discovery.ErrStale) || errors.Is(err, discovery.ErrPending)
+			if isTracked && isSettling {
+				tracked.keepOutstanding(key)
+			}
 			queue.AddRateLimited(key)
 		} else {
 			queue.Forget(key)

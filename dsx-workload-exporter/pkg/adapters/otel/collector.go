@@ -27,6 +27,10 @@ type collector struct {
 	workloadStatus   gauge
 	workloadCreated  gauge
 	observationValid gauge
+	// leading reports whether this replica serves workload metrics. Nil
+	// serves them always, and the leader gauge is not registered.
+	leading func() bool
+	leader  gauge
 }
 
 type gauge struct {
@@ -49,6 +53,14 @@ type discoveryFailure struct {
 
 // Register registers the KEP gauges. Unregister before shutting down the provider.
 func Register(meter metric.Meter, s store.Capturer, excludeStatuses []v1alpha1.ResourceStatus) (metric.Registration, error) {
+	return RegisterLeading(meter, s, excludeStatuses, nil)
+}
+
+// RegisterLeading is Register for a replica that serves workload metrics only
+// while leading reports true, as the holder of a leader election Lease does.
+// Every replica serves dsx_exporter_observation_valid from its own cache, and
+// dsx_exporter_leader says whether it leads. A nil leading is Register.
+func RegisterLeading(meter metric.Meter, s store.Capturer, excludeStatuses []v1alpha1.ResourceStatus, leading func() bool) (metric.Registration, error) {
 	workloadIdentityLabels := []string{LabelNamespace, LabelWorkload, LabelWorkloadGroup, LabelWorkloadVersion, LabelWorkloadKind, LabelWorkloadUID}
 	c := &collector{
 		store: s,
@@ -77,6 +89,14 @@ func Register(meter metric.Meter, s store.Capturer, excludeStatuses []v1alpha1.R
 		},
 	}
 	gauges := []*gauge{&c.podInfo, &c.workloadStatus, &c.workloadCreated, &c.observationValid}
+	if leading != nil {
+		c.leading = leading
+		c.leader = gauge{
+			name:        MetricExporterLeader,
+			description: "1 on the replica that holds the leader election Lease and serves workload metrics, 0 on a standby.",
+		}
+		gauges = append(gauges, &c.leader)
+	}
 	instruments := make([]metric.Observable, 0, len(gauges))
 	for _, g := range gauges {
 		instrument, err := meter.Float64ObservableGauge(g.name, metric.WithDescription(g.description))
@@ -94,6 +114,15 @@ func (c *collector) collect(ctx context.Context, observer metric.Observer) error
 		return err
 	}
 	view := c.store.Capture()
+	// One answer for the whole collection, so a scrape never mixes the two.
+	leading := c.leading == nil || c.leading()
+	if c.leading != nil {
+		value := 0.0
+		if leading {
+			value = 1
+		}
+		c.leader.observe(observer, value, nil)
+	}
 	for key, health := range view.Sources {
 		valid, reason := view.Valid([]store.SourceKey{key}, "")
 		value := 0.0
@@ -131,7 +160,7 @@ func (c *collector) collect(ctx context.Context, observer metric.Observer) error
 				failures[ref.UID] = previous
 			}
 		}
-		if !result.HasValue {
+		if !result.HasValue || !leading {
 			continue
 		}
 		values := []string{pod.Namespace, ref.Name, ref.GVK.Group, ref.GVK.Version, ref.GVK.Kind, string(ref.UID), string(pod.OwnerResolution), pod.Name, string(pod.UID), pod.Component, pod.Instance, pod.Group, strconv.FormatBool(valid)}
@@ -156,7 +185,7 @@ func (c *collector) collect(ctx context.Context, observer metric.Observer) error
 		if previous.reason != "" || reason != "" {
 			failures[workload.UID] = workloadFailure{ref: ref, reason: failureReason(previous.reason, reason)}
 		}
-		if !result.HasValue {
+		if !result.HasValue || !leading {
 			continue
 		}
 		if creationValid && workload.CreatedTimestamp > 0 {

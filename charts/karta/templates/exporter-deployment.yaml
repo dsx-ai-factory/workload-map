@@ -3,6 +3,7 @@
 
 {{- if and .Values.exporter .Values.exporter.enabled }}
 {{- $fipsMode := include "karta.fipsMode" . }}
+{{- $electing := include "karta.exporter.electing" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -11,7 +12,7 @@ metadata:
   labels:
     {{- include "karta.exporter.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ int .Values.exporter.replicas }}
   selector:
     matchLabels:
       {{- include "karta.exporter.selectorLabels" . | nindent 6 }}
@@ -77,8 +78,15 @@ spec:
             - {{ printf "--pprof-bind-address=127.0.0.1:%v" (dig "tuning" "pprof" "port" 6060 .Values.exporter) | quote }}
             {{- end }}
           {{- $goMemLimit := include "karta.exporter.goMemoryLimit" . }}
-          {{- if or (ne $fipsMode "off") $goMemLimit }}
+          {{- if or (ne $fipsMode "off") $goMemLimit $electing }}
           env:
+            {{- if $electing }}
+            # Names this Pod in the Lease.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
             {{- if ne $fipsMode "off" }}
             - name: GODEBUG
               value: "fips140={{ $fipsMode }}"

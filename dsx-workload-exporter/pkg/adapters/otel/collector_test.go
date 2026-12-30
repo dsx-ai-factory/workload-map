@@ -92,6 +92,13 @@ func (c *countingCapturer) Capture() store.CapturedView {
 
 func collectorFixture(t testing.TB, excludeStatuses ...v1alpha1.ResourceStatus) (store.PublicationStore, *store.WorkloadResult, *store.PodResult, func() string) {
 	t.Helper()
+	return leadingFixture(t, nil, excludeStatuses...)
+}
+
+// leadingFixture is collectorFixture for a replica that serves workload metrics
+// only while leading reports true.
+func leadingFixture(t testing.TB, leading func() bool, excludeStatuses ...v1alpha1.ResourceStatus) (store.PublicationStore, *store.WorkloadResult, *store.PodResult, func() string) {
+	t.Helper()
 	g := NewWithT(t)
 	s := store.New()
 	root := store.ObjectRef{UID: "root", Namespace: "ns", Name: "job", GVK: schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"}}
@@ -116,7 +123,7 @@ func collectorFixture(t testing.TB, excludeStatuses ...v1alpha1.ResourceStatus) 
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithCardinalityLimit(0))
 	t.Cleanup(func() { g.Expect(provider.Shutdown(context.Background())).To(Succeed()) })
 	source := &countingCapturer{Capturer: s}
-	registration, err := Register(provider.Meter("test"), source, excludeStatuses)
+	registration, err := RegisterLeading(provider.Meter("test"), source, excludeStatuses, leading)
 	g.Expect(err).NotTo(HaveOccurred())
 	t.Cleanup(func() { g.Expect(registration.Unregister()).To(Succeed()) })
 	handler := promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
@@ -158,6 +165,38 @@ func TestFourMetricFamiliesAndDensePhases(t *testing.T) {
 			g.Expect(line).To(HaveSuffix(expected))
 		}
 	}
+}
+
+func TestStandbyServesOnlyItsOwnObservationValidity(t *testing.T) {
+	g := NewWithT(t)
+	var leading atomic.Bool
+	s, workload, _, scrape := leadingFixture(t, leading.Load)
+	// Only the workload's status fails, so only the workload rows report it.
+	workload.StatusError = store.ReasonEvaluationFailed
+	s.UpsertWorkload(workload)
+
+	standby := scrape()
+	for _, name := range []string{MetricPodWorkloadInfo, MetricWorkloadStatus, MetricWorkloadCreatedTimestamp} {
+		g.Expect(standby).NotTo(ContainSubstring(name+"{"), "a standby serves no workload metrics")
+	}
+	g.Expect(standby).To(ContainSubstring(`scope="workload"`), "a standby still reports its own failures")
+	g.Expect(standby).To(ContainSubstring(`reason="` + store.ReasonEvaluationFailed + `"`))
+	g.Expect(standby).To(ContainSubstring(MetricExporterLeader + " 0\n"))
+
+	leading.Store(true)
+	leader := scrape()
+	for _, name := range []string{MetricPodWorkloadInfo, MetricWorkloadStatus, MetricExporterObservationValid} {
+		g.Expect(leader).To(ContainSubstring(name+"{"), "the Lease holder serves workload metrics from its cache")
+	}
+	g.Expect(leader).To(ContainSubstring(MetricExporterLeader + " 1\n"))
+}
+
+func TestWithoutElectionThereIsNoLeaderGauge(t *testing.T) {
+	g := NewWithT(t)
+	_, _, _, scrape := collectorFixture(t)
+	output := scrape()
+	g.Expect(output).To(ContainSubstring(MetricPodWorkloadInfo + "{"))
+	g.Expect(output).NotTo(ContainSubstring(MetricExporterLeader))
 }
 
 func TestExcludedStatusPhases(t *testing.T) {

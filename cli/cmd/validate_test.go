@@ -212,8 +212,25 @@ metadata:
 			Entry("an explicit null", "", "---\nnull\n"),
 			Entry("a tilde null", "", "---\n~\n"),
 			Entry("a tagged null", "", "--- !!null\n"),
+			Entry("a bare tag", "", "--- !\n"),
+			Entry("a bare tag on its own line", "", "---\n!\n"),
 			Entry("an explicit null first", "null\n---\n", ""),
+			Entry("an anchor without a value first", "--- &empty\n---\n", ""),
 			Entry("CRLF line endings", "", "---\r\nkind: Karta\r\n"),
+		)
+
+		DescribeTable("checks a leading bare tag as the definition",
+			func(before string) {
+				validateBoth(before+readCatalog(pytorchCatalog), func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(exitStatus(err)).To(Equal(ExitUsage))
+					Expect(err).To(MatchError(ContainSubstring("cannot unmarshal string")))
+					Expect(stdout).To(BeEmpty())
+				})
+			},
+			Entry("on the separator line", "--- !\n---\n"),
+			Entry("on its own line", "---\n!\n---\n"),
+			Entry("after a byte order mark", "\ufeff--- !\n---\n"),
 		)
 
 		DescribeTable("ignores documents without content",
@@ -247,6 +264,26 @@ metadata:
 				Expect(exitStatus(err)).To(Equal(ExitError))
 				Expect(err).To(MatchError(ContainSubstring("2 finding(s)")))
 				Expect(stdout).To(HavePrefix("INVALID: "))
+			})
+		})
+
+		It("reports a syntax error in the leading comments of a definition after an empty document", func() {
+			validateBoth("---\n---\n# comment\n\t# tab\n"+readCatalog(pytorchCatalog), func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("line 4: found character that cannot start any token")))
+				Expect(stdout).To(BeEmpty())
+			})
+		})
+
+		It("keeps the directives of a definition after an empty document", func() {
+			content := "---\n...\n%TAG !yaml! tag:yaml.org,2002:\n---\n" +
+				strings.Replace(readCatalog(pytorchCatalog), "kind: Karta\n", "kind: !yaml!str Karta\n", 1)
+
+			validateBoth(content, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stdout).To(HavePrefix("OK: "))
 			})
 		})
 

@@ -113,7 +113,8 @@ func readDefinition(cmd *cobra.Command, path string) (string, []byte, error) {
 
 // blankLeadingEmptyDocuments blanks out the documents without content that come before
 // the first one with content, since the strict parse reads only the first document.
-// Keeping their line breaks keeps the line numbers in parse errors.
+// Keeping their line breaks keeps the line numbers in parse errors. The comments and
+// directives of the document with content stay, so the strict parse still checks them.
 func blankLeadingEmptyDocuments(data []byte) ([]byte, error) {
 	// Lines cannot be found by byte in UTF-16, which YAML also allows.
 	if !utf8.Valid(data) {
@@ -131,16 +132,15 @@ func blankLeadingEmptyDocuments(data []byte) ([]byte, error) {
 			return nil, err
 		case err != nil:
 			return data, nil // The strict parse reports it.
-		case isEmptyDocument(&document):
+		case isEmptyDocument(data, &document):
 			continue
 		case !skipped:
 			return data, nil
 		}
 
-		linesBefore := document.Content[0].Line - 1
-		breaks := yamlLineBreak.FindAllIndex(data, linesBefore)
-		contentStart := breaks[len(breaks)-1][1]
-		return append(bytes.Repeat([]byte("\n"), linesBefore), data[contentStart:]...), nil
+		// A document starts at its first directive, or at its separator without one.
+		blank := bytes.Repeat([]byte("\n"), document.Line-1)
+		return append(blank, data[lineStart(data, document.Line):]...), nil
 	}
 }
 
@@ -163,7 +163,7 @@ func requireSingleDocument(data []byte) error {
 			return errMultipleDocuments
 		}
 
-		if isEmptyDocument(&document) {
+		if isEmptyDocument(data, &document) {
 			continue
 		}
 		if found {
@@ -173,8 +173,30 @@ func requireSingleDocument(data []byte) error {
 	}
 }
 
-// isEmptyDocument reports whether a document has no content. An explicit null is content.
-func isEmptyDocument(document *yamlv3.Node) bool {
+// isEmptyDocument reports whether a document has no content. An explicit null is content,
+// and so is a tag or an anchor without a value.
+func isEmptyDocument(data []byte, document *yamlv3.Node) bool {
 	content := document.Content[0]
-	return content.Tag == "!!null" && content.Value == "" && content.Style&yamlv3.TaggedStyle == 0
+	return content.Tag == "!!null" && content.Value == "" && content.Anchor == "" &&
+		content.Style&yamlv3.TaggedStyle == 0 && !isBareTag(data, content)
+}
+
+// isBareTag reports whether a node without a value was written as "!". The parser drops
+// that tag, so only the input tells it apart from no content at all.
+func isBareTag(data []byte, node *yamlv3.Node) bool {
+	line := bytes.TrimPrefix(data[lineStart(data, node.Line):], []byte("\ufeff"))
+	for range node.Column - 1 {
+		_, size := utf8.DecodeRune(line)
+		line = line[size:]
+	}
+	return bytes.HasPrefix(line, []byte("!"))
+}
+
+// lineStart returns the offset at which a line starts, counting lines from 1.
+func lineStart(data []byte, line int) int {
+	breaks := yamlLineBreak.FindAllIndex(data, line-1)
+	if len(breaks) == 0 {
+		return 0
+	}
+	return breaks[len(breaks)-1][1]
 }

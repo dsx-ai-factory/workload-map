@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+version: 2
+rules:
+  - id: TP4
+    path: SKILL.md
+    reason: >-
+      Reviewed false positives. Every TP4 finding compares a single command
+      example from a reference file (karta-verify, the kli install, a
+      read-only kubectl get, a yq query) against the whole skill
+      description, which already names these actions. Rewriting the
+      description to list every action did not change the finding count.
+      All other rules stay active. Remove this rule once the evaluator
+      ships the SkillSpector fix for component-scoped TP4 and validation
+      passes without it.
+fingerprints: []

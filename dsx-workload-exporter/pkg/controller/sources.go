@@ -117,8 +117,7 @@ func (r *controllerState) prepareWatchRequests(ctx context.Context) ([]discovery
 			}
 		}
 	}
-	r.stateMu.Lock()
-	defer r.stateMu.Unlock()
+	defer r.lockForEvents()()
 	definitionErr := r.refreshDefinitions(definitions, sourceErr)
 	r.absentKinds = absentKinds
 	if r.config.NamespaceSelector != nil {
@@ -545,8 +544,7 @@ func (s *reflectorStore) Replace(values []any, _ string) error {
 		return s.controller.rejectWatchObject(s.watch, err)
 	}
 	r, w := s.controller, s.watch
-	r.stateMu.Lock()
-	defer r.stateMu.Unlock()
+	defer r.lockForEvents()()
 	if !r.isTrackedWatch(w) {
 		return nil
 	}
@@ -613,8 +611,7 @@ func (r *controllerState) applyWatchEvent(w *resourceWatch, value any, deleted b
 	if object.GetUID() == "" || object.GetName() == "" {
 		return r.rejectWatchObject(w, errors.New("watch object has no identity"))
 	}
-	r.stateMu.Lock()
-	defer r.stateMu.Unlock()
+	defer r.lockForEvents()()
 	if r.watches[w.key] != w {
 		return nil
 	}

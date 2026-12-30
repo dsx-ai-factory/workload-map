@@ -498,9 +498,10 @@ identity in the Lease. To keep one node failure from stopping both Pods, set
 Every replica watches the cluster and keeps its cache current. Readiness does
 not depend on the Lease. Both Pods can become ready, and rolling updates finish.
 A Pod campaigns for the Lease only after it is ready and has published the Pod
-and workload series for everything its watches delivered. A Pod that is still
-starting does not take over from a Pod with a complete cache. A Pod that loses
-the Lease keeps its watches and campaigns again.
+and workload series for everything its watches delivered. That includes the
+owners it starts to watch on demand, which can list after the Pod is ready. A
+Pod that is still starting does not take over from a Pod with a complete cache.
+A Pod that loses the Lease keeps its watches and campaigns again.
 
 The following table lists what each Pod serves on `/metrics`.
 

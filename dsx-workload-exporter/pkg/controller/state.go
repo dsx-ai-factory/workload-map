@@ -144,6 +144,17 @@ func (r *controllerState) unregisterPod(key objectJobKey) {
 	r.deps.Publications.RemovePod(key.UID)
 }
 
+// lockForEvents write-locks stateMu for a watch event or a source sync. The
+// work queued under it is traffic, which no startup barrier waits for.
+func (r *controllerState) lockForEvents() (unlock func()) {
+	r.stateMu.Lock()
+	r.work.setQueueingTraffic(true)
+	return func() {
+		r.work.setQueueingTraffic(false)
+		r.stateMu.Unlock()
+	}
+}
+
 func (r *controllerState) failPod(key objectJobKey, path []discovery.ObjectRef, cause error, root ...discovery.ObjectRef) error {
 	sources := r.sourcesFor(path)
 	r.stateMu.Lock()

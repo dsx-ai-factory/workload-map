@@ -280,9 +280,10 @@ func selector(value *metav1.LabelSelector) (labels.Selector, error) {
 }
 
 // runWorker retries failed attempts. An attempt that found its inputs changed
-// while it ran returns ErrStale and may have published nothing, so a tracked
-// queue keeps its item outstanding until the retry. Other failures are not
-// counted, so one that lasts cannot keep the runtime from catching up.
+// while it ran returns ErrStale, and one that needs a watch that has not
+// listed yet returns ErrPending. Neither published its final result, so a
+// tracked queue keeps the item outstanding until a retry does. Other failures
+// are not counted, so one that lasts cannot keep the runtime from catching up.
 func runWorker[T comparable](ctx context.Context, queue workqueue.TypedRateLimitingInterface[T], reconcile func(context.Context, T) error) {
 	tracked, isTracked := queue.(*trackedQueue[T])
 	for {
@@ -291,7 +292,8 @@ func runWorker[T comparable](ctx context.Context, queue workqueue.TypedRateLimit
 			return
 		}
 		if err := reconcile(ctx, key); err != nil && ctx.Err() == nil {
-			if isTracked && errors.Is(err, discovery.ErrStale) {
+			isSettling := errors.Is(err, discovery.ErrStale) || errors.Is(err, discovery.ErrPending)
+			if isTracked && isSettling {
 				tracked.keepOutstanding(key)
 			}
 			queue.AddRateLimited(key)

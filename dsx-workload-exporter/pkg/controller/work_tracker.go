@@ -13,13 +13,14 @@ import (
 // startupGenerations is how many generations of work the runtime finishes
 // before it is caught up. The first is the work outstanding when the runtime
 // becomes ready. The second is the work outstanding when the first is
-// finished, which includes the roots that its Pods and objects queued.
+// finished, which includes what watch events queued during the first.
 const startupGenerations = 2
 
 // workTracker follows the Pod and workload work across both queues, so the
 // runtime can tell when the work its watches delivered has been published.
-// Work that arrives after a generation starts does not hold that generation
-// back, so steady watch traffic cannot keep the runtime from catching up.
+// Work that barrier work queues, such as the root job of a Pod, joins that
+// barrier. Work that watch events queue after a barrier is set does not, so
+// steady watch traffic cannot keep the runtime from catching up.
 type workTracker struct {
 	mu     sync.Mutex
 	queues []barrierQueue
@@ -29,6 +30,9 @@ type workTracker struct {
 	// left counts the barrier items that no worker has finished yet.
 	left     int
 	caughtUp bool
+	// isQueueingTraffic is true while a watch event or a source sync queues
+	// work.
+	isQueueingTraffic bool
 }
 
 // barrierQueue is a trackedQueue seen by its workTracker, whose lock the caller
@@ -38,6 +42,8 @@ type barrierQueue interface {
 	// there are.
 	setBarrier() int
 	clearBarrier()
+	// isRunningBarrierWork reports whether a worker holds a barrier item.
+	isRunningBarrierWork() bool
 }
 
 // trackedQueue counts each item's Adds until a worker finishes them, and
@@ -113,9 +119,49 @@ func (q *trackedQueue[T]) setBarrier() int {
 
 func (q *trackedQueue[T]) clearBarrier() { q.barrier = nil }
 
+func (q *trackedQueue[T]) isRunningBarrierWork() bool {
+	for item := range q.taken {
+		if _, ok := q.barrier[item]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isRunningBarrierWork requires the caller to hold mu.
+func (t *workTracker) isRunningBarrierWork() bool {
+	for _, q := range t.queues {
+		if q.isRunningBarrierWork() {
+			return true
+		}
+	}
+	return false
+}
+
+// setQueueingTraffic marks the work queued until the next call as traffic,
+// which joins no barrier. The caller holds stateMu in write mode, as every
+// worker does when it queues work, so no worker queues work in between.
+func (t *workTracker) setQueueingTraffic(isQueueingTraffic bool) {
+	t.mu.Lock()
+	t.isQueueingTraffic = isQueueingTraffic
+	t.mu.Unlock()
+}
+
+// Add counts the item. Work queued while a worker holds a barrier item joins
+// that barrier, and the next worker that takes the item finishes it. Traffic
+// does not join. The tracker cannot tell which worker queued the item, so work
+// that a worker on later items queues at that time joins too. That only delays
+// catching up.
 func (q *trackedQueue[T]) Add(item T) {
 	q.tracker.mu.Lock()
 	q.added[item]++
+	isBarrierWork := q.barrier != nil && !q.tracker.caughtUp && !q.tracker.isQueueingTraffic && q.tracker.isRunningBarrierWork()
+	if isBarrierWork {
+		if _, ok := q.barrier[item]; !ok {
+			q.tracker.left++
+		}
+		q.barrier[item] = q.added[item]
+	}
 	q.tracker.mu.Unlock()
 	q.TypedRateLimitingInterface.Add(item)
 }

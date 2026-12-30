@@ -6,13 +6,16 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
+import type { PodAttribution } from '../../lib/karta/karta.types';
 import { isRunning } from '../../status/phases';
-import { NOT_AVAILABLE, runtimeOf } from './vitals';
+import { NOT_AVAILABLE, podsOf, runtimeOf } from './vitals';
 
 interface VitalsTile {
   title: string;
   // Undefined while the figure is still being worked out.
   value?: string;
+  // A second figure below the first, such as the per-component breakdown.
+  detail?: string;
   // Where the figure comes from, or why there is none, so a reader can judge it.
   source: string;
 }
@@ -27,6 +30,18 @@ interface WorkloadVitalsProps {
   statusPending?: boolean;
   // Fixes the clock, for tests. Without it the tile follows the real one.
   now?: number;
+  // The pods tile. Absent where no pods are read for the workload.
+  pods?: PodsTileState;
+}
+
+// What the pods tile shows: the attribution once it is worked out, a pending
+// figure while pods or their owners are still being read, or why there is
+// none. components names the top-level components the breakdown covers.
+export interface PodsTileState {
+  attribution?: PodAttribution;
+  components?: string[];
+  pending?: boolean;
+  error?: string;
 }
 
 // The runtime counts seconds below a minute, so the clock moves once a second:
@@ -45,7 +60,7 @@ function useNow(fixed: number | undefined, ticking: boolean): number {
   return fixed ?? now;
 }
 
-function VitalsTileCard({ title, value, source }: VitalsTile) {
+function VitalsTileCard({ title, value, detail, source }: VitalsTile) {
   return (
     <Paper
       variant="outlined"
@@ -60,6 +75,11 @@ function VitalsTileCard({ title, value, source }: VitalsTile) {
       <Typography variant="h6" component="div">
         {value ?? <Skeleton width={80} aria-hidden />}
       </Typography>
+      {detail !== undefined && (
+        <Typography variant="body2" component="div">
+          {detail}
+        </Typography>
+      )}
       <Typography variant="caption" color="text.secondary" component="div">
         {source}
       </Typography>
@@ -73,6 +93,7 @@ export function WorkloadVitals({
   statusError,
   statusPending,
   now: fixedNow,
+  pods,
 }: WorkloadVitalsProps) {
   // Only an evaluated status says whether the workload is running: a pending or
   // failed one must not count as running.
@@ -91,9 +112,25 @@ export function WorkloadVitals({
     ({ text: runtime, source } = runtimeOf(creationTimestamp, phases, now));
   }
 
+  let podsTile: VitalsTile | undefined;
+  if (pods?.error !== undefined) {
+    podsTile = { title: 'Pods', value: NOT_AVAILABLE, source: pods.error };
+  } else if (pods?.attribution) {
+    const figure = podsOf(pods.attribution, pods.components ?? []);
+    podsTile = {
+      title: 'Pods',
+      value: figure.text,
+      detail: figure.breakdown,
+      source: figure.source,
+    };
+  } else if (pods) {
+    podsTile = { title: 'Pods', source: 'ready/total from pod attribution' };
+  }
+
   return (
     <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap data-testid="workload-vitals">
       <VitalsTileCard title="Runtime" value={runtime} source={source} />
+      {podsTile && <VitalsTileCard {...podsTile} />}
     </Stack>
   );
 }

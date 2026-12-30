@@ -1,3 +1,7 @@
+{{/*
+SPDX-License-Identifier: Apache-2.0
+Copyright (c) 2026 NVIDIA Corporation
+*/}}
 {{- $fipsMode := include "karta.fipsMode" . -}}
 {{- if .Values.operator.enabled -}}
 {{- if and (gt (int .Values.replicaCount) 1) (not .Values.leaderElection.enabled) -}}
@@ -22,7 +26,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       labels:
-        {{- include "karta.selectorLabels" . | nindent 8 }}
+        {{- $selectorLabels := include "karta.selectorLabels" . | fromYaml }}
+        {{- merge $selectorLabels (.Values.podLabels | default dict) | toYaml | nindent 8 }}
     spec:
       serviceAccountName: {{ include "karta.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}

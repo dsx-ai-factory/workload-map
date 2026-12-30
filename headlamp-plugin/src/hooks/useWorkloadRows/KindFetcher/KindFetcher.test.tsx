@@ -496,4 +496,27 @@ describe('KindFetcher', () => {
     expect(onError).toHaveBeenCalledWith(deploymentKey, new Error('boom'));
     expect(evaluatePhases).not.toHaveBeenCalled();
   });
+
+  // Instances only: a kind with nothing running reports no rows and no error,
+  // and no placeholder stands in for it.
+  it('reports no rows and no error for a kind with zero instances', () => {
+    useListMock.mockReturnValue([[], null]);
+    const onRows = vi.fn();
+    const onError = vi.fn();
+
+    render(
+      <KindFetcher
+        definition={definition()}
+        cluster="cluster-a"
+        plural="reactors"
+        namespaced
+        onRows={onRows}
+        onError={onError}
+      />
+    );
+
+    expect(onRows).toHaveBeenLastCalledWith(deploymentKey, []);
+    expect(onError).toHaveBeenLastCalledWith(deploymentKey, null);
+    expect(evaluatePhases).not.toHaveBeenCalled();
+  });
 });

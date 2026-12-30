@@ -12,4 +12,6 @@ const (
 	OutputWide  Output = "wide"
 	OutputJSON  Output = "json"
 	OutputYAML  Output = "yaml"
+	// OutputName prints one TYPE/NAME per workload, for get only.
+	OutputName Output = "name"
 )

@@ -32,7 +32,7 @@ var errChainTooLong = fmt.Errorf("owner chain longer than %d links", maxOwnerDep
 // kind and namespace. It is not safe for concurrent use.
 type OwnerWalker struct {
 	client metadata.Interface
-	mapper meta.RESTMapper
+	mapper meta.RESTMapperWithContext
 	// lists keeps failures too, so a broken chain is not re-read once per object.
 	lists map[listKey]ownerList
 	// named holds the owners read one by one, for a kind the caller may get
@@ -63,7 +63,7 @@ type namedOwner struct {
 // NewOwnerWalker returns a walker reading owners through client.
 func NewOwnerWalker(client metadata.Interface, mapper meta.RESTMapper) *OwnerWalker {
 	return &OwnerWalker{
-		client: client, mapper: mapper,
+		client: client, mapper: meta.ToRESTMapperWithContext(mapper),
 		lists: map[listKey]ownerList{}, named: map[namedKey]namedOwner{},
 	}
 }
@@ -123,7 +123,7 @@ func controllerRef(refs []metav1.OwnerReference) *metav1.OwnerReference {
 func (w *OwnerWalker) get(
 	ctx context.Context, ref metav1.OwnerReference, namespace string,
 ) (*metav1.PartialObjectMetadata, error) {
-	mapping, err := w.restMapping(ref)
+	mapping, err := w.restMapping(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -155,17 +155,17 @@ func (w *OwnerWalker) get(
 }
 
 // restMapping maps the kind ref names to the resource to read it from.
-func (w *OwnerWalker) restMapping(ref metav1.OwnerReference) (*meta.RESTMapping, error) {
+func (w *OwnerWalker) restMapping(ctx context.Context, ref metav1.OwnerReference) (*meta.RESTMapping, error) {
 	gv, err := schema.ParseGroupVersion(ref.APIVersion)
 	if err != nil {
 		return nil, fmt.Errorf("parse owner apiVersion %q: %w", ref.APIVersion, err)
 	}
 	gvk := gv.WithKind(ref.Kind)
-	mapping, err := w.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	mapping, err := w.mapper.RESTMappingWithContext(ctx, gvk.GroupKind(), gvk.Version)
 	if meta.IsNoMatchError(err) {
 		// The reference may name a version the CRD no longer serves, and a
 		// metadata read is the same at any served version.
-		mapping, err = w.mapper.RESTMapping(gvk.GroupKind())
+		mapping, err = w.mapper.RESTMappingWithContext(ctx, gvk.GroupKind())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("discover %s: %w", gvk.Kind, err)

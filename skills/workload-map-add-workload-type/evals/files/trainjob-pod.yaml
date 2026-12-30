@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+# One pod of bert-finetune, as created by the TrainJob controller.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bert-finetune-0
+  namespace: research
+  labels:
+    app: bert-finetune
+    training.example.com/job-name: bert-finetune
+    training.example.com/replica-index: "0"
+  ownerReferences:
+    - apiVersion: training.example.com/v1
+      kind: TrainJob
+      name: bert-finetune
+      uid: 5a1f0c2e-9b7d-4c3e-8f21-6d0e4b2a9c77
+      controller: true
+      blockOwnerDeletion: true
+spec:
+  restartPolicy: Never
+  containers:
+    - name: trainer
+      image: ghcr.io/example/bert-trainer:v0.9.3
+      args: [--epochs=3]
+status:
+  phase: Running

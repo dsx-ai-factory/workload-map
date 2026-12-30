@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/metrics"
 	"k8s.io/client-go/util/workqueue"
+
+	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/version"
 )
 
 // queueRuns names each workqueue test run's queue. The queue metric vectors are
@@ -51,6 +54,18 @@ func TestRegisterTwiceInOneRegistryFails(t *testing.T) {
 func TestRegisterInSeveralRegistries(t *testing.T) {
 	require.NoError(t, Register(prometheus.NewRegistry()))
 	require.NoError(t, Register(prometheus.NewRegistry()))
+}
+
+// Each exporter builds its own registry, so every one of them carries the sample.
+func TestBuildInfoReportsVersionInEveryRegistry(t *testing.T) {
+	expected := fmt.Sprintf(`# HELP dsx_workload_exporter_build_info Build information for the DSX workload exporter.
+# TYPE dsx_workload_exporter_build_info gauge
+dsx_workload_exporter_build_info{version=%q} 1
+`, version.String())
+	for _, registry := range []*prometheus.Registry{prometheus.NewRegistry(), prometheus.NewRegistry()} {
+		require.NoError(t, Register(registry))
+		require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(expected), "dsx_workload_exporter_build_info"))
+	}
 }
 
 func TestWorkqueueReportsByQueueName(t *testing.T) {

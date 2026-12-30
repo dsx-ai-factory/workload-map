@@ -50,7 +50,7 @@ CONTROLLER_TOOLS_VERSION    ?= v0.23.0
 GO_LICENCE_DETECTOR_VERSION ?= v0.11.1
 ENVTEST_VERSION             ?= release-0.23
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser/v2
-GORELEASER_VERSION          ?= v2.20.6
+GORELEASER_VERSION          ?= v2.20.7
 PROMTOOL_VERSION            ?= v3.5.0
 # Kubernetes control-plane (apiserver, etcd, kubectl) version envtest downloads.
 ENVTEST_K8S_VERSION         ?= 1.31.0
@@ -144,11 +144,13 @@ clean: ## Remove build outputs, coverage profiles, and release and plugin artifa
 # setup-envtest leaves its asset directories read-only, which blocks rm -rf without the chmod.
 # node_modules is removed without -v: it holds tens of thousands of files.
 .PHONY: clean-all
-clean-all: clean ## Run clean, then also remove bin/ (tools, envtest assets) and headlamp-plugin/node_modules
+clean-all: clean ## Run clean, then also remove bin/ (tools, envtest assets), headlamp-plugin/node_modules and karta-wasm/test/node_modules
 	[ ! -d "$(LOCALBIN)" ] || chmod -R u+w "$(LOCALBIN)"
 	rm -rfv "$(LOCALBIN)"
-	@[ ! -d headlamp-plugin/node_modules ] || echo "removing headlamp-plugin/node_modules"
-	rm -rf headlamp-plugin/node_modules
+	@for dir in headlamp-plugin/node_modules karta-wasm/test/node_modules; do \
+		[ ! -d "$$dir" ] || echo "removing $$dir"; \
+	done
+	rm -rf headlamp-plugin/node_modules karta-wasm/test/node_modules
 
 .PHONY: install-cli
 install-cli: build-cli ## Install kli into BINDIR (default /usr/local/bin) and load its completion from your bash or zsh rc file
@@ -231,6 +233,12 @@ lint-karta-wasm: golangci-lint ## Lint the karta-wasm module
 .PHONY: test-karta-wasm
 test-karta-wasm: ## Run the karta-wasm module tests on the host
 	go -C karta-wasm test ./...
+
+.PHONY: test-wasm-replay
+test-wasm-replay: karta-wasm ## Replay the recorded fixtures through the built karta.wasm in Node (requires Node.js >= 22.6)
+	npm --prefix karta-wasm/test ci
+	npm --prefix karta-wasm/test run format:check
+	npm --prefix karta-wasm/test test
 
 .PHONY: check-karta-wasm
 check-karta-wasm: fmt-check-karta-wasm vet-karta-wasm lint-karta-wasm test-karta-wasm ## Full karta-wasm presubmit
@@ -781,6 +789,24 @@ CRD_CONFIGMAP_MAX_BYTES ?= 1000000
 helm-validate: ## Validate the chart renders and the CRD ConfigMap fits in etcd
 	helm template $(KARTA_CHART_DIR)
 	helm template $(KARTA_CHART_DIR) --set global.fipsMode=only
+	helm template $(KARTA_CHART_DIR) --set global.fipsMode=false --set replicaCount=0 \
+		--set ports.metrics=1 --set ports.health=65535 --set webhook.cert.provisionMode=manual \
+		--set image.pullPolicy=Always --set crdUpgrader.image.pullPolicy=Never >/dev/null
+	helm template $(KARTA_CHART_DIR) --set global.fipsMode=true --set exporter.enabled=true \
+		--set exporter.podLabels.team=example --set exporter.selection.podSelector.matchLabels.team=example \
+		--set exporter.resources.requests.ephemeral-storage=1Gi >/dev/null
+	helm template $(KARTA_CHART_DIR) --set replicaCount=null --set image.pullPolicy=null >/dev/null
+	helm template $(KARTA_CHART_DIR) --set global.fipsMode= >/dev/null
+	helm template $(KARTA_CHART_DIR) --set webhook.enabled=false --set webhook.cert=null >/dev/null
+	@set -e; for setting in replicaCount=-1 replicaCount=1.5 replicaCount=2147483648 'ports.metrics="8080"' ports.health=70000 \
+		webhook.port=0 exporter.metricsPort=65536 exporter.tuning.pprof.port=-1 \
+		'image.pullPolicy="Sometimes"' 'crdUpgrader.image.pullPolicy="always"' 'exporter.image.pullPolicy="Bad"' \
+		'webhook.cert.provisionMode="unknown"' 'global.fipsMode="invalid"'; do \
+		if error=$$(helm template $(KARTA_CHART_DIR) --set leaderElection.enabled=true --set-json "$$setting" 2>&1 >/dev/null); then \
+			echo "expected schema rejection for $$setting"; exit 1; \
+		fi; \
+		echo "$$error" | grep -q 'schema' || { echo "$$error"; exit 1; }; \
+	done
 	helm template $(KARTA_CHART_DIR) --set admissionPolicies.submitter.enabled=true \
 		--set admissionPolicies.submitter.apiVersion=v1 --set-json 'admissionPolicies.submitter.resources=[{"apiGroups":["batch"],"apiVersions":["v1"],"resources":["jobs"]}]'
 	@set -e; tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; helm template $(KARTA_CHART_DIR) -s templates/hooks/pre/crd-upgrader-configmap.yaml > "$$tmp"; s=$$(wc -c < "$$tmp"); echo "crd-upgrader ConfigMap: $$s bytes (max $(CRD_CONFIGMAP_MAX_BYTES))"; test $$s -le $(CRD_CONFIGMAP_MAX_BYTES) || { echo "error: CRD ConfigMap is $$s bytes, over the $(CRD_CONFIGMAP_MAX_BYTES) limit; it must fit in a single ~1 MiB etcd object"; exit 1; }
@@ -923,7 +949,7 @@ record-e2e: ## Record the fixtures against the current cluster - kind from e2e-u
 	@if [ "$(strip $(WORKLOADS))" = "none" ]; then \
 		echo "record-e2e: WORKLOADS=none selects no cases"; exit 2; fi
 	cd test/e2e && go test -count=1 ./recorder
-	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows $(if $(E2E_FOCUS)$(E2E_LABELS)$(E2E_REPORT_DIR),-args $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)"))
+	cd test/e2e && CLUSTER_NAME=$(CLUSTER_NAME) $(E2E_KUBECONFIG) go test -count=1 -v -run '^TestFlows$$' -timeout $(E2E_TIMEOUT) ./flows -args -ginkgo.fail-on-empty $(if $(E2E_REPORT_DIR),-ginkgo.junit-report="$(E2E_REPORT_DIR)/actual.xml" -ginkgo.json-report="$(E2E_REPORT_DIR)/actual.json") $(if $(E2E_FOCUS),-ginkgo.focus="$(E2E_FOCUS)") $(if $(E2E_LABELS),-ginkgo.label-filter="$(E2E_LABELS)")
 
 .PHONY: verify-recordings
 verify-recordings: ## Fail if any recorded fixture ended with succeeded false (re-record it clean before pushing)

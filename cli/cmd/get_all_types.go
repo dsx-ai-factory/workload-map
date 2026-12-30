@@ -30,7 +30,7 @@ func collectAllTypes(ctx context.Context, look lookup, opts *getOptions) ([]work
 
 	// Listing every kind first settles the covered set, so a kind left out
 	// never hides what it owns.
-	mappings, warnings, err := discoverKinds(look, versions, kinds)
+	mappings, warnings, err := discoverKinds(ctx, look, versions, kinds)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -45,12 +45,12 @@ func collectAllTypes(ctx context.Context, look lookup, opts *getOptions) ([]work
 
 // failedGroups returns the API groups live discovery cannot read, whose kinds
 // the mapper would report as absent. A cached read may predate the failure.
-func failedGroups(access genericclioptions.RESTClientGetter) (map[string]error, error) {
+func failedGroups(ctx context.Context, access genericclioptions.RESTClientGetter) (map[string]error, error) {
 	client, err := access.ToDiscoveryClient()
 	if err != nil {
 		return nil, fmt.Errorf("kubernetes discovery: %w", err)
 	}
-	_, _, err = discovery.NewDiscoveryClient(client.RESTClient()).ServerGroupsAndResources()
+	_, _, err = discovery.NewDiscoveryClient(client.RESTClient()).ServerGroupsAndResourcesWithContext(ctx)
 	var failed *discovery.ErrGroupDiscoveryFailed
 	switch {
 	case err == nil:
@@ -69,12 +69,14 @@ func failedGroups(access genericclioptions.RESTClientGetter) (map[string]error, 
 // discoverKinds maps each covered Kind to its served version. A Kind it cannot
 // map, or finds only at an uncovered version, leaves versions, the latter with a warning.
 func discoverKinds(
+	ctx context.Context,
 	look lookup, versions map[schema.GroupKind][]string, kinds []schema.GroupKind,
 ) (map[schema.GroupKind]*meta.RESTMapping, []string, error) {
 	var warnings []string
+	mapper := meta.ToRESTMapperWithContext(look.mapper)
 	mappings := map[schema.GroupKind]*meta.RESTMapping{}
 	for _, gk := range kinds {
-		mapping, err := look.mapper.RESTMapping(gk, versions[gk]...)
+		mapping, err := mapper.RESTMappingWithContext(ctx, gk, versions[gk]...)
 		switch {
 		case err == nil:
 			mappings[gk] = mapping
@@ -82,7 +84,7 @@ func discoverKinds(
 		case !meta.IsNoMatchError(err):
 			return nil, warnings, fmt.Errorf("discover %s: %w", gk.Kind, err)
 		}
-		served, err := look.mapper.RESTMapping(gk)
+		served, err := mapper.RESTMappingWithContext(ctx, gk)
 		switch {
 		case meta.IsNoMatchError(err):
 			// Absent types are the norm, so skipping one is silent, unless its
@@ -230,6 +232,9 @@ func topLevelViews(
 			object := &kind.objects[i]
 			// Walking first drops nested objects before the costlier resolve.
 			top, walkErr := walker.TopLevel(ctx, object, covered)
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
 			if !top {
 				continue
 			}

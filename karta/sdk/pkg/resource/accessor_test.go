@@ -629,6 +629,22 @@ var _ = Describe("Accessor", func() {
 				Expect(err.Error()).To(ContainSubstring("instance id path contained empty string values"))
 				Expect(err.Error()).To(ContainSubstring("[,processor]"))
 			})
+
+			It("should return repeated instance ids unchanged", func() {
+				jobgroupObject := types.NewJobGroupObject()
+				jobgroupObject.Spec.ReplicatedJobs[0].Name = "processor"
+
+				factory := NewComponentFactoryFromObject(jobgroupKarta, jobgroupObject)
+
+				accessor := NewAccessor(execution.NewDefaultRunner(jobgroupObject))
+
+				comp, err := factory.GetComponent("job")
+				Expect(err).NotTo(HaveOccurred())
+
+				result, err := accessor.ExtractInstanceIds(ctx, comp.definition)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result).To(Equal([]string{"processor", "processor"}))
+			})
 		})
 	})
 

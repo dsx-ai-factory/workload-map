@@ -99,6 +99,15 @@ does not stop traversal. Missing owners below the boundary still fail.
 `requiredWatchKinds` uses the same format and adds watched kinds, including types
 that have no selected definition or Pods yet.
 
+Each entry in either list is `group/version/Kind`, or `version/Kind` for core
+types. The group must be a DNS-1123 subdomain and the version a DNS-1035 label.
+The kind must be a valid Kubernetes kind, as for a CRD kind: letters, digits, and
+inner hyphens, starting with a letter. Startup stops on
+the first malformed entry with an error that names the setting and the entry's
+position in the list, such as `selection.requiredWatchKinds[2]: invalid kind
+"apps/v1/Deployment!"`. Surrounding whitespace is trimmed and repeated entries
+are dropped.
+
 ### Root Label Filters
 
 Use one `rootSelectors` list for global and kind-specific filters. An entry
@@ -145,7 +154,7 @@ the watch cache.
 | `serviceMonitor.enabled` | `false` | Creates a ServiceMonitor for an existing Prometheus Operator. |
 | `serviceMonitor.additionalLabels` | `{}` | Labels used by Prometheus to select the ServiceMonitor. |
 | `serviceMonitor.interval`, `serviceMonitor.scrapeTimeout` | `""` | Empty values inherit Prometheus settings. Use durations such as `30s` and `10s`. |
-| `metricsPort` | `8080` | Shared listener, container, probe and Service port. |
+| `metricsPort` | `8080` | The listener, container, probe, and Service share this port. It must be an integer from 1 through 65535. |
 | `service.annotations` | `{}` | Adds annotations to the metrics Service. |
 
 Only Prometheus pull is wired into the current runtime. `/metrics`, `/healthz`
@@ -410,7 +419,7 @@ by default and is not needed for the exporter installation guide.
 | `rbac.workloadRules` | All API groups and resources | Grants workload read access, including Secrets. Set explicit rules to limit access. |
 | `resources` | Requests: `500m` CPU, `512Mi` memory. Limits: `2` CPU, `4Gi` memory. | Sizes the exporter container. Watch count, object size and scrape frequency affect usage. |
 | `image.repository` | `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter` | Exporter image repository. |
-| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. |
+| `image.tag`, `image.pullPolicy` | `""`, `IfNotPresent` | An empty tag uses the chart appVersion. The pull policy can be `Always`, `IfNotPresent`, or `Never`. |
 | `nodeSelector`, `affinity`, `tolerations` | `{}`, `{}`, `[]` | Places the exporter Pod. When the chart value `inheritGlobalScheduling` is `true`, an empty `affinity` or `tolerations` uses `global.affinity` or `global.tolerations`. |
 | `podLabels`, `podAnnotations` | `{}` | Adds Pod metadata. Selector labels and `checksum/config` are reserved. |
 
@@ -513,7 +522,7 @@ The following table lists what each Pod serves on `/metrics`.
 | `dsx_workload_pod_info`, `dsx_workload_status`, `dsx_workload_created_timestamp_seconds` | Served | Not served |
 | `dsx_exporter_observation_valid` | Served for its own watches | Served for its own watches |
 | `dsx_exporter_leader` | `1` | `0` |
-| Go runtime, process, API client, and work queue metrics | Served | Served |
+| `dsx_workload_exporter_build_info`, Go runtime, process, API client, and work queue metrics | Served | Served |
 
 Both Pods answer `/metrics` with HTTP 200. Keep the Service and ServiceMonitor
 as they are, and scrape both Pods. In steady state, Prometheus receives one copy
@@ -573,7 +582,7 @@ these rules do not fire.
 | `apiClient.qps`, `apiClient.burst` | `20`, `40` | Sets the shared Kubernetes API request rate and burst. |
 | `apiClient.requestTimeout` | `30s` | Bounds resource discovery and each LIST page. |
 | `goMemoryLimit` | `auto` | Sets the Go runtime's soft memory limit. An empty string or `null` leaves `GOMEMLIMIT` unset. |
-| `pprof.enabled`, `pprof.port` | `false`, `6060` | Serves Go pprof at `127.0.0.1:<port>` in the Pod. Use `kubectl port-forward` to connect. |
+| `pprof.enabled`, `pprof.port` | `false`, `6060` | Serves Go pprof at `127.0.0.1:<port>` in the Pod. The port must be an integer from 1 through 65535. Use `kubectl port-forward` to connect. |
 
 The worker counts apply independently to each queue. API requests share one
 rate limiter across queues.

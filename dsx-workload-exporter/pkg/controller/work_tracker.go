@@ -17,7 +17,7 @@ import (
 const startupGenerations = 2
 
 // workTracker follows the Pod and workload work across both queues, so the
-// runtime can tell when the work its watches delivered has been published.
+// runtime can tell when its startup work has been published.
 // Work that barrier work queues, such as the root job of a Pod, joins that
 // barrier. Work that watch events queue after a barrier is set does not, so
 // steady watch traffic cannot keep the runtime from catching up.

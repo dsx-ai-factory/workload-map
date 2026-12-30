@@ -498,10 +498,13 @@ identity in the Lease. To keep one node failure from stopping both Pods, set
 Every replica watches the cluster and keeps its cache current. Readiness does
 not depend on the Lease. Both Pods can become ready, and rolling updates finish.
 A Pod campaigns for the Lease only after it is ready and has published the Pod
-and workload series for everything its watches delivered. That includes the
-owners it starts to watch on demand, which can list after the Pod is ready. A
-Pod that is still starting does not take over from a Pod with a complete cache.
-A Pod that loses the Lease keeps its watches and campaigns again.
+and workload series for its startup work. Startup work is the work queued when
+the Pod became ready and the work queued while it finished that. It also
+includes the work these queue in turn, and Pods whose owners it starts to watch
+on demand, which can list after the Pod is ready. Later watch events do not
+delay the campaign, so the new holder can still have some of them queued. A Pod
+that is still starting does not take over from a Pod with a complete cache. A
+Pod that loses the Lease keeps its watches and campaigns again.
 
 The following table lists what each Pod serves on `/metrics`.
 
@@ -522,7 +525,7 @@ own watches.
 When the holder shuts down, for example during a rolling update, it stops
 serving the Pod and workload series and then releases the Lease. The first Pod
 to try next takes it. A standby tries every 1 to 2.2 times `retryPeriod`, and a
-Pod that has just published its cache tries within a second. The new holder
+Pod that has just finished its startup work tries within a second. The new holder
 serves the series from its cache on the next scrape. During a rolling update,
 the new holder is often a Pod that the update has just started, and the series
 return after Prometheus discovers and first scrapes that Pod, a few seconds
@@ -532,7 +535,7 @@ When the holder stops without releasing the Lease, for example after a node
 failure, a standby takes the Lease on its first retry after `leaseDuration`
 expires. Until then, no Pod serves the series. When the holder's container
 restarts in the same Pod, for example after a crash, the new process has the
-same identity. It takes the Lease back after it has published its cache,
+same identity. It takes the Lease back after it has finished its startup work,
 without waiting for `leaseDuration`. A shorter `leaseDuration` shortens the gap after a node
 failure. It also needs a shorter `renewDeadline`, and the holder then stops
 serving sooner when the API server is slow.

@@ -29,8 +29,10 @@ import (
 type Runner interface {
 	Run(context.Context) error
 	Ready() bool
-	// IsCaughtUp reports whether the runtime is ready and has published the
-	// work its watches delivered. Once true, it stays true.
+	// IsCaughtUp reports whether the runtime is ready and has published its
+	// startup work: the work queued when it became ready, the work queued while
+	// it finished that, and the work these queue in turn. Later watch events
+	// do not hold it back. Once true, it stays true.
 	IsCaughtUp() bool
 }
 type Dependencies struct {

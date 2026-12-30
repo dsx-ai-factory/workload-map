@@ -186,7 +186,10 @@ Manifests under `test/e2e/flows/testdata/<workload>/`:
   server.
 
 Record on an isolated cluster, set up as Named clusters in
-`hack/e2e/README.md` describes:
+`hack/e2e/README.md` describes. `make e2e-up` creates a local kind cluster
+for the recording, and `make e2e-down` deletes it. Before any `kubectl apply`
+or `kubectl delete` below, check that `kubectl config current-context` names
+that kind cluster, never a shared or production one:
 
 ```bash
 make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>

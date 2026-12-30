@@ -1,11 +1,16 @@
 ---
 name: workload-map-add-workload-type
 description: >-
-  Write a Karta definition for a workload type. Use when adding or supporting
-  a Kubernetes CRD or workload framework in Karta (Argo Workflow, Volcano Job,
-  any operator), or writing, fixing, or reviewing a Karta definition, for a
-  cluster, a recorded e2e flow, or the catalog. Not for consuming a
-  definition from Go code.
+  Write, validate, and verify a Karta definition for a workload type. Use when
+  adding or supporting a Kubernetes CRD or workload framework in Karta (Argo
+  Workflow, Volcano Job, any operator), or writing, fixing, or reviewing a
+  Karta definition, for a cluster, a recorded e2e flow, or the catalog. It
+  reads the CRD, live objects (read-only kubectl), and the operator source;
+  installs kli; checks the definition with kli validate and karta-verify;
+  creates the Karta on a cluster after the user confirms; and, in a
+  repository checkout, records an e2e flow on a local kind cluster with make
+  targets and Go flow tests. Not for calling the Karta Go API from a
+  controller.
 license: Apache-2.0
 metadata:
   id: workload-map-add-workload-type
@@ -86,7 +91,9 @@ rules are requirements, like the steps below. Two of them in brief:
 - Never suggest `go install` for `kli`. Install it with Homebrew, or from a
   release archive checked against `checksums.txt`.
 - Before creating a Karta on a cluster, check with `kubectl` that no Karta
-  covers the kind, then use `kubectl create`, never `kubectl apply`.
+  covers the kind, then use `kubectl create`, never `kubectl apply`. Show the
+  user the exact command and the `kubectl config current-context` output, and
+  run it only after the user confirms.
 
 ## Workflow
 

@@ -39,10 +39,15 @@ Sources:
 
 Proceed without a CR if there is none. For a catalog definition, take the CR
 from the step 8 cluster. First point the shell at that cluster (Named
-clusters in `hack/e2e/README.md`), then run
-`make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>`, which installs the operator from its `hack/e2e/` install (step 8 writes it
-for a new operator). Then `kubectl apply` a running manifest, save the CR
-(`-o yaml`) and one pod (`-o json`), and delete it before recording.
+clusters in `hack/e2e/README.md`). Show the user
+`make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>` (`WORKLOADS=none` for
+a Kubernetes builtin) and run it only after the user confirms. It creates a
+local kind cluster and installs the operator from its `hack/e2e/` install
+(step 8 writes it for a new operator). The confirmation covers the
+`kubectl apply` and `kubectl delete` commands on that cluster; before each,
+check that `kubectl config current-context` names that kind cluster, never a
+shared or production one. Then `kubectl apply` a running manifest, save the
+CR (`-o yaml`) and one pod (`-o json`), and delete it before recording.
 
 Establish:
 

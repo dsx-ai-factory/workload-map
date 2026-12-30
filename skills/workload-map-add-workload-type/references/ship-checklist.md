@@ -189,9 +189,10 @@ Record on an isolated cluster, set up as Named clusters in
 `hack/e2e/README.md` describes. `make e2e-up` creates a local kind cluster
 for the recording, and `make e2e-down` deletes it. Before `make e2e-up`,
 show the user the command with its `CLUSTER_NAME` and run it only after the
-user confirms. Before any `kubectl apply` or `kubectl delete` below, check
-that `kubectl config current-context` names that kind cluster, never a shared
-or production one:
+user confirms. That confirmation covers the `kubectl apply` and
+`kubectl delete` commands below on that cluster; before each, check that
+`kubectl config current-context` names that kind cluster, never a shared or
+production one:
 
 ```bash
 make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>

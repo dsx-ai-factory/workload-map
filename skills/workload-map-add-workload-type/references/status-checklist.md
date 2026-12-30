@@ -58,7 +58,9 @@ One status per frame:
 - A loop that writes a cached copy can write a stale pause condition back after
   a resume. For pause intent in a field the controller only reads, match
   `Suspended` on that field and the condition together, parsed as the
-  controller does, and AND its negation into every other rule. Drop a flow
+  controller does, and AND the negation of that field-and-condition match into
+  every other rule. A frame with the field set and the condition not yet
+  written keeps its last status. Drop a flow
   only when no field tells the states apart; keep the action and name it
   unproven in the builder comment.
 

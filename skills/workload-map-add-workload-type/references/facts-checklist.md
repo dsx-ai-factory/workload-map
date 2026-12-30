@@ -17,7 +17,7 @@ Sources:
   function that returns it (`func Calculate.*Phase`) and copy its order of
   checks into the mapping comments.
 - Confirm condition and label names in a shallow clone at the pinned tag
-  (`git clone --depth 1 --branch <tag>`), not from documentation alone. The
+  (`git clone --depth 1 --branch <tag> <repo-url>`), not from documentation alone. The
   controller code that assigns the phase or conditions is the source of truth
   for step 5, not the CRD enum.
 - Inspect the local clone's release workflow or guide to identify the tag
@@ -38,10 +38,11 @@ Sources:
   any condition.
 
 Proceed without a CR if there is none. For a catalog definition, take the CR
-from the step 8 cluster: install the operator, point the shell at that cluster
-(Named clusters in `hack/e2e/README.md`), run `make e2e-up`, `kubectl apply`
-a running manifest, save the CR (`-o yaml`) and one pod (`-o json`), and
-delete it before recording.
+from the step 8 cluster. First point the shell at that cluster (Named
+clusters in `hack/e2e/README.md`), then run `make e2e-up WORKLOADS=<operator>`,
+which installs the operator from its `hack/e2e/` install (step 8 writes it
+for a new operator). Then `kubectl apply` a running manifest, save the CR
+(`-o yaml`) and one pod (`-o json`), and delete it before recording.
 
 Establish:
 

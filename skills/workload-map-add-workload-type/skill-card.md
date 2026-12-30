@@ -20,7 +20,7 @@ Global <br>
 ## Requirements / Dependencies: <br>
 **Requires API Key or External Credential:** [No] <br>
 
-Reading a cluster is optional and uses the user's own kubeconfig. The skill reads with `kubectl get`. It creates a new Karta only with `kubectl create`, after checking that no Karta covers the kind and after the user confirms. Later edits to the user's own Karta use `kubectl apply`. Tools: `kli` (Homebrew or a release binary). In a checkout of the repository, also Go, `make`, and `jq`. <br>
+Reading a cluster is optional and uses the user's own kubeconfig. A catalog contribution instead needs a real CR from the local kind cluster that `make e2e-up` creates. The skill reads with `kubectl get`. It creates a new Karta only with `kubectl create`, after checking that no Karta covers the kind and after the user confirms. Later edits to the user's own Karta use `kubectl apply`. Tools: `kli` (Homebrew or a release binary). In a checkout of the repository, also Go, `make`, and `jq`. For a catalog contribution, also Docker, `kind`, and `helm`. <br>
 
 Do not include secrets in prompts/logs/output; use least-privilege credentials; rotate keys as appropriate. <br>
 

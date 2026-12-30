@@ -39,8 +39,8 @@ Sources:
 
 Proceed without a CR if there is none. For a catalog definition, take the CR
 from the step 8 cluster. First point the shell at that cluster (Named
-clusters in `hack/e2e/README.md`), then run `make e2e-up WORKLOADS=<operator>`,
-which installs the operator from its `hack/e2e/` install (step 8 writes it
+clusters in `hack/e2e/README.md`), then run
+`make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>`, which installs the operator from its `hack/e2e/` install (step 8 writes it
 for a new operator). Then `kubectl apply` a running manifest, save the CR
 (`-o yaml`) and one pod (`-o json`), and delete it before recording.
 

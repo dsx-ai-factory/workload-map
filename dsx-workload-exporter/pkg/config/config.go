@@ -240,6 +240,24 @@ func (l *Loader) Load() (Config, error) {
 			if err != nil {
 				return Config{}, fmt.Errorf("config file %s: %w", path, err)
 			}
+			// Kinds errors cannot name their setting, so check the lists here first.
+			// The full decode below reports values of the wrong shape.
+			var lists struct {
+				Selection struct{ IgnoredOwnerKinds, RequiredWatchKinds json.RawMessage } `json:"selection"`
+			}
+			_ = json.Unmarshal(jsonData, &lists)
+			for _, list := range []struct {
+				name string
+				raw  json.RawMessage
+			}{{"ignoredOwnerKinds", lists.Selection.IgnoredOwnerKinds}, {"requiredWatchKinds", lists.Selection.RequiredWatchKinds}} {
+				var values []string
+				if json.Unmarshal(list.raw, &values) != nil {
+					continue
+				}
+				if _, err := parseKinds(values); err != nil {
+					return Config{}, fmt.Errorf("config file %s: selection.%s%w", path, list.name, err)
+				}
+			}
 			jsonDecoder := json.NewDecoder(bytes.NewReader(jsonData))
 			jsonDecoder.DisallowUnknownFields()
 			if err := jsonDecoder.Decode(&cfg); err != nil {
@@ -333,11 +351,18 @@ func (cfg Config) Validate() error {
 	if err := controller.ValidatePodWorkloadAssociation(cfg.Metrics.PodWorkloadAssociation); err != nil {
 		return err
 	}
-	for _, kinds := range [][]schema.GroupVersionKind{cfg.Selection.IgnoredOwnerKinds, cfg.Selection.RequiredWatchKinds} {
+	for _, list := range []struct {
+		name  string
+		kinds Kinds
+	}{{"ignoredOwnerKinds", cfg.Selection.IgnoredOwnerKinds}, {"requiredWatchKinds", cfg.Selection.RequiredWatchKinds}} {
 		seen := map[schema.GroupVersionKind]bool{}
-		for _, kind := range kinds {
-			if kind.Kind == "" || kind.Version == "" || seen[kind] {
-				return fmt.Errorf("invalid or repeated kind %s", kind)
+		for i, kind := range list.kinds {
+			text := kind.GroupVersion().String() + "/" + kind.Kind
+			if !isValidKind(kind) {
+				return fmt.Errorf("selection.%s[%d]: invalid kind %q", list.name, i, text)
+			}
+			if seen[kind] {
+				return fmt.Errorf("selection.%s[%d]: repeated kind %q", list.name, i, text)
 			}
 			seen[kind] = true
 		}

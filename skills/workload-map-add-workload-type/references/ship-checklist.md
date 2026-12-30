@@ -187,9 +187,11 @@ Manifests under `test/e2e/flows/testdata/<workload>/`:
 
 Record on an isolated cluster, set up as Named clusters in
 `hack/e2e/README.md` describes. `make e2e-up` creates a local kind cluster
-for the recording, and `make e2e-down` deletes it. Before any `kubectl apply`
-or `kubectl delete` below, check that `kubectl config current-context` names
-that kind cluster, never a shared or production one:
+for the recording, and `make e2e-down` deletes it. Before `make e2e-up`,
+show the user the command with its `CLUSTER_NAME` and run it only after the
+user confirms. Before any `kubectl apply` or `kubectl delete` below, check
+that `kubectl config current-context` names that kind cluster, never a shared
+or production one:
 
 ```bash
 make e2e-up CLUSTER_NAME=<name> WORKLOADS=<operator>
@@ -228,7 +230,9 @@ Reading fixtures in `references/recorded-flow.md`):
   selectors and `groupByKeyPaths` (or the owner chain) with jq on its pod.
   Save its CR as a second step 7 input, then delete it.
 - Last, tear down: `make e2e-down CLUSTER_NAME=<name>`, and remove the files
-  Named clusters in `hack/e2e/README.md` says it leaves behind.
+  Named clusters in `hack/e2e/README.md` says it leaves behind. It deletes the
+  cluster: show the user the command and run it only after the user confirms.
+  When no one can confirm, tear down only a cluster this run created.
 
 Before `make check`:
 

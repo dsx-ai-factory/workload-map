@@ -28,6 +28,9 @@ the why, the examples, and the operator notes.
 
 Load these as needed; confirm field names and rules here, never guess.
 
+- `references/facts-checklist.md` - step 1 sources and facts to establish.
+- `references/status-checklist.md` - step 5 status, scale, and suspend rules.
+- `references/verify-checklist.md` - step 7 predictions and runs.
 - `references/technical-guide.md` - schema, status patterns, karta-verify runs.
 - `references/sample-index.md` - closest sample and what not to copy (step 2).
 - `references/recorded-flow.md` - operator source and step 8 detail.
@@ -101,58 +104,16 @@ the offline sources.
   running and one finished. Optional, but only step 7 on a real CR proves a
   path resolves.
 
-Sources:
+Before gathering, read `references/facts-checklist.md` and follow every rule
+in it: the offline sources, the pinned tag, Kubernetes builtins, a CR from the
+step 8 cluster, and the facts to establish. In brief:
 
-- Offline: the release manifest or chart CRDs, the API types (`pkg/apis/`,
-  `api/`), and the controller code that writes status. Grep it for the
-  condition type constants and phase setters (`markRunning`, `markCompleted`,
-  `SetPhase`). When the phase is computed from several inputs, grep for the
-  function that returns it (`func Calculate.*Phase`) and copy its order of
-  checks into the mapping comments.
-- Confirm condition and label names in a shallow clone at the pinned tag
-  (`git clone --depth 1 --branch <tag>`), not from documentation alone. The
-  controller code that assigns the phase or conditions is the source of truth
-  for step 5, not the CRD enum.
-- Inspect the local clone's release workflow or guide to identify the tag
-  repository, namespace, channel, and installed artifact. Pin the newest
-  eligible release whose Kubernetes and API requirements fit the suite; a
-  newer tag alone does not establish support or compatibility. It becomes
-  `<NAME>_VERSION` in step 8. A Helm-installed operator pins the chart version:
-  check that its `appVersion` is the tag the source was read at, and note any
-  difference next to the pin. Explain non-obvious release rules in the
-  operator's `check-updates.sh`, linking to the inspected upstream commit.
-- An operator already in `hack/e2e/global.env`: read the source at that tag and
-  leave the pin alone. A bump re-records every flow of that operator.
-- A Kubernetes builtin (apps, batch, core): do not clone kubernetes/kubernetes.
-  Read the status type from the `k8s.io/api` module cache, and the controller
-  with its `util/` counter helpers at the `KIND_NODE_IMAGE` version in
-  `hack/e2e/global.env` (commands: Kubernetes builtins in
-  `references/recorded-flow.md`). Grep it for `Status.Conditions` before mapping
-  any condition.
-
-Proceed without a CR if there is none. For a catalog definition, take the CR
-from the step 8 cluster: install the operator, point the shell at that cluster
-(Named clusters in `hack/e2e/README.md`), run `make e2e-up`, `kubectl apply`
-a running manifest, save the CR (`-o yaml`) and one pod (`-o json`), and
-delete it before recording.
-
-Establish:
-
-- The full GVK. All three parts are required; only core `Pod` may omit the
-  group.
-- The real statuses: exact condition types with their status and reason
-  values, or the phase strings, as the controller sets them. Never invent one.
-  Drop a condition named elsewhere that the controller never sets (a `Running`
-  condition on a CRD that only writes `Complete` and `Failed`). Derive that
-  state from fields the controller writes; say so in the builder comment and
-  the summary.
-- The spec values a rule branches on, from the validating webhook as well as
-  the types. A value the webhook rejects (CloneSet `OnDelete`) or the API lacks
-  gets no rule and no flow; name it in the summary.
-- Where the pod template lives, and one role or several. Take the role list
-  from the controller loop that walks the roles, not the documentation. It
-  includes deprecated aliases, whose pods need a component too.
-- How replicas are expressed, if at all.
+- Read the controller code that writes status at the pinned tag, not the
+  documentation alone. It is the source of truth for step 5, not the CRD
+  enum.
+- Establish the full GVK, the exact condition types or phases the controller
+  sets (never invent one), where the pod template lives, the roles, and how
+  replicas are expressed.
 
 Detail: Reading the operator source in `references/recorded-flow.md`.
 
@@ -223,137 +184,21 @@ or phases to `Initializing`, `Running`, `Completed`, `Failed`, `Degraded`,
 `Suspended`, `Suspending`, or `Resuming`. A frame no rule matches reads
 `Undefined`.
 
-Matchers:
+Before writing any rule, read `references/status-checklist.md` and follow
+every rule in it. In brief:
 
-- `byConditions` with a `conditionsDefinition`: all conditions in one entry
-  must hold, and each needs a `status` or a `reason`. It matches only a
-  condition that exists; for "not yet written or not True", use `byExpression`
-  over `.status.conditions // []`. Set all four `*FieldName` fields: offline
-  tools apply no defaults, and with `path` alone nothing matches.
-- `byPhase` with a `phaseDefinition`.
-- `byExpression` (jq plus an expected result string) for state in status
-  fields, such as a controller that reports only counters.
-- Rules under one status are OR'd; one matcher setting several kinds ANDs
-  them. Map only the statuses the workload reports.
-
-One status per frame:
-
-- `Undefined` is only for frames before the controller's first status write,
-  unless created held (Suspended, below). After it, a starting signal (`Ready`
-  Unknown, a provisioning condition False, a pre-ready state, counts at 0) is
-  `Initializing`.
-- Every settled rule requires a field the controller's first write sets:
-  `(.status.observedGeneration // 0) > 0` when it sets that, else the field
-  it does set (`.status.replicatedJobsStatus`).
-- Check every pair that should be exclusive (Running and Suspended, Running and
-  Degraded): guard on a field the controller changes between them. When
-  suspending changes neither phase nor conditions, AND
-  `(.spec.suspend // false) | not` into `Running` and `Initializing`.
-- A phase derived from a spec field: let `Suspended` also match the field with
-  an empty phase, and AND the field's negation into `Initializing`.
-- A flag read before the phase switch, with the controller's own Suspending and
-  Resuming phases: a frame with the flag set and a phase it will suspend from
-  maps to `Suspending`, the paused phase with the flag cleared to `Resuming`.
-  Mirror both in the flow with an `AnyOf` helper (add it when missing).
-- A rule that negates a phase list (`IN(...) | not`) also matches the empty
-  phase; say so in the builder comment.
-- A condition set once and never cleared: AND the absence of every later
-  condition into its rule, and keep the condition itself required. Do not add
-  a no-status rule only to fill the no-status frame. Do not copy the PyTorchJob
-  or MPIJob `Initializing` rule.
-- Trace every condition one reconcile writes together. When two terminal
-  conditions can be True at once, guard `Completed` with the absence of
-  `Failed=True` (or the reverse, per what the controller treats as final) and
-  mirror it in the flow.
-- A polling loop next to the reconcile: when the reconcile writes its copy of
-  the conditions after starting the loop, that late write can undo the first
-  poll for one frame. Declare that dip `Optional()` in the flow between the
-  advanced state and the next one, with a comment.
-- A loop that writes a cached copy can write a stale pause condition back after
-  a resume. For pause intent in a field the controller only reads, match
-  `Suspended` on that field and the condition together, parsed as the
-  controller does, and AND its negation into every other rule. Drop a flow
-  only when no field tells the states apart; keep the action and name it
-  unproven in the builder comment.
-
-Failed and Degraded:
-
-- Reserve `Failed` for a state the controller does not leave without a spec
-  change. An error the next good poll clears is `Degraded`. When one condition
-  carries both, split it by reason and mirror the split in the flow with a
-  status-plus-reason predicate.
-- Judge by what ends the state, not by whether the controller retries. An
-  error whose usual cause needs the user to change the spec (an image that
-  does not exist, an invalid config) is `Failed` even while the controller
-  keeps retrying. `Degraded` is for a fault that clears without a spec change.
-- Map `Degraded` only on a field that a fault sets, normal progress does not,
-  and the controller clears on recovery (a failure condition, an error reason,
-  a restart count). Leave a never-cleared condition unmapped and say in the
-  builder comment that a consumer wanting the fault reads it directly. A
-  `Degraded` flow fires the fix and ends `Running` when the kind cluster can
-  reach it.
-- A progress deadline (`ProgressDeadlineExceeded`) is `Degraded` only when the
-  controller restarts its clock on progress and on each new rollout or scale
-  (Deployment). Otherwise healthy progress trips it (CloneSet): leave it
-  unmapped. Never map it to `Failed`.
-- A counters-only controller maps some-but-not-all ready to `Initializing`.
-  Do not copy the StatefulSet sample's `Degraded` rule or its `Optional()` dip.
-- Every builder comment says whether `Degraded` is mapped. If not, name the
-  fault signals the controller writes and the status each reads; if it writes
-  none to status, say so and name any counter a reader could take for one.
-  Read the controller branch before saying why it is not one.
-- A condition written while pods are recreated needs no rule when a guarded
-  rule already maps the frame. Say in the builder comment which rule carries it
-  and that it is unrecorded.
-
-Spec-driven branches:
-
-- A settled state that owes no pods reads `Running`; do not add a desired > 0
-  guard. Record it when the kind cluster can reach it, else name it unrecorded
-  in the builder comment.
-- Read the spec fields that choose how the controller progresses (update
-  strategy, partition, pause, restart policy) and check every rule under each
-  value, with the default for an absent field. Say where the default comes
-  from: API defaulting, a webhook, or the controller. Under a StatefulSet's
-  `OnDelete`, updated below desired is settled. Record one flow per value a
-  rule branches on that the kind cluster can reach, and name unrecorded
-  branches in the builder comment. Before calling a failure branch
-  unreachable, try an admission rejection (Spec-driven branches in the
-  technical guide). Check feature gates the same way and name any no rule
-  covers.
-
-In-flight phases:
-
-- Only `Suspending` and `Resuming` are in-flight. A phase of a transition the
-  controller always completes maps to the status it ends in; say so in a
-  comment. Never leave it unmapped.
-- Map `Suspending` or `Resuming` only to a phase or condition the controller
-  writes for the transition, or the flag-before-phase case above. A flag the
-  status has not caught up with is lag: the frame keeps the last status.
-- An in-flight phase whose exit is picked from fields on the object: one
-  matcher per exit, `byPhase` plus a `byExpression` on those fields (with
-  defaults), each under its end status. Mirror the split in the flow predicates
-  and record each exit the kind cluster can reach. Do not absorb the frame with
-  an extra `Optional()` step.
-- A pause through a separate object, not a spec field: map the resumable
-  paused phase to `Suspended` and its draining phase to `Suspending` without a
-  `suspendDefinition`, and say why in a comment. Leave `Resuming` unmapped when
-  its phase is one another transition also writes. The recorder only patches
-  the workload, so reach the paused state through an in-CR trigger.
-
-Scale and suspend:
-
-- No count in the spec: no `scaleDefinition`. Never write `replicasPath: 1`;
-  `replicas=<none>` is not a warning. Leave out an implied count and a
-  status-only count the same way.
-- Bounds on how many child objects run go on that child with no
-  `replicasPath`. Never put bounds in one unit next to a `replicasPath` in
-  another.
-- Search the CRD for min and max bounds (an autoscaling or elastic policy); a
-  per-role gang minimum goes in `minReplicasPath`.
-- A suspend action `value` is JSON-encoded (`'"on"'`, `"null"`). Say in the
-  builder comment what the controller stops. A hold honored only before start
-  is still a suspend, recorded with a manifest created held.
+- Map only the statuses the controller writes. Rules under one status are
+  OR'd; one matcher setting several kinds ANDs them. A `byConditions` entry
+  sets all four `*FieldName` fields.
+- One status per frame: guard every pair that should be exclusive on a field
+  the controller changes between them. `Undefined` is only for frames before
+  the controller's first status write.
+- `Failed` is a state the controller does not leave without a spec change; a
+  fault that clears without one is `Degraded`. Never map
+  `ProgressDeadlineExceeded` to `Failed`.
+- Only `Suspending` and `Resuming` are in-flight. Map any other transition
+  phase to the status it ends in.
+- No count in the spec: no `scaleDefinition`. Never write `replicasPath: 1`.
 
 Detail: Status mapping patterns, and the Status, Scale, and Suspend
 definitions in `references/technical-guide.md`.
@@ -398,18 +243,10 @@ the summary and state what is unverified. A CR written from the controller
 source (one per mapped phase plus one with no status) and a pod built from its
 pod label code are stand-ins; every run on them counts as unverified.
 
-- The CR with no status, and each step 8 testdata manifest as written, must
-  read `Initializing`, `Undefined`, or, when created with the suspend flag set,
-  the status step 5 gives that frame; never `Running`. Predict a no-match frame
-  as `status: [Undefined]` and run it without `--strict`.
-- Predict before running: the status, and per component instance the replicas
-  and container names, from the CR's own numbers, never from an existing
-  definition. Keys run from below the root, `/` between levels: `name`,
-  `name[instanceId]`, `group/leader`, `raycluster/head`. Bounds are
-  `minReplicas` and `maxReplicas` (not the printed `min`/`max`; unknown
-  fields are ignored). Never list the root; a root-only definition predicts
-  `status:` alone; check root paths with jq. Predict the one status the frame
-  should read; an extra status is an overlap to fix, never one to predict.
+Before predicting, read `references/verify-checklist.md` and follow every rule
+in it. Predict before running, from the CR's own numbers, never from an
+existing definition, and never edit a prediction just to pass.
+
 - Run from `karta/sdk/` with absolute paths:
 
   ```bash
@@ -421,34 +258,8 @@ pod label code are stand-ins; every run on them counts as unverified.
   (`references/without-checkout.md`) in place of `./hack/karta-verify`, with
   the same flags.
 
-- Reconcile every mismatch and warning. Decide whether the path or the
-  understanding of the CRD is wrong first. Never edit the prediction just to
-  pass, and never adjust the checklist; look the symptom up in
-  `references/troubleshooting.md`, fix the path, and rerun.
-- Done means exit 0, with `--strict` unless a case in this step runs without
-  it.
-- Use a CR that defines its items inline for `--strict`. A CR that only
-  references them reports zero instances: run it without `--strict` and state
-  the expected zero in the summary.
-- A `fragmentedPodSpecDefinition` with no container path goes on the
-  component whose pods it describes, even when the root is not extracted. Check
-  its paths with jq, run without `--strict`, and predict
-  `podSpec: true` with no `containers`. Expect one `no containers` warning per
-  such child and no other; never point `containerPath` at the role spec to
-  silence it.
-- Run against a CR in another state (completed or failed) when one exists.
-- Multi-instance: run against a CR whose array has two entries (a hand-written
-  scratch CR is fine).
-- Run against a CR that omits each optional role. A fixed-field role (a KServe
-  transformer) warns when omitted: run without `--strict`, expect one warning
-  per omitted role. A map-keyed role is a multi-instance child (step 3).
-- Pod selectors: evaluate every `podSelector` path and `groupByKeyPaths` entry
-  with jq on a real pod
-  (`kubectl get pod -l <owner label> -o json | jq '.items[] | <path>'`, or the
-  pod saved in step 1). The `componentTypeSelector` must match, and the
-  `idPath` must return an instance id karta-verify printed. With no selectors,
-  check the owner chain; the component `ownerRef` names the `controller=true`
-  owner.
+- Done means exit 0, with `--strict` unless a case in
+  `references/verify-checklist.md` runs without it.
 
 karta-verify proves the read side only: keep every spec, scale and suspend
 path plain (step 4) and say in the summary that writes are unproven (The

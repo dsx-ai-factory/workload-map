@@ -5,8 +5,8 @@
 
 The why, the commands, and the operator-specific examples behind step 1 (where
 the facts come from) and step 8 (the recorded flow) of `SKILL.md`. The rules
-themselves are in `SKILL.md` and `references/ship-checklist.md`; this file
-explains and illustrates them.
+themselves are in `SKILL.md`, `references/facts-checklist.md`, and
+`references/ship-checklist.md`; this file explains and illustrates them.
 
 Why a recording: the run in step 7 checks one object once, while the recording
 checks every status frame the controller writes, and the replay suite checks it

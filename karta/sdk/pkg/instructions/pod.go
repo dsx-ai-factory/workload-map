@@ -6,11 +6,16 @@ package instructions
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 )
 
-// InferPodComponent infers the component name for the given pod based on component type selectors
+// InferPodComponent infers the component name for the given pod based on component type selectors.
+// A Karta with a single pod-bearing component returns it without evaluating its selector.
+// Otherwise every pod-bearing component is checked; a pod matching more than one of them is an
+// *AmbiguousPodComponentError.
 func InferPodComponent(ctx context.Context, podQuerier *resource.PodQuerier, summary *StructureSummary) (string, error) {
 	// If there is only one leaf component, the pod must match it
 	if len(summary.leafComponents) == 1 {
@@ -18,6 +23,7 @@ func InferPodComponent(ctx context.Context, podQuerier *resource.PodQuerier, sum
 	}
 
 	// Only check leaf components (have pod definitions)
+	var matched []string
 	for _, componentName := range summary.leafComponents {
 		leafDefinition := summary.componentDefinitionsByName[componentName]
 
@@ -28,13 +34,32 @@ func InferPodComponent(ctx context.Context, podQuerier *resource.PodQuerier, sum
 				return "", fmt.Errorf("failed to check if pod matches component %s: %w", componentName, err)
 			}
 			if matches {
-				return componentName, nil
+				matched = append(matched, componentName)
 			}
 		}
-
 	}
 
-	return "", fmt.Errorf("no component found for pod %s", podQuerier.GetPodName())
+	switch len(matched) {
+	case 0:
+		return "", fmt.Errorf("no component found for pod %s", podQuerier.GetPodName())
+	case 1:
+		return matched[0], nil
+	default:
+		// Sort the local copy only: summary.leafComponents keeps definition order for other readers.
+		slices.Sort(matched)
+		return "", &AmbiguousPodComponentError{PodName: podQuerier.GetPodName(), Components: matched}
+	}
+}
+
+// AmbiguousPodComponentError is returned when a pod matches the type selectors of more than one component.
+type AmbiguousPodComponentError struct {
+	PodName string
+	// Components holds the names of the matching components in sorted order.
+	Components []string
+}
+
+func (e *AmbiguousPodComponentError) Error() string {
+	return fmt.Sprintf("pod %s matches multiple components: %s", e.PodName, strings.Join(e.Components, ", "))
 }
 
 // InferPodComponentInstance infers the component instance for the given pod based on component instance selectors

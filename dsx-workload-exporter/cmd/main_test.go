@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/app"
+	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/config"
 )
 
 // TestMain runs the command in a child process for startup checks.
@@ -54,6 +58,34 @@ var _ = Describe("startup rejects invalid expressions", func() {
 			Expect(string(output)).To(ContainSubstring(tc.want))
 		})
 	}
+})
+
+var _ = Describe("scrape TLS settings", func() {
+	env := func(podIPs string) func(string) string {
+		return func(name string) string {
+			if name == "POD_IPS" {
+				return podIPs
+			}
+			return ""
+		}
+	}
+
+	It("passes the CA file and name on", func() {
+		scrape, err := scrapeTLS(config.ScrapeTLSConfig{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}, env("10.244.0.7"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scrape).To(Equal(app.Scrape{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}))
+	})
+
+	It("reads the Pod IP addresses from POD_IPS", func() {
+		scrape, err := scrapeTLS(config.ScrapeTLSConfig{CAFile: "/ca/ca.crt", PodIPs: true}, env("10.244.0.7,fd00::7"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scrape).To(Equal(app.Scrape{CAFile: "/ca/ca.crt", IPAddresses: []net.IP{net.ParseIP("10.244.0.7"), net.ParseIP("fd00::7")}}))
+	})
+
+	It("fails without them", func() {
+		_, err := scrapeTLS(config.ScrapeTLSConfig{PodIPs: true}, env(""))
+		Expect(err).To(MatchError(ContainSubstring("podIPs reads POD_IPS: no Pod IP addresses")))
+	})
 })
 
 var _ = Describe("command help", func() {

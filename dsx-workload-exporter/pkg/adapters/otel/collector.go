@@ -47,7 +47,8 @@ type discoveryFailure struct {
 	reason    string
 }
 
-// Register registers the KEP gauges. Unregister before shutting down the provider.
+// Register registers the KEP gauges. Unregister after shutting down the provider,
+// so a push reader's final collection still includes them.
 func Register(meter metric.Meter, s store.Capturer, excludeStatuses []v1alpha1.ResourceStatus) (metric.Registration, error) {
 	workloadIdentityLabels := []string{LabelNamespace, LabelWorkload, LabelWorkloadGroup, LabelWorkloadVersion, LabelWorkloadKind, LabelWorkloadUID}
 	c := &collector{

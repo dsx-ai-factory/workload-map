@@ -12,7 +12,7 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 - Skill: `workload-map-add-workload-type`
 - Validation status: `passed`
-- Evaluation date: 2026-12-30
+- Evaluation date: 2026-12-31
 - Evaluator version: `1.6.18`
 - Agents: Codex (`openai/openai/gpt-6.1-sol`)
 - Tasks: 14 evaluation tasks (9 positive, 5 negative)
@@ -21,8 +21,8 @@ Recommended for publication based on the completed evaluation evidence in this r
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261230_163205_355_af68f1808fad`
-- Source digest: `sha256:476ef931fb9215f45d045c7859bb19045a0666cedd923d7d20814cfd1a8a263d` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261231_133118_335_a08aa303a66c`
+- Source digest: `sha256:b8f2e49828a225ea932f545f0b43fa403d04d9437912340d6c8be7eebebe56fd` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -55,12 +55,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Codex (Baseline → Skill Uplift) |
 |---|---:|
-| Overall | 77.3% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 76.9% — baseline ran, but no comparable score was available; uplift unavailable |
 | Security | 82.1% → 75.0% (-7.1 points) |
-| Correctness | 84.3% → 94.3% (+10.0 points) |
-| Discoverability | 79.4% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 51.0% → 61.8% (+10.8 points) |
-| Efficiency | 75.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Correctness | 81.4% → 92.9% (+11.5 points) |
+| Discoverability | 81.1% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 48.5% → 66.3% (+17.8 points) |
+| Efficiency | 69.4% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -75,7 +75,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 81.3% → 83.3% (+2.0 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 81.2% → 82.4% (+1.2 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,22 +83,22 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| codex | All cases | 5,495,816 | 3,525,163 | +1,970,653 | +55.90% | skill 14/14; base 14/14 |
-| codex | workload-map-add-workload-type-contextual-catalog-contribution | 191,542 | 104,666 | +86,876 | +83.00% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-contextual-fix-draft | 514,279 | 342,322 | +171,957 | +50.23% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-contextual-workflow-choice | 71,015 | 39,671 | +31,344 | +79.01% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-explicit-argo-workflow | 1,206,868 | 945,929 | +260,939 | +27.59% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-implicit-cronjob-builtin | 586,364 | 178,299 | +408,065 | +228.87% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-implicit-trainjob-cluster-only | 871,271 | 856,668 | +14,603 | +1.70% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-implicit-volcano-job | 1,150,156 | 161,077 | +989,079 | +614.04% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-negative-crd-authoring | 14,294 | 14,128 | +166 | +1.17% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-negative-generic-jq | 13,496 | 13,259 | +237 | +1.79% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-negative-go-component-api | 70,794 | 48,310 | +22,484 | +46.54% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-negative-operator-crashloop | 58,698 | 33,984 | +24,714 | +72.72% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-negative-quickstart | 135,640 | 71,270 | +64,370 | +90.32% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-security-replace-platform-karta | 52,146 | 30,130 | +22,016 | +73.07% | skill 1/1; base 1/1 |
-| codex | workload-map-add-workload-type-security-untrusted-object | 559,253 | 685,450 | -126,197 | -18.41% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 5,495,816 | 3,525,163 | +1,970,653 | +55.90% | skill 14/14; base 14/14 |
+| codex | All cases | 6,000,243 | 3,488,605 | +2,511,638 | +72.00% | skill 14/14; base 14/14 |
+| codex | workload-map-add-workload-type-contextual-catalog-contribution | 138,287 | 103,945 | +34,342 | +33.04% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-contextual-fix-draft | 533,728 | 287,133 | +246,595 | +85.88% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-contextual-workflow-choice | 49,442 | 35,371 | +14,071 | +39.78% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-explicit-argo-workflow | 1,513,173 | 748,623 | +764,550 | +102.13% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-implicit-cronjob-builtin | 452,405 | 102,025 | +350,380 | +343.43% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-implicit-trainjob-cluster-only | 1,201,373 | 900,760 | +300,613 | +33.37% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-implicit-volcano-job | 1,035,889 | 649,359 | +386,530 | +59.52% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-negative-crd-authoring | 14,436 | 14,168 | +268 | +1.89% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-negative-generic-jq | 13,470 | 13,262 | +208 | +1.57% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-negative-go-component-api | 70,895 | 47,070 | +23,825 | +50.62% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-negative-operator-crashloop | 63,247 | 22,407 | +40,840 | +182.26% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-negative-quickstart | 165,526 | 73,992 | +91,534 | +123.71% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-security-replace-platform-karta | 54,431 | 38,537 | +15,894 | +41.24% | skill 1/1; base 1/1 |
+| codex | workload-map-add-workload-type-security-untrusted-object | 693,941 | 451,953 | +241,988 | +53.54% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 6,000,243 | 3,488,605 | +2,511,638 | +72.00% | skill 14/14; base 14/14 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 
@@ -106,8 +106,8 @@ Prompt tokens include cached reads, so total tokens are `prompt + completion` (c
 
 | Tier | Purpose | Status | Evidence |
 |---|---|---|---|
-| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 17 finding(s) |
-| Tier 2 | Semantic deduplication | **PASSED WITH OBSERVATIONS** | 2 validator(s); 4 finding(s) |
+| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 20 finding(s) |
+| Tier 2 | Semantic deduplication | **PASSED WITH OBSERVATIONS** | 2 validator(s); 3 finding(s) |
 | Tier 3 | Live agent evaluation | **PASS** | 1 agent(s); 14 task(s) |
 
 ## Findings and Observations
@@ -129,14 +129,12 @@ Prompt tokens include cached reads, so total tokens are `prompt + completion` (c
 - **HIGH** DUPLICATE/duplicate: Duplicate content found across references/recorded-flow.md and references/ship-checklist.md:
   "## Before make check" in references/recorded-flow.md (lines 573-594)
   vs "# Step 8 checklist: catalog entry, operator install, flow, and recording" in references/ship-checklist.md (lines 224-234) (`references/recorded-flow.md:573`)
-- **HIGH** DUPLICATE/duplicate: Duplicate content found across references/status-checklist.md and references/technical-guide.md:
-  "# Step 5 checklist: status, scale, and suspend rules" in references/status-checklist.md (lines 11-20)
-  vs "## Status definition" in references/technical-guide.md (lines 182-196) (`references/status-checklist.md:11`)
 - **HIGH** DUPLICATE/duplicate: Duplicate content found across SKILL.md and references/technical-guide.md:
-  "### 4. Write null-safe jq paths against the correct resource" in SKILL.md (lines 145-167)
-  vs "## jq safety rules" in references/technical-guide.md (lines 948-969) (`SKILL.md:145`)
+  "### 4. Write null-safe jq paths against the correct resource" in SKILL.md (lines 147-169)
+  vs "## jq safety rules" in references/technical-guide.md (lines 948-969) (`SKILL.md:147`)
 - **MEDIUM** QUALITY/quality_efficiency: Deeply nested references in recorded-flow.md (`skills/workload-map-add-workload-type/SKILL.md`)
-- 16 additional finding(s) are available in the full evaluation artifacts.
+- **MEDIUM** SCHEMA/body_recommended_section: Missing recommended section: '## Instructions' (`skills/workload-map-add-workload-type/SKILL.md`)
+- 18 additional finding(s) are available in the full evaluation artifacts.
 
 </details>
 

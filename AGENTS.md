@@ -108,6 +108,7 @@ recipe, so a workspace would change what you build locally but not what CI build
 - Self-documenting code; add a comment only when the *why* is non-obvious. No first-person pronouns (`I`, `we`).
 - No ticket, issue, PR or CVE identifiers in code or comments; tracker references go in the PR description.
 - Markdown: short sentences, no bold for emphasis, no emojis, no em-dash (U+2014), ASCII only.
+  - Exception: NVSkills CI writes `BENCHMARK.md`, `skill-card.md` and `skill.oms.sig` in a skill directory when it signs the skill. Leave them as it writes them, without an SPDX header and with its formatting: any edit breaks the signature until the next NVSkills CI run.
 
 ## Commits and Pull Requests
 

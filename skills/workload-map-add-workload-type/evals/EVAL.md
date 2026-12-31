@@ -3,8 +3,9 @@
 
 # workload-map-add-workload-type evaluation contract
 
-`evals.json` holds 14 cases: 9 positive and 5 negative. Claude Code and Codex
-run every case with and without the skill, one attempt per arm: 56 trials.
+`evals.json` holds 14 cases: 9 positive and 5 negative. NVSkills CI runs
+every case with Codex, as `BENCHMARK.md` records, with and without the skill,
+one attempt per arm: 28 trials. A local run can add Claude Code for 56.
 Authoring cases take longer than question cases, so the central run must
 confirm the one-hour NV-CARPS limit. If it does not hold, drop the CronJob
 case first; it overlaps a shipped catalog entry. The Volcano case overlaps one

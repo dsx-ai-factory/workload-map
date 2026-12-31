@@ -828,6 +828,13 @@ func TestUnsupportedVersionNamesResolvableVersions(t *testing.T) {
 			covered:   "Job.batch",
 		},
 		{
+			name:      "only the case of the kind is wrong",
+			kartas:    []*v1alpha1.Karta{job("a", "batch", "v1")},
+			gvk:       schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "job"},
+			available: "v1",
+			covered:   "Job.batch",
+		},
+		{
 			name:      "two spellings: only versions of the requested one",
 			kartas:    []*v1alpha1.Karta{job("a", "batch", "v1"), lowerJob("b", "v2")},
 			gvk:       requested,
@@ -862,13 +869,15 @@ func TestUnsupportedVersionNamesResolvableVersions(t *testing.T) {
 			}
 			wantErr := noDefinitionMessage + ": " + definitions.FormatGVK(tt.gvk)
 			wantHint := noDefinitionHint
-			if tt.available != "" {
+			switch {
+			case tt.available == "":
+			case tt.covered != "":
+				wantErr += "; available versions of kind Job: " + tt.available
+				wantHint = "definitions cover " + tt.covered + " at versions: " + tt.available +
+					"; write the manifest at one of them, with the kind spelled Job"
+			default:
 				wantErr += "; available versions: " + tt.available
-				covered := tt.covered
-				if covered == "" {
-					covered = tt.gvk.GroupKind().String()
-				}
-				wantHint = "definitions cover " + covered + " at versions: " + tt.available +
+				wantHint = "definitions cover " + tt.gvk.GroupKind().String() + " at versions: " + tt.available +
 					"; write the manifest at one of them, or apply a Karta definition for this version"
 			}
 			if err.Error() != wantErr {

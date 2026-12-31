@@ -406,11 +406,20 @@ func unsupportedVersion(resolver *definitions.Resolver, gvk schema.GroupVersionK
 	// Most stable first, as get lists a kind's versions.
 	slices.SortFunc(versions, func(a, b string) int { return version.CompareKubeAwareVersionStrings(b, a) })
 	available := strings.Join(versions, ", ")
+	// A version list alone would not tell a reader that the kind is misspelled.
+	misspelled := covered != gvk.GroupKind()
+	label := "available versions"
+	if misspelled {
+		label += " of kind " + covered.Kind
+	}
 	miss := noDefinitionFor(gvk)
-	miss.err = fmt.Errorf("%w; available versions: %s", miss.err, available)
+	miss.err = fmt.Errorf("%w; %s: %s", miss.err, label, available)
 	miss.subject.Hint = fmt.Sprintf("definitions cover %s at versions: %s; write the manifest at one of them",
 		covered, available)
-	if !catalogOnly {
+	switch {
+	case misspelled:
+		miss.subject.Hint += ", with the kind spelled " + covered.Kind
+	case !catalogOnly:
 		miss.subject.Hint += ", or apply a Karta definition for this version"
 	}
 	return miss

@@ -170,7 +170,18 @@ kli validate <FILE> [options]
 
 Give a path, or `-` to read the definition from standard input. The input must hold exactly one definition. Documents that are blank or hold only comments are ignored. The validation is static and fully local, so the command needs no cluster and no kubeconfig. It reports whether the definition is well formed, not whether it maps a workload correctly. It also does not reject unknown field names.
 
-The command has no options of its own. Its exit code is the interface for scripts. For the exit codes, refer to [Exit Codes](#exit-codes).
+| Option | Description |
+| --- | --- |
+| `-o`, `--output` | The output format: `table` or `json`. The default is `table`, the text report. Only this option selects JSON. An output format set in the config file or in `KARTA_OUTPUT` does not apply to `kli validate`. |
+
+The JSON output is one object on standard output for every result, including a file that cannot be read or parsed, or that holds more than one document. Errors still go to standard error, and the exit code does not change. For the exit codes, refer to [Exit Codes](#exit-codes). The object has the following fields:
+
+| Field | Description |
+| --- | --- |
+| `file` | The path that you gave, or `stdin` for `-`. |
+| `valid` | `true` when the definition is valid. |
+| `gvk` | The group, version, and kind of the root component, such as `kubeflow.org/v1/PyTorchJob`. It is empty when the file cannot be parsed or names no root kind. |
+| `findings` | The problems found, each an object with a `message`. It is empty for a valid definition. For a file that cannot be read or parsed, or that holds more than one document, it holds that error. |
 
 Examples:
 
@@ -180,6 +191,9 @@ kli validate ./my-karta.yaml
 
 # In a pipeline
 cat my-karta.yaml | kli validate -
+
+# For an editor or CI
+kli validate ./my-karta.yaml -o json
 ```
 
 ## kli config view

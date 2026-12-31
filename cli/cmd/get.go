@@ -244,11 +244,7 @@ func runGet(cmd *cobra.Command, opts *getOptions, format generator.Output) (err 
 	// Warnings go out last, after the rows and before main reports any error, so
 	// a long table cannot scroll them out of view.
 	var warnings []string
-	defer func() {
-		if writeErr := printWarnings(cmd.ErrOrStderr(), warnings); err == nil {
-			err = writeErr
-		}
-	}()
+	defer func() { err = reportWarnings(cmd, warnings, err) }()
 
 	var look lookup
 	look, warnings, err = resolveLookup(ctx, cmd, opts)

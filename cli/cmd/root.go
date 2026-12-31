@@ -67,6 +67,8 @@ func NewRootCommand() *cobra.Command {
 	withOutput(cmd, cmd.PersistentFlags(), generator.OutputWide)
 	withConfig(cmd)
 	cmd.PersistentFlags().Bool(flagCatalogExperimentalDefinitions, false, "Include experimental Karta definitions")
+	cmd.PersistentFlags().Bool(flagWarningsAsErrors, false,
+		"Exit with code 1 when get, describe or definitions prints a warning and would otherwise succeed")
 
 	cmd.AddCommand(newGetCommand())
 	cmd.AddCommand(newDescribeCommand())

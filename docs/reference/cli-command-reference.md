@@ -15,7 +15,7 @@ kli [command] [options]
 To print the version of the CLI, run `kli --version` or `kli -v`. To print the help of a command, run the command with `--help` or `-h`.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` and the `kli config view` command are available in CLI builds after v0.4.1.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get`, the `kli config view` command, and the `--warnings-as-errors` option are available in CLI builds after v0.4.1.
 </Note>
 
 ## Commands
@@ -253,6 +253,7 @@ Every command accepts the following options.
 | `--config <path>` | The path to the config file. The default is the value of `$KARTA_CONFIG`, or `$HOME/.karta/config.yaml`. |
 | `-n`, `--namespace <namespace>` | The namespace scope for the request. |
 | `-o`, `--output` | The output format. The formats that each command accepts are listed with the command. |
+| `--warnings-as-errors` | Makes `kli get`, `kli describe`, and `kli definitions` exit with code `1` when they print a warning and would otherwise succeed. The output and the warnings do not change. A command that fails keeps its own exit code. The other commands print no warnings. |
 | `-h`, `--help` | Prints the help of the command. |
 | `-v`, `--version` | Prints the version of the CLI. Only the root command accepts it. |
 
@@ -308,7 +309,7 @@ For `kli get` and `kli describe`:
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The command succeeded. |
-| `1` | A general failure, such as an unreachable cluster or an authentication failure. |
+| `1` | A general failure, such as an unreachable cluster or an authentication failure. With `--warnings-as-errors`, also a command that printed a warning. |
 | `2` | An invalid option value or argument. |
 | `3` | No workload of the requested type has the requested name. |
 | `4` | No definition covers the requested type. |

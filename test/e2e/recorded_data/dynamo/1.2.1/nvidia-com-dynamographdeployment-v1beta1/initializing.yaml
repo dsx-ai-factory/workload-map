@@ -1,0 +1,243 @@
+events:
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:32:37Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-initializing
+      namespace: test-px777
+      uid: ceda7cf0-e6a7-4f11-9cb0-9dd7fe9bc4e4
+    spec:
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      state: ""
+  phases:
+  - Undefined
+  resourceVersion: "6520519"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/current-worker-hash: d7ff73ae
+        nvidia.com/current-worker-hash-v2: 7ab39585
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:32:37Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-initializing
+      namespace: test-px777
+      uid: ceda7cf0-e6a7-4f11-9cb0-9dd7fe9bc4e4
+    spec:
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      state: ""
+  phases:
+  - Undefined
+  resourceVersion: "6520520"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/current-worker-hash: d7ff73ae
+        nvidia.com/current-worker-hash-v2: 7ab39585
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:32:37Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-initializing
+      namespace: test-px777
+      uid: ceda7cf0-e6a7-4f11-9cb0-9dd7fe9bc4e4
+    spec:
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: busybox:99.99.99
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      conditions:
+      - lastTransitionTime: "2026-12-14T13:32:37Z"
+        message: 'Resources not ready: karta-e2e-dynamo-v1beta1-initializing-decode-d7ff73ae:
+          Component deployment not ready - Available condition not true; karta-e2e-dynamo-v1beta1-initializing-frontend:
+          Component deployment not ready - Available condition not true'
+        reason: some_resources_are_not_ready
+        status: "False"
+        type: Ready
+      observedGeneration: 1
+      state: pending
+  phases:
+  - Initializing
+  resourceVersion: "6520555"
+  state: Initializing
+flow: initializing
+kartaFile: docs/catalog/nvidia-com-dynamographdeployment-v1beta1.yaml
+kartaName: nvidia-com-dynamographdeployment-v1beta1
+operator: dynamo
+result:
+  succeeded: true
+schemaVersion: 1
+summary:
+- amount: 2
+  phases:
+  - Undefined
+- amount: 1
+  phases:
+  - Initializing
+version: 1.2.1
+want: Initializing

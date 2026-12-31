@@ -20,8 +20,12 @@ main() {
   trap 'rm -rf "${tmp}"' EXIT
   curl -fsSL -o "${tmp}/dynamo-platform.tgz" \
     "https://helm.ngc.nvidia.com/nvidia/ai-dynamo/charts/dynamo-platform-${DYNAMO_VERSION}.tgz"
+  # Grove is installed in this cluster but stays off in the operator: the
+  # no-multinode-orchestrator flow needs a multinode graph to find no orchestrator.
+  # The chart default is already false; the pin keeps a future default from
+  # silently turning the flow into a running graph.
   helm upgrade -i dynamo-platform "${tmp}/dynamo-platform.tgz" -n dynamo-system --create-namespace \
-    --set global.etcd.install=true --wait --timeout 8m >/dev/null
+    --set global.etcd.install=true --set global.grove.enabled=false --wait --timeout 8m >/dev/null
   # Dummy HF token: the mocker references the secret but downloads no model.
   ensure_secret default hf-token-secret HF_TOKEN=dummy
 }

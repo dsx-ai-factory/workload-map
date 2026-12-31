@@ -1,0 +1,250 @@
+events:
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:33:19Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-multinode
+      namespace: test-px777
+      uid: 6ee89a86-ffa3-4f69-9b0b-8df30a66d9ac
+    spec:
+      backendFramework: vllm
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - multinode:
+          nodeCount: 2
+        name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      state: ""
+  phases:
+  - Undefined
+  resourceVersion: "6521020"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/current-worker-hash: 010b1b97
+        nvidia.com/current-worker-hash-v2: 8fef61e3
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:33:19Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-multinode
+      namespace: test-px777
+      uid: 6ee89a86-ffa3-4f69-9b0b-8df30a66d9ac
+    spec:
+      backendFramework: vllm
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - multinode:
+          nodeCount: 2
+        name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      state: ""
+  phases:
+  - Undefined
+  resourceVersion: "6521022"
+  state: Undefined
+- kind: STATE
+  object:
+    apiVersion: nvidia.com/v1beta1
+    kind: DynamoGraphDeployment
+    metadata:
+      annotations:
+        nvidia.com/current-worker-hash: 010b1b97
+        nvidia.com/current-worker-hash-v2: 8fef61e3
+        nvidia.com/dynamo-operator-origin-version: 1.2.1
+      creationTimestamp: "2026-12-14T13:33:19Z"
+      finalizers:
+      - nvidia.com/finalizer
+      generation: 1
+      name: karta-e2e-dynamo-v1beta1-multinode
+      namespace: test-px777
+      uid: 6ee89a86-ffa3-4f69-9b0b-8df30a66d9ac
+    spec:
+      backendFramework: vllm
+      components:
+      - name: Frontend
+        podTemplate:
+          spec:
+            containers:
+            - image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+        replicas: 1
+        type: frontend
+      - multinode:
+          nodeCount: 2
+        name: decode
+        podTemplate:
+          spec:
+            containers:
+            - args:
+              - --model-path
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --model-name
+              - nvidia/Llama-3.1-8B-Instruct-FP8
+              - --speedup-ratio
+              - "1.0"
+              - --planner-profile-data
+              - /workspace/components/src/dynamo/planner/tests/data/profiling_results/H200_TP1P_TP1D
+              command:
+              - python3
+              - -m
+              - dynamo.mocker
+              envFrom:
+              - secretRef:
+                  name: hf-token-secret
+              image: nvcr.io/nvidia/ai-dynamo/dynamo-planner:1.2.1
+              imagePullPolicy: IfNotPresent
+              name: main
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+              workingDir: /workspace
+        replicas: 1
+        type: decode
+    status:
+      conditions:
+      - lastTransitionTime: "2026-12-14T13:33:19Z"
+        message: 'failed to reconcile Dynamo components deployments: no multinode
+          orchestrator available'
+        reason: failed_to_reconcile_the_resources
+        status: "False"
+        type: Ready
+      state: failed
+  phases:
+  - Failed
+  resourceVersion: "6521056"
+  state: Failed
+flow: no-multinode-orchestrator
+kartaFile: docs/catalog/nvidia-com-dynamographdeployment-v1beta1.yaml
+kartaName: nvidia-com-dynamographdeployment-v1beta1
+operator: dynamo
+result:
+  succeeded: true
+schemaVersion: 1
+summary:
+- amount: 2
+  phases:
+  - Undefined
+- amount: 1
+  phases:
+  - Failed
+version: 1.2.1
+want: Failed

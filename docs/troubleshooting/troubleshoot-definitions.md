@@ -11,6 +11,7 @@ This page lists the errors that can occur when you write a definition, with the 
 - Structure validation errors, which the validator reports. They are on this page.
 - jq path errors, which occur when a path fails to parse, compile, or run. For more information, refer to [Troubleshoot jq Paths](troubleshoot-jq-paths.md).
 - Accessor errors, which occur at runtime when code reads a definition that is missing a part, or when a pod cannot be matched to an instance. For more information, refer to [Troubleshoot the Go Library](troubleshoot-the-go-library.md).
+- Pod matching errors, which occur at runtime when a pod matches more than one component. They are on this page.
 - Silent mistakes, which pass validation but produce wrong behavior. They are at the end of this page.
 
 If you are new to writing definitions, start with the [tutorial](../getting-started/tutorial-write-your-first-workload-definition.md). For the full field reference, refer to the [Workload Definition Spec](../reference/workload-definition-spec.md).
@@ -50,7 +51,7 @@ The pod-group check applies to the older `gangScheduling.podGroups` format. The 
 
 ## Pod Matching Errors
 
-The following error appears when the SDK or the exporter matches a pod to a component. The validator does not report it, because it depends on the labels and fields of real pods.
+The following error appears when the SDK matches a pod to a component. The exporter does not show the message. It leaves a new pod without a component, and a pod that it already attributed to the same workload keeps that component. The validator does not report this error, because it depends on the labels and fields of real pods.
 
 | Error message | Cause | Fix |
 | --- | --- | --- |

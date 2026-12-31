@@ -21,13 +21,20 @@ type ObjectSelector struct {
 	Selector   *metav1.LabelSelector `json:"selector" yaml:"selector"`
 }
 
+// IsValidGroupVersion reports whether gv has an optional DNS-1123 subdomain group
+// and a DNS-1035 label version.
+func IsValidGroupVersion(gv schema.GroupVersion) bool {
+	return len(validation.IsDNS1035Label(gv.Version)) == 0 &&
+		(gv.Group == "" || len(validation.IsDNS1123Subdomain(gv.Group)) == 0)
+}
+
 func compileObjectSelectors(rules []ObjectSelector) (map[schema.GroupVersionKind]labels.Selector, error) {
 	result := make(map[schema.GroupVersionKind]labels.Selector, len(rules))
 	for i, rule := range rules {
 		var gvk schema.GroupVersionKind
 		if rule.APIVersion != "" || rule.Kind != "" {
 			gv, err := schema.ParseGroupVersion(rule.APIVersion)
-			if err != nil || len(validation.IsDNS1035Label(gv.Version)) != 0 || len(validation.IsCIdentifier(rule.Kind)) != 0 || (gv.Group != "" && len(validation.IsDNS1123Subdomain(gv.Group)) != 0) {
+			if err != nil || !IsValidGroupVersion(gv) || len(validation.IsCIdentifier(rule.Kind)) != 0 {
 				return nil, fmt.Errorf("selection.rootSelectors[%d] requires both a valid apiVersion and kind, or neither: %q %q", i, rule.APIVersion, rule.Kind)
 			}
 			gvk = gv.WithKind(rule.Kind)

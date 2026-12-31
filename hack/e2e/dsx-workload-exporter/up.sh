@@ -25,6 +25,11 @@ docker image inspect --platform "$platform" busybox:1.37.0 >/dev/null 2>&1 ||
   docker pull --platform "$platform" busybox:1.37.0
 docker image save --platform "$platform" busybox:1.37.0 -o "$ARTIFACTS/busybox.tar"
 kind load image-archive "$ARTIFACTS/busybox.tar" --name "$CLUSTER_NAME"
+# The HTTPS spec leaves its release running so a failed run can be inspected.
+# Remove it before anything below restarts, so its Pod's memory is free on a
+# small cluster. The spec also removes it itself, for direct test reruns.
+helm uninstall exporter-e2e-tls --namespace exporter-e2e-tls \
+  --ignore-not-found --wait --cascade foreground --timeout 2m
 # Reuse the recorder's pinned installers, without its full operator stack.
 for operator in jobset lws; do
   bash "$ROOT/hack/e2e/operators/$operator/install.sh"

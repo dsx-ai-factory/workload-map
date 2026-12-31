@@ -7,12 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/samber/lo"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/resource"
 )
+
+// ErrSubtreeReplicaCountExceedsInt32 is returned by CalculateSubtreeScale when a subtree total does not fit in an int32.
+var ErrSubtreeReplicaCountExceedsInt32 = errors.New("subtree replica count exceeds int32")
 
 // PodGroupingEffectiveComponent contains the effective component information for pod grouping
 type PodGroupingEffectiveComponent struct {
@@ -80,7 +84,8 @@ type SubtreeRoot struct {
 	InstanceId    *string
 }
 
-// CalculateSubtreeScale calculates the aggregated scale for a component subtree
+// CalculateSubtreeScale calculates the aggregated scale for a component subtree.
+// It returns ErrSubtreeReplicaCountExceedsInt32 when the total does not fit in an int32.
 func CalculateSubtreeScale(ctx context.Context, componentName string, instanceId *string, factory *resource.ComponentFactory, summary *StructureSummary) (int32, error) {
 	if instanceId != nil && *instanceId == "" {
 		return 0, fmt.Errorf("instance id is empty")
@@ -130,7 +135,10 @@ func calculateSubtreeScaleByDefinition(ctx context.Context, currentComponentName
 	} else {
 		// Sum all scales for this component (array/map cases)
 		for _, scale := range scales {
-			currentComponentScale += getEffectiveMinReplicas(&scale)
+			currentComponentScale, err = addReplicaCounts(currentComponentScale, getEffectiveMinReplicas(&scale))
+			if err != nil {
+				return 0, err
+			}
 		}
 	}
 
@@ -148,7 +156,10 @@ func calculateSubtreeScaleByDefinition(ctx context.Context, currentComponentName
 		if err != nil {
 			return 0, err
 		}
-		childrenSum += childScale
+		childrenSum, err = addReplicaCounts(childrenSum, childScale)
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	// If child components have no scale definitions, assume the scale is defined in a higher level
@@ -162,7 +173,11 @@ func calculateSubtreeScaleByDefinition(ctx context.Context, currentComponentName
 	}
 
 	// If both current component and children have scale definitions, multiply the current component scale by the children sum
-	return currentComponentScale * childrenSum, nil
+	product := int64(currentComponentScale) * int64(childrenSum)
+	if product > math.MaxInt32 {
+		return 0, ErrSubtreeReplicaCountExceedsInt32
+	}
+	return int32(product), nil
 }
 
 // calculateSubtreeScaleByLeaves is a fallback method for cases where the Karta does not contain any scale definition.
@@ -223,4 +238,13 @@ func getEffectiveMinReplicas(scale *resource.Scale) int32 {
 	}
 
 	return 0 // Assume the scale is defined in a higher level
+}
+
+// addReplicaCounts returns a + b, or an error when the sum does not fit in an int32.
+func addReplicaCounts(a, b int32) (int32, error) {
+	sum := int64(a) + int64(b)
+	if sum > math.MaxInt32 {
+		return 0, ErrSubtreeReplicaCountExceedsInt32
+	}
+	return int32(sum), nil
 }

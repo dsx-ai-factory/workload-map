@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.yaml.in/yaml/v3"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/dsx-ai-factory/workload-map/dsx-workload-exporter/pkg/kartadefinitioninventory"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
@@ -196,6 +197,63 @@ var _ = Describe("status exclusions", func() {
 			_, err := loadConfig("metrics: {excludeStatuses: [\""+value+"\"]}", nil)
 			Expect(err).To(MatchError(ContainSubstring("unknown excluded status")))
 		}
+	})
+})
+
+var _ = Describe("Prometheus delivery TLS", func() {
+	It("serves plain HTTP by default", func() {
+		cfg, err := loadConfig("", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS).To(BeZero())
+	})
+
+	It("loads the certificate and key paths", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS).To(Equal(ServingTLSConfig{CertFile: "/tls/tls.crt", KeyFile: "/tls/tls.key"}))
+	})
+
+	It("loads how Prometheus verifies the certificate", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, serverName: exporter.test}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}))
+	})
+
+	It("loads that Prometheus verifies the Pod IP addresses", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, podIPs: true}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", PodIPs: true}))
+	})
+
+	DescribeTable("rejects scrape settings without a certificate",
+		func(scrape string) {
+			_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {scrape: "+scrape+"}}}}", nil)
+			Expect(err).To(MatchError(ContainSubstring("tls.scrape requires certFile and keyFile")))
+		},
+		Entry("a CA", "{caFile: /ca/ca.crt}"),
+		Entry("the Pod IP addresses", "{podIPs: true}"),
+	)
+
+	It("rejects the Pod IP addresses together with a name, which Prometheus verifies instead", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {serverName: exporter.test, podIPs: true}}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring("set serverName or podIPs, not both")))
+	})
+
+	DescribeTable("rejects a certificate without its key and the reverse",
+		func(content string) {
+			_, err := loadConfig(content, nil)
+			Expect(err).To(MatchError(ContainSubstring("certFile and keyFile must be set together")))
+		},
+		Entry("certificate only", "metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt}}}}"),
+		Entry("key only", "metrics: {delivery: {prometheus: {tls: {keyFile: /tls/tls.key}}}}"),
+	)
+
+	It("rejects an unknown key", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {existingSecret: dsx-exporter-tls}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown field "existingSecret"`)))
 	})
 })
 
@@ -413,6 +471,68 @@ var _ = Describe("Karta definition sources", func() {
 		Entry("a mistyped one in a source", "kartaDefinitionSource:\n  cluster:\n    exlude: [a]\n"),
 		Entry("labelSelector in the catalog source", "kartaDefinitionSource:\n  catalog:\n    labelSelector: {}\n"),
 		Entry("labelSelector in the cluster source", "kartaDefinitionSource:\n  cluster:\n    labelSelector: {}\n"),
+	)
+})
+
+var _ = Describe("selection kind syntax", func() {
+	DescribeTable("rejects a malformed kind from the file and names the setting and original index",
+		func(content, want string) {
+			_, err := loadConfig(content, nil)
+			Expect(err).To(MatchError(ContainSubstring(want)))
+		},
+		Entry("bad kind at index 2", "selection: {requiredWatchKinds: [v1/Pod, batch/v1/Job, apps/v1/Deployment!]}\n", `selection.requiredWatchKinds[2]: invalid kind "apps/v1/Deployment!"`),
+		Entry("underscore kind at index 1", "selection: {ignoredOwnerKinds: [v1/Pod, example.io/v1/Widget_Set]}\n", `selection.ignoredOwnerKinds[1]: invalid kind "example.io/v1/Widget_Set"`),
+		Entry("uppercase group", "selection: {ignoredOwnerKinds: [Apps/v1/Deployment]}\n", `selection.ignoredOwnerKinds[0]: invalid kind "Apps/v1/Deployment"`),
+		Entry("underscore in group", "selection: {ignoredOwnerKinds: [ex_ample.io/v1/W]}\n", `selection.ignoredOwnerKinds[0]: invalid kind "ex_ample.io/v1/W"`),
+		Entry("group starting with a dash", "selection: {requiredWatchKinds: [-apps/v1/Deployment]}\n", `selection.requiredWatchKinds[0]: invalid kind "-apps/v1/Deployment"`),
+		Entry("version starting with a digit", "selection: {requiredWatchKinds: [apps/1v/Deployment]}\n", `selection.requiredWatchKinds[0]: invalid kind "apps/1v/Deployment"`),
+		Entry("dotted version", "selection: {requiredWatchKinds: [apps/v1.0/Deployment]}\n", `selection.requiredWatchKinds[0]: invalid kind "apps/v1.0/Deployment"`),
+		Entry("kind starting with a digit", "selection: {ignoredOwnerKinds: [v1/1Pod]}\n", `selection.ignoredOwnerKinds[0]: invalid kind "v1/1Pod"`),
+		Entry("repeat before a bad version", "selection: {requiredWatchKinds: [v1/Pod, v1/Pod, apps/V1/Deployment]}\n", `selection.requiredWatchKinds[2]: invalid kind "apps/V1/Deployment"`),
+		Entry("padded repeat before a bad kind", "selection: {ignoredOwnerKinds: [' v1/Pod ', v1/Pod, v1/Pod!]}\n", `selection.ignoredOwnerKinds[2]: invalid kind "v1/Pod!"`),
+		Entry("kind only", "selection: {requiredWatchKinds: [v1/Pod, Pod]}\n", `selection.requiredWatchKinds[1]: invalid kind "Pod": expected group/version/Kind or version/Kind`),
+		Entry("extra segment", "selection: {requiredWatchKinds: [apps/v1/Deployment/extra]}\n", `selection.requiredWatchKinds[0]: invalid kind "apps/v1/Deployment/extra": expected group/version/Kind or version/Kind`),
+		Entry("empty group", "selection: {ignoredOwnerKinds: [v1/Pod, /v1/Pod]}\n", `selection.ignoredOwnerKinds[1]: invalid kind "/v1/Pod": every segment must be nonempty and exact`),
+		Entry("empty version", "selection: {ignoredOwnerKinds: [apps//Deployment]}\n", `selection.ignoredOwnerKinds[0]: invalid kind "apps//Deployment": every segment must be nonempty and exact`),
+		Entry("empty kind", "selection: {requiredWatchKinds: [apps/v1/]}\n", `selection.requiredWatchKinds[0]: invalid kind "apps/v1/": every segment must be nonempty and exact`),
+		Entry("inner whitespace", "selection: {requiredWatchKinds: [v1/Pod, 'ap ps/v1/Deployment']}\n", `selection.requiredWatchKinds[1]: invalid kind "ap ps/v1/Deployment": every segment must be nonempty and exact`),
+	)
+
+	DescribeTable("loads well-formed kinds in both settings",
+		func(list string, want []schema.GroupVersionKind) {
+			cfg, err := loadConfig("selection:\n  ignoredOwnerKinds: "+list+"\n  requiredWatchKinds: "+list+"\n", nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect([]schema.GroupVersionKind(cfg.Selection.IgnoredOwnerKinds)).To(Equal(want))
+			Expect([]schema.GroupVersionKind(cfg.Selection.RequiredWatchKinds)).To(Equal(want))
+		},
+		Entry("core kind", "[v1/Pod]", []schema.GroupVersionKind{{Version: "v1", Kind: "Pod"}}),
+		Entry("grouped kind", "[apps/v1/Deployment]", []schema.GroupVersionKind{{Group: "apps", Version: "v1", Kind: "Deployment"}}),
+		Entry("dotted group and beta version", "[example.io/v1beta1/Widget]", []schema.GroupVersionKind{{Group: "example.io", Version: "v1beta1", Kind: "Widget"}}),
+		Entry("CRD kind with an inner hyphen", "[example.org/v1/Training-Job]", []schema.GroupVersionKind{{Group: "example.org", Version: "v1", Kind: "Training-Job"}}),
+		Entry("padded and repeated entries", "[' v1/Pod ', v1/Pod, apps/v1/Deployment]", []schema.GroupVersionKind{{Version: "v1", Kind: "Pod"}, {Group: "apps", Version: "v1", Kind: "Deployment"}}),
+	)
+
+	DescribeTable("validates kinds set in code",
+		func(ignored, required Kinds, want string) {
+			cfg := DefaultConfig()
+			cfg.Selection.IgnoredOwnerKinds = ignored
+			cfg.Selection.RequiredWatchKinds = required
+			err := cfg.Validate()
+			if want == "" {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(err).To(MatchError(want))
+		},
+		Entry("core, grouped and hyphenated CRD kinds", Kinds{{Version: "v1", Kind: "Pod"}}, Kinds{{Group: "apps", Version: "v1", Kind: "Deployment"}, {Group: "example.org", Version: "v1", Kind: "Training-Job"}}, ""),
+		Entry("bad kind at index 2", nil, Kinds{{Version: "v1", Kind: "Pod"}, {Group: "batch", Version: "v1", Kind: "Job"}, {Group: "apps", Version: "v1", Kind: "Deployment!"}}, `selection.requiredWatchKinds[2]: invalid kind "apps/v1/Deployment!"`),
+		Entry("underscore kind at index 1", Kinds{{Version: "v1", Kind: "Pod"}, {Group: "example.io", Version: "v1", Kind: "Widget_Set"}}, nil, `selection.ignoredOwnerKinds[1]: invalid kind "example.io/v1/Widget_Set"`),
+		Entry("bad group", Kinds{{Group: "Apps", Version: "v1", Kind: "Deployment"}}, nil, `selection.ignoredOwnerKinds[0]: invalid kind "Apps/v1/Deployment"`),
+		Entry("bad version", nil, Kinds{{Group: "apps", Version: "v1.0", Kind: "Deployment"}}, `selection.requiredWatchKinds[0]: invalid kind "apps/v1.0/Deployment"`),
+		Entry("empty version", Kinds{{Kind: "Pod"}}, nil, `selection.ignoredOwnerKinds[0]: invalid kind "/Pod"`),
+		Entry("empty kind", nil, Kinds{{Version: "v1"}}, `selection.requiredWatchKinds[0]: invalid kind "v1/"`),
+		Entry("repeated ignored kind", Kinds{{Version: "v1", Kind: "Pod"}, {Version: "v1", Kind: "Pod"}}, nil, `selection.ignoredOwnerKinds[1]: repeated kind "v1/Pod"`),
+		Entry("repeated required kind", nil, Kinds{{Version: "v1", Kind: "Pod"}, {Version: "v1", Kind: "Pod"}}, `selection.requiredWatchKinds[1]: repeated kind "v1/Pod"`),
 	)
 })
 

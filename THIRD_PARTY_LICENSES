@@ -13,12 +13,12 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/onsi/ginkgo/v2
 - Name: github.com/onsi/ginkgo/v2
-- Version: v2.38.0
+- Version: v2.40.2
 - License: MIT
 
 ### github.com/onsi/gomega
 - Name: github.com/onsi/gomega
-- Version: v1.46.0
+- Version: v1.47.4
 - License: MIT
 
 ### github.com/samber/lo
@@ -83,7 +83,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/google/pprof
 - Name: github.com/google/pprof
-- Version: v0.0.0-20261211224611-a146631e369a
+- Version: v0.0.0-20261213200306-ca7c90aa472b
 - License: Apache-2.0
 
 ### github.com/itchyny/timefmt-go
@@ -438,7 +438,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### github.com/prometheus/common
 - Name: github.com/prometheus/common
-- Version: v0.74.0
+- Version: v0.75.0
 - License: Apache-2.0
 
 ### github.com/prometheus/otlptranslator

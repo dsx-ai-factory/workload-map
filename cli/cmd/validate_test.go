@@ -180,6 +180,150 @@ metadata:
 		})
 	})
 
+	Describe("input with several YAML documents", func() {
+		// Every case runs through both input paths, since each reads its own way.
+		validateBoth := func(content string, check func(stdout string, err error)) {
+			GinkgoHelper()
+			stdout, _, err := runValidate("", writeDefinition(content))
+			check(stdout, err)
+			stdout, _, err = runValidate(content, "-")
+			check(stdout, err)
+		}
+
+		DescribeTable("rejects content beyond the definition",
+			func(before, after string) {
+				validateBoth(before+readCatalog(pytorchCatalog)+after, func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(exitStatus(err)).To(Equal(ExitUsage))
+					Expect(err).To(MatchError(ContainSubstring("holds more than one YAML document")))
+					Expect(stdout).To(BeEmpty())
+				})
+			},
+			Entry("a second valid definition", "", "---\n"+readCatalog(pytorchCatalog)),
+			Entry("a second invalid definition", "", "---\n"+brokenDefinition),
+			Entry("a malformed document", "", "---\nspec: [broken\n"),
+			Entry("a malformed document on the separator line", "", "--- kind: Karta\n"),
+			Entry("a document after an empty one", "", "---\n---\n# comment\n---\nkind: Karta\n"),
+			Entry("a document on the separator line", "", "--- {kind: Karta}\n"),
+			Entry("a document after an end marker", "", "...\n---\nkind: Karta\n"),
+			Entry("content after an end marker", "", "...\nkind: Karta\n"),
+			Entry("an empty mapping", "", "---\n{}\n"),
+			Entry("a scalar", "", "---\ntext\n"),
+			Entry("an empty string", "", "---\n\"\"\n"),
+			Entry("an explicit null", "", "---\nnull\n"),
+			Entry("a tilde null", "", "---\n~\n"),
+			Entry("a tagged null", "", "--- !!null\n"),
+			Entry("a bare tag", "", "--- !\n"),
+			Entry("a bare tag on its own line", "", "---\n!\n"),
+			Entry("an explicit null first", "null\n---\n", ""),
+			Entry("an anchor without a value first", "--- &empty\n---\n", ""),
+			Entry("CRLF line endings", "", "---\r\nkind: Karta\r\n"),
+		)
+
+		DescribeTable("checks a leading bare tag as the definition",
+			func(before string) {
+				validateBoth(before+readCatalog(pytorchCatalog), func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(exitStatus(err)).To(Equal(ExitUsage))
+					Expect(err).To(MatchError(ContainSubstring("cannot unmarshal string")))
+					Expect(stdout).To(BeEmpty())
+				})
+			},
+			Entry("on the separator line", "--- !\n---\n"),
+			Entry("on its own line", "---\n!\n---\n"),
+			Entry("after a byte order mark", "\ufeff--- !\n---\n"),
+		)
+
+		DescribeTable("ignores documents without content",
+			func(before, after string) {
+				validateBoth(before+readCatalog(pytorchCatalog)+after, func(stdout string, err error) {
+					GinkgoHelper()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(stdout).To(HavePrefix("OK: "))
+					Expect(stdout).To(ContainSubstring("(GVK: kubeflow.org/v1/PyTorchJob)"))
+				})
+			},
+			Entry("a leading separator", "---\n", ""),
+			Entry("a directive", "%YAML 1.1\n---\n", ""),
+			Entry("a trailing separator", "", "---\n"),
+			Entry("a trailing separator without a newline", "", "---"),
+			Entry("a trailing end marker", "", "...\n"),
+			Entry("a trailing comment", "", "---\n# comment\n"),
+			Entry("several trailing separators", "", "---\n\n---\n# comment\n---\n"),
+			Entry("a leading comment document", "---\n# comment\n---\n", ""),
+			Entry("several leading separators", "\n--- # comment\n\n---\n  # comment\n---\n", ""),
+			Entry("a leading empty document with an end marker", "---\n...\n---\n", ""),
+			Entry("leading separators with CRLF line endings", "---\r\n# comment\r\n---\r\n", ""),
+			Entry("leading separators with CR line endings", "---\r# comment\r---\r", ""),
+			Entry("leading separators after a byte order mark", "\ufeff---\n---\n", ""),
+			Entry("leading separators after a directive", "%YAML 1.1\n---\n---\n", ""),
+		)
+
+		It("still reports the findings of a definition after an empty document", func() {
+			validateBoth("---\n---\n"+brokenDefinition, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitError))
+				Expect(err).To(MatchError(ContainSubstring("2 finding(s)")))
+				Expect(stdout).To(HavePrefix("INVALID: "))
+			})
+		})
+
+		It("reports a syntax error in the leading comments of a definition after an empty document", func() {
+			validateBoth("---\n---\n# comment\n\t# tab\n"+readCatalog(pytorchCatalog), func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("line 4: found character that cannot start any token")))
+				Expect(stdout).To(BeEmpty())
+			})
+		})
+
+		It("keeps the directives of a definition after an empty document", func() {
+			content := "---\n...\n%TAG !yaml! tag:yaml.org,2002:\n---\n" +
+				strings.Replace(readCatalog(pytorchCatalog), "kind: Karta\n", "kind: !yaml!str Karta\n", 1)
+
+			validateBoth(content, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stdout).To(HavePrefix("OK: "))
+			})
+		})
+
+		It("keeps the line numbers of the input after an empty document", func() {
+			validateBoth("---\n# comment\n---\nkind: Karta\nkind: Karta\n", func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("line 5: ")))
+			})
+		})
+
+		It("reports a syntax error after an empty document as a parse error", func() {
+			validateBoth("---\n---\nkind: [\n", func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("parse ")))
+			})
+		})
+
+		It("reads the content after a comment that ends in a carriage return", func() {
+			validateBoth("# comment\rbogus: 1\n"+readCatalog(pytorchCatalog), func(_ string, err error) {
+				GinkgoHelper()
+				Expect(exitStatus(err)).To(Equal(ExitUsage))
+				Expect(err).To(MatchError(ContainSubstring("unknown field \"bogus\"")))
+			})
+		})
+
+		It("keeps separators inside a block scalar as text", func() {
+			content := strings.Replace(readCatalog(pytorchCatalog), "metadata:\n",
+				"metadata:\n  annotations:\n    example: |\n      one\n      ---\n      two\n", 1)
+
+			validateBoth(content, func(stdout string, err error) {
+				GinkgoHelper()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stdout).To(HavePrefix("OK: "))
+			})
+		})
+	})
+
 	Describe("the JSON report", func() {
 		It("describes a valid definition", func() {
 			path := catalogPath(pytorchCatalog)
@@ -250,6 +394,8 @@ metadata:
 			Entry("a path that does not exist", "", "./no-such-file.yaml", "./no-such-file.yaml", "read definition"),
 			Entry("content that is not a YAML mapping", "just a string\n", "-", "stdin", "parse stdin"),
 			Entry("an unknown field", "apiVersion: run.ai/v1alpha1\nkind: Karta\nmetadata:\n  lables: {}\n", "-", "stdin", "lables"),
+			Entry("a second document", "kind: Karta\n---\nkind: Karta\n", "-", "stdin", "holds more than one YAML document"),
+			Entry("a syntax error after an empty document", "---\n---\nkind: [\n", "-", "stdin", "parse stdin"),
 		)
 
 		It("leaves a usage error out of stdout", func() {

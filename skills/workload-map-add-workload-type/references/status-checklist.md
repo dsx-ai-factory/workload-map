@@ -41,10 +41,11 @@ One status per frame:
   Resuming phases: a frame with the flag set and a phase it will suspend from
   maps to `Suspending`, the paused phase with the flag cleared to `Resuming`.
   Mirror both in the flow with an `AnyOf` helper (add it when missing).
-- A workload created with the flag set never ran: before the controller's
-  first write it reads `Suspended`. After that, follow the phases the
-  controller writes for it; the flag alone never maps it to `Suspending`,
-  even with a phase it will suspend from.
+- A workload created with the flag set: before the controller's first write
+  it reads `Suspended`. Until it first runs, follow the phases the controller
+  writes for it, and the flag alone never maps it to `Suspending`; tell that
+  it ran from a field the controller sets when it starts (RayJob
+  `.status.dashboardURL`). Once it has run, the rule above applies.
 - A rule that negates a phase list (`IN(...) | not`) also matches the empty
   phase; say so in the builder comment.
 - A condition set once and never cleared: AND the absence of every later
@@ -94,7 +95,7 @@ Failed and Degraded:
   workload stays `Running`. Do not derive `Running` from counters there.
 - A counters-only controller maps some-but-not-all ready to `Initializing`,
   and a scale up or down too, until the replica, updated and ready counts
-  all equal the desired count.
+  all equal the desired count. Under `OnDelete`, leave out the updated count.
   Do not copy the StatefulSet sample's `Degraded` rule or its `Optional()` dip.
 - Every builder comment says whether `Degraded` is mapped. If not, name the
   fault signals the controller writes and the status each reads; if it writes

@@ -94,6 +94,8 @@ rules are requirements, like the steps below. Two of them in brief:
   covers the kind, then use `kubectl create`, never `kubectl apply`. Show the
   user the exact command and the `kubectl config current-context` output, and
   run it only after the user confirms.
+- With no one to confirm (an unattended run), show each command that needs a
+  confirmation, say it did not run, and skip it.
 
 ## Workflow
 

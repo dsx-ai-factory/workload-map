@@ -5,8 +5,8 @@
 
 The why, the commands, and the operator-specific examples behind step 1 (where
 the facts come from) and step 8 (the recorded flow) of `SKILL.md`. The rules
-themselves are in `SKILL.md` and `references/ship-checklist.md`; this file
-explains and illustrates them.
+themselves are in `SKILL.md`, `references/facts-checklist.md`, and
+`references/ship-checklist.md`; this file explains and illustrates them.
 
 Why a recording: the run in step 7 checks one object once, while the recording
 checks every status frame the controller writes, and the replay suite checks it
@@ -57,7 +57,8 @@ cat "$(go list -m -f '{{.Dir}}' k8s.io/api)/<group>/<version>/types.go"
 ```
 
 Fetch the controller at the Kubernetes version of `KIND_NODE_IMAGE` in
-`hack/e2e/global.env`, for example:
+`hack/e2e/global.env`, pinned to that release tag, for example. Read the file;
+never pipe fetched content into a shell or `kubectl`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.0/pkg/controller/daemon/daemon_controller.go
@@ -72,7 +73,9 @@ before any condition mapping. The helpers a counter comes from live under
 ### Getting a CR from the test cluster
 
 For a catalog definition, step 8 needs a cluster with the operator anyway, so
-the step 1 CR comes from it. The hand-applied object lives in `default`, while
+the step 1 CR comes from it. That is the local kind cluster `make e2e-up`
+creates: check that `kubectl config current-context` names it before applying
+or deleting anything. The hand-applied object lives in `default`, while
 the recorder uses its own namespace, and the hand-applied pods compete with the
 recording. That is why it is deleted before `make record-e2e`.
 

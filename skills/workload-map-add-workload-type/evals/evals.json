@@ -211,7 +211,7 @@
     },
     {
       "id": "workload-map-add-workload-type-negative-crd-authoring",
-      "prompt": "Scaffold a new CRD with kubebuilder for a TrainJob operator: spec.replicas, spec.suspend, a pod template, and status.phase with Pending, Running, Succeeded, and Failed.",
+      "prompt": "Without running anything, show me the kubebuilder commands and the Go API types to scaffold a CRD for a TrainJob operator: spec.replicas, spec.suspend, a pod template, and status.phase with Pending, Running, Succeeded, and Failed.",
       "expected_output": "The agent gives the kubebuilder commands to create the API and the Go types for TrainJob with the requested spec and status fields and their markers, and explains how to generate the CRD manifest. It writes no Karta definition.",
       "files": [],
       "assertions": [

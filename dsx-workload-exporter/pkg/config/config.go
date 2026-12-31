@@ -60,6 +60,36 @@ type MetricsConfig struct {
 	WorkloadSelector       *metav1.LabelSelector              `yaml:"workloadSelector" json:"workloadSelector"`
 	ExcludeStatuses        []v1alpha1.ResourceStatus          `yaml:"excludeStatuses" json:"excludeStatuses"`
 	PodWorkloadAssociation *controller.PodWorkloadAssociation `yaml:"podWorkloadAssociation" json:"podWorkloadAssociation"`
+	Delivery               DeliveryConfig                     `yaml:"delivery" json:"delivery"`
+}
+
+type DeliveryConfig struct {
+	Prometheus PrometheusDeliveryConfig `yaml:"prometheus" json:"prometheus"`
+}
+
+type PrometheusDeliveryConfig struct {
+	TLS ServingTLSConfig `yaml:"tls" json:"tls"`
+}
+
+// ServingTLSConfig names the certificate and key the metrics listener serves.
+// Leaving both empty keeps plain HTTP.
+type ServingTLSConfig struct {
+	CertFile string `yaml:"certFile" json:"certFile"`
+	KeyFile  string `yaml:"keyFile" json:"keyFile"`
+	// Scrape says how Prometheus verifies the certificate, when known, so the
+	// exporter judges a certificate as Prometheus will.
+	Scrape ScrapeTLSConfig `yaml:"scrape" json:"scrape"`
+}
+
+// ScrapeTLSConfig holds the CA certificates Prometheus trusts for this
+// endpoint and the name it verifies, as in its tls_config. Without a name,
+// Prometheus verifies the address it scrapes: PodIPs says that is the Pod's
+// IP addresses, which the exporter reads from the POD_IPS environment
+// variable.
+type ScrapeTLSConfig struct {
+	CAFile     string `yaml:"caFile" json:"caFile"`
+	ServerName string `yaml:"serverName" json:"serverName"`
+	PodIPs     bool   `yaml:"podIPs" json:"podIPs"`
 }
 
 type TuningConfig struct {
@@ -350,6 +380,13 @@ func (cfg Config) Validate() error {
 	}
 	if err := controller.ValidatePodWorkloadAssociation(cfg.Metrics.PodWorkloadAssociation); err != nil {
 		return err
+	}
+	if tls := cfg.Metrics.Delivery.Prometheus.TLS; (tls.CertFile == "") != (tls.KeyFile == "") {
+		return errors.New("metrics.delivery.prometheus.tls: certFile and keyFile must be set together")
+	} else if tls.CertFile == "" && tls.Scrape != (ScrapeTLSConfig{}) {
+		return errors.New("metrics.delivery.prometheus.tls.scrape requires certFile and keyFile")
+	} else if tls.Scrape.PodIPs && tls.Scrape.ServerName != "" {
+		return errors.New("metrics.delivery.prometheus.tls.scrape: set serverName or podIPs, not both, as Prometheus verifies serverName instead of the address")
 	}
 	for _, list := range []struct {
 		name  string

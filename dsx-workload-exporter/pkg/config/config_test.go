@@ -200,6 +200,63 @@ var _ = Describe("status exclusions", func() {
 	})
 })
 
+var _ = Describe("Prometheus delivery TLS", func() {
+	It("serves plain HTTP by default", func() {
+		cfg, err := loadConfig("", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS).To(BeZero())
+	})
+
+	It("loads the certificate and key paths", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS).To(Equal(ServingTLSConfig{CertFile: "/tls/tls.crt", KeyFile: "/tls/tls.key"}))
+	})
+
+	It("loads how Prometheus verifies the certificate", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, serverName: exporter.test}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", ServerName: "exporter.test"}))
+	})
+
+	It("loads that Prometheus verifies the Pod IP addresses", func() {
+		cfg, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {caFile: /ca/ca.crt, podIPs: true}}}}}", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metrics.Delivery.Prometheus.TLS.Scrape).To(Equal(ScrapeTLSConfig{CAFile: "/ca/ca.crt", PodIPs: true}))
+	})
+
+	DescribeTable("rejects scrape settings without a certificate",
+		func(scrape string) {
+			_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {scrape: "+scrape+"}}}}", nil)
+			Expect(err).To(MatchError(ContainSubstring("tls.scrape requires certFile and keyFile")))
+		},
+		Entry("a CA", "{caFile: /ca/ca.crt}"),
+		Entry("the Pod IP addresses", "{podIPs: true}"),
+	)
+
+	It("rejects the Pod IP addresses together with a name, which Prometheus verifies instead", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt, keyFile: /tls/tls.key, "+
+			"scrape: {serverName: exporter.test, podIPs: true}}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring("set serverName or podIPs, not both")))
+	})
+
+	DescribeTable("rejects a certificate without its key and the reverse",
+		func(content string) {
+			_, err := loadConfig(content, nil)
+			Expect(err).To(MatchError(ContainSubstring("certFile and keyFile must be set together")))
+		},
+		Entry("certificate only", "metrics: {delivery: {prometheus: {tls: {certFile: /tls/tls.crt}}}}"),
+		Entry("key only", "metrics: {delivery: {prometheus: {tls: {keyFile: /tls/tls.key}}}}"),
+	)
+
+	It("rejects an unknown key", func() {
+		_, err := loadConfig("metrics: {delivery: {prometheus: {tls: {existingSecret: dsx-exporter-tls}}}}", nil)
+		Expect(err).To(MatchError(ContainSubstring(`unknown field "existingSecret"`)))
+	})
+})
+
 var _ = Describe("config precedence", func() {
 	for _, tc := range []struct {
 		name           string

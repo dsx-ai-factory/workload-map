@@ -127,10 +127,10 @@ func ReactorKarta() *v1alpha1.Karta {
 						},
 						PodSelector: &v1alpha1.PodSelector{
 							ComponentTypeSelector: &v1alpha1.ComponentTypeSelector{
-								KeyPath: ".metadata.labels.service-name",
+								KeyPath: `.metadata.labels["service-name"]`,
 							},
 							ComponentInstanceSelector: &v1alpha1.ComponentInstanceSelector{
-								IdPath: ".metadata.labels.service-name",
+								IdPath: `.metadata.labels["service-name"]`,
 							},
 						},
 					},

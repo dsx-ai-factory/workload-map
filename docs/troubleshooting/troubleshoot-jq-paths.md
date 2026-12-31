@@ -20,12 +20,12 @@ error: 1 finding(s) in my-workload.yaml
 
 ## jq Path Errors
 
-A path can fail at two times. The validator parses every path when it validates the definition. The library compiles and runs a path when it evaluates the path against a real object.
+A path can fail at two times. The validator parses and compiles every path when it validates the definition. The library runs a path when it evaluates the path against a real object.
 
 | Error message | When | Cause | Fix |
 | --- | --- | --- | --- |
 | `failed to parse JQ expression '<expr>' at '<path>': ...` | Validation | The expression is not syntactically valid jq. | Fix the syntax. Common causes are unbalanced brackets or quotes, a missing leading `.`, and the wrong quote style around `["key"]`. |
-| `failed to compile JQ expression '<expr>': ...` | Evaluation | The expression parses but cannot compile, for example because it references an unknown function. | Use only standard jq builtins. Check the function names and the number of arguments. |
+| `failed to compile JQ expression '<expr>' at '<path>': ...` | Validation | The expression parses but cannot compile, because it references an unknown function or an unbound variable. | Use only standard jq builtins. Check the function names and the number of arguments. Bind every variable in the expression. |
 | `JQ execution error for expression '<expr>': ...` | Evaluation | The expression compiled but failed while it ran against real data, often because of a null traversal. | Make the path null-safe. Supply defaults with `//`, for example `(.status.active // 0)` or `.spec.parallelism // 1`. |
 
 ## Constructs That a Definition Does Not Allow

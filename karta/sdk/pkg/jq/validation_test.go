@@ -75,6 +75,15 @@ var _ = Describe("JQ Validation", func() {
 				Expect(errs).To(BeEmpty())
 			})
 
+			It("should pass with locally bound variables and functions", func() {
+				obj := TestStruct{
+					RequiredPath: ".spec.replicas as $replicas | def double: . * 2; $replicas | double",
+				}
+
+				errs := ValidateJQExpressions(obj)
+				Expect(errs).To(BeEmpty())
+			})
+
 			It("should skip validation for empty expressions", func() {
 				obj := TestStruct{
 					RequiredPath: "",
@@ -119,6 +128,24 @@ var _ = Describe("JQ Validation", func() {
 				Expect(errs[0].Error()).To(ContainSubstring("SlicePaths[0]"))
 			})
 		})
+
+		DescribeTable("JQ expressions that parse but do not compile",
+			func(jqExpression, expectedErrorSubstring string) {
+				obj := TestStruct{
+					RequiredPath: ".spec.template",
+					SlicePaths:   []string{".spec.replicas", jqExpression},
+				}
+
+				errs := ValidateJQExpressions(obj)
+				Expect(errs).To(HaveLen(1))
+				Expect(errs[0].Error()).To(ContainSubstring("failed to compile JQ expression '" + jqExpression + "' at 'SlicePaths[1]'"))
+				Expect(errs[0].Error()).To(ContainSubstring(expectedErrorSubstring))
+			},
+			Entry("should reject an unknown function", "does_not_exist", "function not defined: does_not_exist/0"),
+			Entry("should reject a known function with the wrong arity", "select(.a; .b)", "function not defined: select/2"),
+			Entry("should reject an unknown function in a pipe chain", ".spec | map(does_not_exist)", "function not defined: does_not_exist/0"),
+			Entry("should reject an unbound variable", "$missing", "variable not defined: $missing"),
+		)
 
 		DescribeTable("dangerous JQ expressions",
 			func(jqExpression, expectedErrorSubstring string) {

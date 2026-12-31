@@ -79,7 +79,10 @@ What replaces each repository command:
   replaces it: stop and ask its owner (often the platform that installed it).
   If jq prints nothing, name the object as the catalog does
   (`<group with dots as dashes>-<kind>-<version>`, lowercase, the core group
-  as `core`). Run `kubectl create --dry-run=server -f <definition.yaml>`
+  as `core`). The commands below change the cluster: show the user the exact
+  commands and the `kubectl config current-context` output, and run them
+  only after the user confirms. Run
+  `kubectl create --dry-run=server -f <definition.yaml>`
   first: the webhook and the CRD schema of the installed Karta, which can be
   older than `kli`, judge it there. Then `kubectl create -f <definition.yaml>`.
   Use `create`, not `apply`: if a Karta appeared under that name since the

@@ -251,7 +251,8 @@ statusMappings:
 
 ## Status mapping patterns
 
-The why and the operator examples behind the step 5 rules in `SKILL.md`.
+The why and the operator examples behind the step 5 rules in
+`references/status-checklist.md`.
 
 ### One status per frame
 
@@ -773,7 +774,8 @@ children's count from `CalculateSubtreeScale`
 
 ## karta-verify runs
 
-The why and the detail behind steps 6 and 7 in `SKILL.md`. Flags and the
+The why and the detail behind steps 6 and 7 in `SKILL.md` and the rules in
+`references/verify-checklist.md`. Flags and the
 predictions format are documented in `karta/sdk/hack/karta-verify/README.md`.
 
 Validation says nothing about whether a path resolves against a real object. A

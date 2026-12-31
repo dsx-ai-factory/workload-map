@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+# Replace all example image references and library checksums before installing.
+admissionController:
+  container:
+    image:
+      registry: registry.example
+      repository: kyverno
+      tag: "cel-v1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+reportsController:
+  image:
+    registry: registry.example
+    repository: reports-controller
+    tag: "cel-v1@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+celLibraries:
+  - name: karta
+    image: registry.example/cel-karta@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    sha256ByArch:
+      amd64: "2222222222222222222222222222222222222222222222222222222222222222"
+      arm64: "3333333333333333333333333333333333333333333333333333333333333333"

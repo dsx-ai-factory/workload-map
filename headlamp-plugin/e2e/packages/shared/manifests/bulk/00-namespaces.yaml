@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+#
+# The JobSets of the bulk cluster are generated from the config, not stored.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bulk

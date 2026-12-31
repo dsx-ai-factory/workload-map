@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: batch-failed
+  namespace: team-c
+spec:
+  replicatedJobs:
+    - name: workers
+      replicas: 1
+      template:
+        spec:
+          parallelism: 1
+          completions: 1
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: main
+                  image: ghcr.io/example/trainer:v1.0.0
+status:
+  conditions:
+    - { type: Failed, status: "True", reason: BackoffLimitExceeded, message: "a job failed", lastTransitionTime: "2026-01-01T00:00:00Z" }
+  replicatedJobsStatus:
+    - { name: workers, ready: 0, active: 0, failed: 1 }

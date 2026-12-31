@@ -1,0 +1,33 @@
+{
+  "name": "karta-headlamp-plugin-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "UI e2e test tool for the Headlamp plugin",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/shared"
+  ],
+  "scripts": {
+    "test:unit": "npm -w @karta-e2e/shared run test",
+    "tsc": "tsc -p packages/shared",
+    "lint": "eslint --max-warnings 0 --ext .ts packages",
+    "format": "prettier --write \"packages/**/*.ts\"",
+    "format:check": "prettier --check \"packages/**/*.ts\""
+  },
+  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
+  "devDependencies": {
+    "@headlamp-k8s/eslint-config": "^0.6.0",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.0.0",
+    "eslint": "^8.57.1",
+    "prettier": "^2.8.8",
+    "tsx": "^4.23.0",
+    "typescript": "6.0.3",
+    "winston": "^3.19.0",
+    "winston-transport": "^4.9.0",
+    "yaml": "^2.9.1"
+  }
+}

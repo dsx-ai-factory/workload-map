@@ -1,0 +1,12 @@
+{
+  "name": "@karta-e2e/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./*.ts"
+  },
+  "scripts": {
+    "test": "node --import tsx --test --test-timeout=60000 \"cli/*.test.ts\" \"environment/*.test.ts\" \"test-data/*.test.ts\""
+  }
+}

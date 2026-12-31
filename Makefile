@@ -704,6 +704,24 @@ headlamp-plugin-build: karta-wasm ## Build the Headlamp plugin (requires Node.js
 	npm --prefix headlamp-plugin run test
 	npm --prefix headlamp-plugin run build
 
+HEADLAMP_E2E_DIR := headlamp-plugin/e2e
+# CI adds --with-deps, which installs the browser's system packages.
+PLAYWRIGHT_INSTALL_FLAGS ?=
+
+.PHONY: headlamp-e2e-deps
+headlamp-e2e-deps: karta-wasm ## Build the plugin and install the Headlamp UI e2e tool and its browser
+	npm --prefix headlamp-plugin ci
+	npm --prefix headlamp-plugin run build
+	npm --prefix $(HEADLAMP_E2E_DIR) ci
+	cd $(HEADLAMP_E2E_DIR) && npx playwright install $(PLAYWRIGHT_INSTALL_FLAGS) chromium
+
+.PHONY: check-headlamp-e2e
+check-headlamp-e2e: ## Type check, lint, format check and unit test the Headlamp UI e2e tool (after headlamp-e2e-deps)
+	npm --prefix $(HEADLAMP_E2E_DIR) run tsc
+	npm --prefix $(HEADLAMP_E2E_DIR) run lint
+	npm --prefix $(HEADLAMP_E2E_DIR) run format:check
+	npm --prefix $(HEADLAMP_E2E_DIR) run test:unit
+
 ##@ Code generation
 
 .PHONY: lib-manifests

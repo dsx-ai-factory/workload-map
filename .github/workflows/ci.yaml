@@ -222,6 +222,52 @@ jobs:
       - name: Replay the recordings through karta.wasm
         run: make test-wasm-replay
 
+  headlamp-plugin-e2e:
+    name: Headlamp Plugin UI E2E
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Above the sum of the step limits below.
+    timeout-minutes: 20
+    env:
+      E2E_DIR: headlamp-plugin/e2e
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Headlamp plugin changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+             ! git diff --quiet "$BASE" HEAD -- headlamp-plugin docs/catalog Makefile .github/workflows/ci.yaml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up Go
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: 'karta/sdk/go.mod'
+      - name: Set up Node.js
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26'
+      # The plugin's lint and unit tests run in the Headlamp Plugin Build job.
+      - name: Build the plugin and install the e2e tool
+        id: deps
+        timeout-minutes: 12
+        if: steps.changes.outputs.run == 'true'
+        run: make headlamp-e2e-deps PLAYWRIGHT_INSTALL_FLAGS=--with-deps
+      - name: Check the e2e tool
+        id: check
+        timeout-minutes: 5
+        if: steps.changes.outputs.run == 'true'
+        run: make check-headlamp-e2e
+
   exporter-e2e:
     name: Exporter E2E
     runs-on: ubuntu-latest

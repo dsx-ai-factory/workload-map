@@ -164,13 +164,8 @@ func New(client dynamic.Interface, config Config) (*Inventory, error) {
 		return nil, fmt.Errorf("%w: request timeout must not be negative", ErrInvalidConfig)
 	}
 	catalogDefinitions := catalog.List()
-	known := sets.New[string]()
-	for _, k := range catalogDefinitions {
-		known.Insert(k.Name)
-	}
-	catalogFilter, catalogErrs := compileSource(SourceCatalog, config.Catalog, known)
-	clusterFilter, clusterErrs := compileSource(SourceCluster, config.Cluster, nil)
-	if err := errors.Join(append(catalogErrs, clusterErrs...)...); err != nil {
+	catalogFilter, clusterFilter, err := config.compileSources(catalogDefinitions)
+	if err != nil {
 		return nil, err
 	}
 	if clusterFilter.enabled && client == nil {
@@ -677,6 +672,23 @@ func validatedEntry(k *v1alpha1.Karta) definitionEntry {
 
 func (f sourceFilter) matches(name string) bool {
 	return f.enabled && (f.include.Len() == 0 || f.include.Has(name)) && !f.exclude.Has(name)
+}
+
+// ValidateNames checks both sources against the same rules as New without
+// requiring a client. Only catalog names can be checked for existence.
+func (config Config) ValidateNames() error {
+	_, _, err := config.compileSources(catalog.List())
+	return err
+}
+
+func (config Config) compileSources(definitions []*v1alpha1.Karta) (sourceFilter, sourceFilter, error) {
+	known := sets.New[string]()
+	for _, k := range definitions {
+		known.Insert(k.Name)
+	}
+	catalogFilter, catalogErrs := compileSource(SourceCatalog, config.Catalog, known)
+	clusterFilter, clusterErrs := compileSource(SourceCluster, config.Cluster, nil)
+	return catalogFilter, clusterFilter, errors.Join(append(catalogErrs, clusterErrs...)...)
 }
 
 // compileSource skips the name check when known is nil.

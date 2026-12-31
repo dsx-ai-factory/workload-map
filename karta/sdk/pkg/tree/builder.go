@@ -28,16 +28,19 @@ func Build(
 		return nil, fmt.Errorf("failed to get root component: %w", err)
 	}
 
-	// Build the root as a node; the root is not exposed, only its hoisted children are used.
 	rootNodes, err := buildComponentNodes(ctx, []*resource.Component{rootComponent}, factory)
 	if err != nil {
 		return nil, err
 	}
 	rootNode := rootNodes[0]
 
-	tree := &WorkloadTree{}
+	tree := &WorkloadTree{Root: rootNode}
 	if len(rootNode.Instances) > 0 {
-		tree.Children = rootNode.Instances[0].Children
+		// Clone so mutating Children does not change Root's subtree, and the
+		// other way around. The clone is shallow below the node slices: Kind,
+		// Scale and ExtractedInstance pointers are shared between Root and
+		// Children and must be treated as read-only.
+		tree.Children = cloneComponentNodes(rootNode.Instances[0].Children)
 	}
 
 	status, err := rootComponent.GetStatus(ctx)

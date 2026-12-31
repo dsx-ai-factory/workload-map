@@ -10,13 +10,18 @@ import (
 )
 
 // WorkloadTree is the raw tree produced by Build().
-// It contains Karta-extracted data for the workload hierarchy. The root
-// component itself is not included; its status is in Status and its metadata
-// lives on the workload object.
+// It contains Karta-extracted data for the workload hierarchy, including the
+// root component as Root. Children holds the root instance's children for
+// callers that only walk below the root.
 type WorkloadTree struct {
 	// Status is nil when no status was evaluated, e.g. an offline pre-submission
 	// tree built from a manifest that has not reached the cluster.
-	Status   *WorkloadStatus
+	Status *WorkloadStatus
+	// Root is the root component's node. Its single instance holds the same
+	// children as Children, in its own copy of the node slices. The Kind,
+	// Scale and ExtractedInstance pointers in those nodes are shared between
+	// Root and Children and must be treated as read-only.
+	Root     ComponentNode
 	Children []ComponentNode
 }
 

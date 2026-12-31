@@ -181,8 +181,8 @@ func ResolveDescribe(
 
 	defs := indexComponentDefs(def.Karta)
 
-	// tree.Build drops the root, but Deployment, StatefulSet, Job and Pod carry
-	// their pod template on it, so the root itself can be pod-bearing.
+	// Deployment, StatefulSet, Job and Pod carry their pod template on the
+	// root, so the root itself can be pod-bearing.
 	root, err := factory.GetRootComponent()
 	if err != nil {
 		return nil, fmt.Errorf("get root component: %w", err)
@@ -221,8 +221,8 @@ func ResolveDescribe(
 	return view, nil
 }
 
-// rootInstances rebuilds the instance nodes tree.Build discards for the root,
-// so a root-hosted pod template goes through the same path as any component.
+// rootInstances rebuilds the root's instance nodes, so a root-hosted pod
+// template goes through the same path as any component.
 func rootInstances(ctx context.Context, root *resource.Component) ([]tree.InstanceNode, error) {
 	extracted, err := root.GetExtractedInstances(ctx)
 	if err != nil {

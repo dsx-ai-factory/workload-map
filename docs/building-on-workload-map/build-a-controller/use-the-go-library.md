@@ -129,7 +129,7 @@ To get the whole hierarchy in one call, build a workload tree from the factory:
 wt, err := tree.Build(ctx, factory)
 ```
 
-The tree holds the normalized status in `wt.Status` and the components in `wt.Children`. Every component has at least one instance node, even a component with a single instance. A consumer can therefore walk the tree in the same way for every workload type. For more information, refer to [Core Concepts](../../about/core-concepts.md).
+The tree holds the normalized status in `wt.Status`, the root component in `wt.Root`, and the components below the root in `wt.Children`. Every component has at least one instance node, even a component with a single instance. A consumer can therefore walk the tree in the same way for every workload type. For more information, refer to [Core Concepts](../../about/core-concepts.md).
 
 `tree.Build` validates the definition first, and it returns an error for a definition that is not valid.
 

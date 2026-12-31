@@ -120,8 +120,8 @@ func AttributePods(ctx context.Context, definitionJSON, treeJSON, podsJSON strin
 		return nil
 	}
 
-	// The tree omits the root component, which owns pods when its definition has a
-	// pod spec, so it is seeded as the top ancestor of every component.
+	// The root component owns pods when its definition has a pod spec, so it
+	// is seeded as the top ancestor of every component.
 	rootName := structure.RootComponent.Name
 	rollups := map[string]*ComponentRollup{rootName: {Name: rootName, Instances: []InstanceRollup{{}}}}
 	parents := map[string]string{}

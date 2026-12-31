@@ -229,8 +229,7 @@ spec:
 		})
 	})
 
-	// tree.Build drops the root, so a Deployment's own pod template is only
-	// visible to a consumer that asks the root component for it.
+	// A Deployment's own pod template lives on the root component.
 	It("renders a workload whose pod template lives on the root", func() {
 		view := describeFixture("deployment.yaml")
 

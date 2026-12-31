@@ -94,8 +94,11 @@ Failed and Degraded:
   signal and AND its absence into `Initializing`, so a scale of a rolled-out
   workload stays `Running`. Do not derive `Running` from counters there.
 - A counters-only controller maps some-but-not-all ready to `Initializing`,
-  and a scale up or down too, until the replica, updated and ready counts
-  all equal the desired count. Under `OnDelete`, leave out the updated count.
+  and a scale up or down too, until the replica and ready counts equal the
+  desired count and the updated count reaches what the update strategy
+  expects: the desired count by default, the controller's expected count for
+  a partitioned rollout (CloneSet `expectedUpdatedReplicas`), and no check
+  under `OnDelete`.
   Do not copy the StatefulSet sample's `Degraded` rule or its `Optional()` dip.
 - Every builder comment says whether `Degraded` is mapped. If not, name the
   fault signals the controller writes and the status each reads; if it writes

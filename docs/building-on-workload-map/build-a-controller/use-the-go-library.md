@@ -35,7 +35,7 @@ The component factory is the entry point for every read and write. Create it fro
 factory := resource.NewComponentFactoryFromObject(karta, obj)
 ```
 
-The `obj` value is the workload, as an `unstructured.Unstructured` or a typed object. Its `apiVersion` and `kind` must match the root kind of the definition. If they differ or are missing, the methods in the following table return an error. For the errors, refer to [Troubleshoot the Go Library](../../troubleshooting/troubleshoot-the-go-library.md#other-errors).
+The `obj` value is the workload, as an `unstructured.Unstructured` or a typed object. Its `apiVersion` and `kind` must match the root kind of the definition. If they differ or are missing, the factory returns an error when it looks up a component. For the errors, refer to [Troubleshoot the Go Library](../../troubleshooting/troubleshoot-the-go-library.md#other-errors).
 
 The controller-runtime cache sets the type on typed objects that it returns, unless deep copy is disabled. A typed object that you build in code, or read through a client that skips the cache, can have an empty `TypeMeta`. Fill it in on a copy before you create the factory. The example uses `sigs.k8s.io/controller-runtime/pkg/client/apiutil`. The `scheme` value is the `runtime.Scheme` that your types are registered in, for example `mgr.GetScheme()`:
 

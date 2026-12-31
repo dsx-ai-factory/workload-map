@@ -5,14 +5,23 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/jq/execution"
+)
+
+var (
+	// ErrWorkloadTypeMismatch is returned when the workload's apiVersion and kind differ from the definition's root kind.
+	ErrWorkloadTypeMismatch = errors.New("workload type mismatch")
+	// ErrWorkloadTypeMissing is returned when the workload has no apiVersion or no kind.
+	ErrWorkloadTypeMissing = errors.New("workload is missing apiVersion or kind")
 )
 
 type ComponentReader interface {
@@ -46,6 +55,12 @@ type ComponentAccessor interface {
 type ComponentFactory struct {
 	karta    *v1alpha1.Karta
 	accessor ComponentAccessor
+	// rootName names the root definition indexed at construction, which is the
+	// one GetComponent returns for the root, so the check compares against it.
+	rootName string
+	// rootKind copies the root's type at construction (nil when it declares
+	// none), so editing the karta's kind in place cannot change the check.
+	rootKind *schema.GroupVersionKind
 
 	componentDefinitionsByName map[string]v1alpha1.ComponentDefinition
 	childNamesByParent         map[string][]string
@@ -68,9 +83,16 @@ func NewComponentFactory(karta *v1alpha1.Karta, accessor ComponentAccessor) *Com
 		}
 	}
 
+	var rootKind *schema.GroupVersionKind
+	if k := karta.Spec.StructureDefinition.RootComponent.Kind; k != nil {
+		rootKind = &schema.GroupVersionKind{Group: k.Group, Version: k.Version, Kind: k.Kind}
+	}
+
 	return &ComponentFactory{
 		karta:                      karta,
 		accessor:                   accessor,
+		rootName:                   karta.Spec.StructureDefinition.RootComponent.Name,
+		rootKind:                   rootKind,
 		componentDefinitionsByName: definitionsByName,
 		childNamesByParent:         childNamesByParent,
 	}
@@ -88,6 +110,9 @@ func (f *ComponentFactory) GetComponent(name string) (*Component, error) {
 	definition, exists := f.componentDefinitionsByName[name]
 	if !exists {
 		return nil, fmt.Errorf("component %s not found", name)
+	}
+	if err := f.checkWorkloadType(); err != nil {
+		return nil, err
 	}
 
 	return &Component{
@@ -108,7 +133,7 @@ func (f *ComponentFactory) GetRootComponent() (*Component, error) {
 		return nil, fmt.Errorf("karta is nil")
 	}
 
-	return f.GetComponent(f.karta.Spec.StructureDefinition.RootComponent.Name)
+	return f.GetComponent(f.rootName)
 }
 
 // GetChildComponentsOf retrieves the direct child components of the named parent,
@@ -156,18 +181,14 @@ func (f *ComponentFactory) GetResource() (KubernetesObject, error) {
 	return u, nil
 }
 
+// IsContainSpecDefinition reports whether any indexed definition declares a
+// pod spec. It reads definitions only, so it never checks or reads the workload.
 func (f *ComponentFactory) IsContainSpecDefinition() (bool, error) {
-	components, err := f.GetChildComponents()
-	if err != nil {
-		return false, fmt.Errorf("failed to get child components: %w", err)
+	if f.karta == nil {
+		return false, fmt.Errorf("failed to get child components: karta is nil")
 	}
-	rootComponent, err := f.GetRootComponent()
-	if err != nil {
-		return false, fmt.Errorf("failed to get root component: %w", err)
-	}
-	components = append(components, rootComponent)
-	for _, component := range components {
-		if isComponentHasSpecDefinition(component.Definition()) {
+	for _, definition := range f.componentDefinitionsByName {
+		if isComponentHasSpecDefinition(definition) {
 			return true, nil
 		}
 	}
@@ -194,6 +215,61 @@ func validateKubernetesObject(u *unstructured.Unstructured) error {
 	}
 	if u.GetName() == "" && u.GetGenerateName() == "" {
 		return fmt.Errorf("missing metadata.name or metadata.generateName")
+	}
+	return nil
+}
+
+// checkWorkloadType verifies that the workload's apiVersion and kind equal the
+// kind of the root definition indexed at construction, exactly and in canonical
+// form. It runs at each lookup. A returned component is not checked again, so an
+// edit made between the lookup and the first extraction goes unnoticed.
+func (f *ComponentFactory) checkWorkloadType() error {
+	if f.rootKind == nil {
+		return fmt.Errorf("karta root component %q declares no kind", f.rootName)
+	}
+	// A typed-nil *Accessor is non-nil as an interface but panics in GetObject.
+	a, ok := f.accessor.(*Accessor)
+	if f.accessor == nil || (ok && a == nil) {
+		return fmt.Errorf("workload accessor is nil")
+	}
+	var object map[string]interface{}
+	if ok {
+		object = a.unconvertedObject()
+	}
+	if object == nil {
+		var err error
+		if object, err = f.accessor.GetObject(); err != nil {
+			return fmt.Errorf("failed to read workload: %w", err)
+		}
+	}
+	rawAPIVersion, rawKind := object["apiVersion"], object["kind"]
+	if rawAPIVersion == nil || rawAPIVersion == "" || rawKind == nil || rawKind == "" {
+		return ErrWorkloadTypeMissing
+	}
+	// Name the type, not the value, so a map or list here cannot flood the error.
+	apiVersion, ok := rawAPIVersion.(string)
+	if !ok {
+		return fmt.Errorf("workload has malformed apiVersion: %T, expected string", rawAPIVersion)
+	}
+	kind, ok := rawKind.(string)
+	if !ok {
+		return fmt.Errorf("workload has malformed kind: %T, expected string", rawKind)
+	}
+	// Unstructured.GroupVersionKind() drops parse errors, so parse here. The
+	// round trip rejects non-canonical spellings such as "/v1" and "apps/".
+	gv, err := schema.ParseGroupVersion(apiVersion)
+	if err != nil || gv.Version == "" || gv.String() != apiVersion {
+		return fmt.Errorf("workload has malformed apiVersion %.64q", apiVersion)
+	}
+	expected := *f.rootKind
+	if actual := gv.WithKind(kind); actual != expected {
+		// Bound each part separately so a long group cannot hide the version.
+		got := fmt.Sprintf("%.64s", actual.Version)
+		if actual.Group != "" {
+			got = fmt.Sprintf("%.64s/%s", actual.Group, got)
+		}
+		return fmt.Errorf("%w: expected %s %s; got %s %.64s",
+			ErrWorkloadTypeMismatch, expected.GroupVersion(), expected.Kind, got, actual.Kind)
 	}
 	return nil
 }

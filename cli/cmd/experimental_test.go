@@ -137,18 +137,45 @@ func TestExperimentalWorkloadCommands(t *testing.T) {
 
 func TestExperimentalManifestOptIn(t *testing.T) {
 	isolateConfig(t)
+	t.Setenv("KARTA_OUTPUT", "")
 	t.Setenv("KARTA_CATALOG_EXPERIMENTAL_DEFINITIONS", "")
 	noCluster(t)
-	// Another version exercises the fallback through ByRootKind too.
-	for _, version := range []string{"v1beta2", "v1beta1"} {
-		path := writeManifest(t, "apiVersion: kueue.x-k8s.io/"+version+"\nkind: Workload\nmetadata:\n  name: queued-training\n")
-		if out, _, code := runDescribeCmd(t, "-f", path); code == 0 || out != "" {
-			t.Errorf("%s manifest bypassed opt-in: exit %d, stdout %s", version, code, out)
-		}
-		out, errOut, code := runDescribeCmd(t, "-f", path, "--catalog-experimental-definitions")
-		if code != 0 || !strings.Contains(out, "queued-training") {
-			t.Errorf("%s enabled manifest: exit %d, stdout %s, stderr %s", version, code, out, errOut)
-		}
+	// Only the version the experimental definition covers resolves once enabled;
+	// another version is refused, naming the covered one. With opt-in off,
+	// neither version may hint at the experimental definition.
+	tests := []struct {
+		version    string
+		enabledErr string // empty: the enabled run describes the workload
+	}{
+		{version: "v1beta2"},
+		{version: "v1beta1", enabledErr: "available versions: v1beta2"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.version, func(t *testing.T) {
+			path := writeManifest(t, "apiVersion: kueue.x-k8s.io/"+tc.version+"\nkind: Workload\nmetadata:\n  name: queued-training\n")
+
+			out, errOut, code := runDescribeCmd(t, "-f", path)
+			if code != ExitNotFound || out != "" || !strings.Contains(errOut, noDefinitionMessage) ||
+				strings.Contains(errOut, "available versions:") {
+				t.Errorf("disabled manifest bypassed opt-in: exit %d, stdout %s, stderr %s", code, out, errOut)
+			}
+			out, _, _ = runDescribeCmd(t, "-f", path, "-o", "json")
+			var reported machineError
+			if err := json.Unmarshal([]byte(out), &reported); err != nil || reported.Hint != noDefinitionHint {
+				t.Errorf("disabled payload must carry the plain hint: %v, %+v", err, reported)
+			}
+
+			out, errOut, code = runDescribeCmd(t, "-f", path, "--catalog-experimental-definitions")
+			if tc.enabledErr == "" {
+				if code != 0 || !strings.Contains(out, "queued-training") {
+					t.Errorf("enabled manifest: exit %d, stdout %s, stderr %s", code, out, errOut)
+				}
+				return
+			}
+			if code != ExitNotFound || out != "" || !strings.Contains(errOut, tc.enabledErr) {
+				t.Errorf("enabled manifest: exit %d, stdout %s, stderr %s", code, out, errOut)
+			}
+		})
 	}
 }
 

@@ -441,6 +441,7 @@ func TestAttributePodsCountsKeyedAncestorInstances(t *testing.T) {
 		v1alpha1.ComponentDefinition{Name: "group", OwnerRef: ptr.To("grouped"), InstanceIdPath: ptr.To(".spec.groups | keys[]"), PodSelector: groupSelector},
 		podChild("worker", "group"))
 	workload := nestedWorkload()
+	workload["kind"] = "Grouped"
 	workload["spec"] = map[string]any{
 		"groups": map[string]any{"g1": map[string]any{}, "g2": map[string]any{}},
 		"worker": map[string]any{"containers": []any{map[string]any{"name": "main", "image": "busybox"}}},
@@ -508,7 +509,9 @@ func TestAttributePodsChecksTheSelectorOfASingleLeaf(t *testing.T) {
 	// so a pod from another app would otherwise be attributed to it.
 	definition := testKarta("solo-leaf", "SoloLeaf", podChild("worker", "solo-leaf"))
 	definitionJSON := mustMarshalJSON(t, definition)
-	workloadTree := buildTreeJSON(t, definitionJSON, nestedWorkload())
+	workload := nestedWorkload()
+	workload["kind"] = "SoloLeaf"
+	workloadTree := buildTreeJSON(t, definitionJSON, workload)
 	pods := []corev1.Pod{
 		testPod("worker-0", true, map[string]string{"role": "worker"}),
 		testPod("other-0", true, map[string]string{"role": "other"}),

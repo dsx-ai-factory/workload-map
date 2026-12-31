@@ -63,4 +63,10 @@ if errors.As(err, &noInstance) {
 | Error message | Cause | Fix |
 | --- | --- | --- |
 | `component <name> not found` | `GetComponent` received a name that no component of the definition has. | Use a name from the definition. Component names are case-sensitive. |
+| `workload is missing apiVersion or kind` | The workload object has an empty `apiVersion` or `kind`. This is common for a typed object that you build in code. The error matches `ErrWorkloadTypeMissing` with `errors.Is`. | Set the group, version, and kind on the object before you create the factory. For an example, refer to [Create a Component Factory](../building-on-workload-map/build-a-controller/use-the-go-library.md#create-a-component-factory). |
+| `workload type mismatch: expected <type>; got <type>` | The `apiVersion` and `kind` of the workload differ from the root kind of the definition. The error matches `ErrWorkloadTypeMismatch` with `errors.Is`. | Use the definition whose root kind matches the workload exactly, including the version. |
+| `workload has malformed apiVersion ...` or `workload has malformed kind: ...` | The `apiVersion` or `kind` of the workload is not a string, or `apiVersion` is not `<version>` or `<group>/<version>`. | Correct the field that the message names on the workload object. |
+| `karta root component "<name>" declares no kind` | The root component of the definition has no `kind`. | Set the group, version, and kind of the root component. Run `kli validate` on the definition. |
+| `failed to read workload: <cause>` | The workload object cannot be converted to JSON. | Fix the value that the cause names on the object. |
+| `workload accessor is nil` | `NewComponentFactory` received a nil accessor. | Pass an accessor, or use `NewComponentFactoryFromObject`. |
 | `invalid karta: ...` | `tree.Build` validates the definition first, and the definition failed validation. | Fix the validation errors that the message lists. For more information, refer to [Troubleshoot Definitions](troubleshoot-definitions.md). |

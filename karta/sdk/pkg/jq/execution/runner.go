@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/itchyny/gojq"
@@ -29,6 +30,8 @@ type runner struct {
 	jsonOnce   sync.Once
 	objectData any
 	jsonErr    error
+	// converted is set when the conversion ends, after objectData or jsonErr is stored.
+	converted atomic.Bool
 }
 
 func NewDefaultRunner(source any) Runner {
@@ -129,6 +132,15 @@ func (r *runner) GetObject() (any, error) {
 	return r.getObjectData()
 }
 
+// UnconvertedSource returns the source object, or nil once the converted copy
+// exists: callers can edit that copy, so it is then the only one to read.
+func (r *runner) UnconvertedSource() any {
+	if r.converted.Load() {
+		return nil
+	}
+	return r.source
+}
+
 func (r *runner) safeRunWithVariables(ctx context.Context, q *gojq.Code, input any, expression string, variables []any) ([]any, error) {
 	innerCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
@@ -156,6 +168,7 @@ func (r *runner) safeRunWithVariables(ctx context.Context, q *gojq.Code, input a
 // getObjectData performs lazy JSON conversion with sync.Once
 func (r *runner) getObjectData() (any, error) {
 	r.jsonOnce.Do(func() {
+		defer r.converted.Store(true)
 		converted, err := convertToPrimitive(r.source)
 		if err != nil {
 			r.jsonErr = fmt.Errorf("failed to convert source to primitive: %w", err)

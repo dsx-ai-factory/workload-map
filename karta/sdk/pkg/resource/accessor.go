@@ -16,6 +16,7 @@ import (
 	"github.com/samber/lo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/api/runai/v1alpha1"
 	"github.com/dsx-ai-factory/workload-map/karta/sdk/pkg/jq/execution"
@@ -64,6 +65,25 @@ func (a *Accessor) GetObject() (map[string]interface{}, error) {
 		return nil, fmt.Errorf("object is not a map[string]interface{}")
 	}
 	return objectMap, nil
+}
+
+// unconvertedObject returns an unstructured source whose apiVersion and kind can be
+// read without a JSON conversion, or nil if the caller has to use GetObject.
+func (a *Accessor) unconvertedObject() map[string]interface{} {
+	runner, ok := a.jqRunner.(interface{ UnconvertedSource() any })
+	if !ok {
+		return nil
+	}
+	source, ok := runner.UnconvertedSource().(*unstructured.Unstructured)
+	if !ok || source == nil {
+		return nil
+	}
+	_, hasAPIVersion := source.Object["apiVersion"].(string)
+	_, hasKind := source.Object["kind"].(string)
+	if !hasAPIVersion || !hasKind {
+		return nil
+	}
+	return source.Object
 }
 
 func (a *Accessor) ExtractPodTemplateSpec(ctx context.Context, definition v1alpha1.ComponentDefinition) ([]corev1.PodTemplateSpec, error) {

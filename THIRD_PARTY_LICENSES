@@ -43,7 +43,7 @@ For complete license texts, please refer to the source repositories or the LICEN
 
 ### k8s.io/utils
 - Name: k8s.io/utils
-- Version: v0.0.0-20261209134722-0fdc4ec4e9cd
+- Version: v0.0.0-20261228143213-df350c747765
 - License: Apache-2.0
 
 ### sigs.k8s.io/yaml

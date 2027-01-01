@@ -22,7 +22,7 @@ env:
   E2E_UPDATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   E2E_OPERATOR_TRACKING_ISSUE: ${{ vars.E2E_OPERATOR_TRACKING_ISSUE }}
   # renovate: datasource=docker
-  RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+  RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:45.60.8@sha256:1b74caa14e7629fc76dc2ee39968b8e7d6a1035498c164a6229b260a0b94e01e
 
 jobs:
   prepare:

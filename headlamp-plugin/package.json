@@ -58,6 +58,6 @@
     "vitest": "^5.1.0"
   },
   "dependencies": {
-    "@xyflow/react": "^12.12.1"
+    "@xyflow/react": "^13.0.0"
   }
 }

@@ -110,14 +110,82 @@ var _ = Describe("OwnerWalker.TopLevel", func() {
 		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeTrue())
 	})
 
-	// Only the controller reference says who manages an object.
-	It("ignores an owner reference that is not the controller", func() {
+	// Flink and Strimzi tie a child to its workload only through a reference
+	// that is not the controller.
+	It("drops an object whose only owner is covered but not its controller", func() {
 		client, mapper := fakeCluster()
 
 		ref := controllerOf(deploymentGVK, "web", "deploy-uid")
 		ref.Controller = ptr.To(false)
 		p := pod("adopted", ref)
+		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeFalse())
+	})
+
+	// The controller says who manages an object, so a covered owner beside it
+	// that is not the controller does not nest the object.
+	It("follows the controller alone when an object has one", func() {
+		wrapper := owned(replicaSetGVK, "wrapper", "wrapper-uid", nil)
+		client, mapper := fakeCluster(wrapper)
+
+		other := controllerOf(deploymentGVK, "web", "deploy-uid")
+		other.Controller = ptr.To(false)
+		p := pod("wrapped", controllerOf(replicaSetGVK, "wrapper", "wrapper-uid"))
+		p.SetOwnerReferences(append(p.GetOwnerReferences(), *other))
 		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeTrue())
+	})
+
+	It("drops an object whose chain reaches a covered kind through an owner that is not a controller", func() {
+		ref := controllerOf(deploymentGVK, "web", "deploy-uid")
+		ref.Controller = ptr.To(false)
+		middle := owned(replicaSetGVK, "middle", "middle-uid", nil)
+		middle.SetOwnerReferences([]metav1.OwnerReference{*ref})
+		client, mapper := fakeCluster(middle)
+
+		p := pod("deep", controllerOf(replicaSetGVK, "middle", "middle-uid"))
+		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeFalse())
+	})
+
+	// notController copies ref with Controller cleared, so a walk follows it
+	// next to the object's other owners.
+	notController := func(ref *metav1.OwnerReference) metav1.OwnerReference {
+		out := *ref
+		out.Controller = ptr.To(false)
+		return out
+	}
+
+	// unreadable names a kind discovery does not know, so its read fails.
+	unreadable := notController(controllerOf(
+		schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Unknown"}, "lost", "lost-uid"))
+
+	// One owner that cannot be read must not hide a covered kind above another.
+	DescribeTable("drops an object whose other owner reaches a covered kind after one cannot be read",
+		func(unreadableFirst bool) {
+			middle := owned(replicaSetGVK, "middle", "middle-uid", controllerOf(deploymentGVK, "web", "deploy-uid"))
+			client, mapper := fakeCluster(middle)
+
+			refs := []metav1.OwnerReference{unreadable, notController(controllerOf(replicaSetGVK, "middle", "middle-uid"))}
+			if !unreadableFirst {
+				refs[0], refs[1] = refs[1], refs[0]
+			}
+			p := pod("shared", nil)
+			p.SetOwnerReferences(refs)
+			Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeFalse())
+		},
+		Entry("unreadable owner first", true),
+		Entry("unreadable owner last", false),
+	)
+
+	It("reports an owner it cannot read when no other owner reaches a covered kind", func() {
+		wrapper := owned(replicaSetGVK, "wrapper", "wrapper-uid", nil)
+		client, mapper := fakeCluster(wrapper)
+
+		p := pod("shared", nil)
+		p.SetOwnerReferences([]metav1.OwnerReference{
+			unreadable, notController(controllerOf(replicaSetGVK, "wrapper", "wrapper-uid")),
+		})
+		top, err := NewOwnerWalker(client, mapper).TopLevel(context.Background(), &p, covered)
+		Expect(err).To(MatchError(ContainSubstring("discover Unknown")))
+		Expect(top).To(BeTrue())
 	})
 
 	// The owner is gone, so nothing owns the object any more.
@@ -174,6 +242,19 @@ var _ = Describe("OwnerWalker.TopLevel", func() {
 		p, chain := uncoveredChain(controllerOf(deploymentGVK, "web", "deploy-uid"))
 		client, mapper := fakeCluster(chain...)
 
+		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeFalse())
+	})
+
+	// A path cut off at the depth limit must not hide a match on the same level.
+	It("drops an object whose deepest owner matches beside a path cut off at the limit", func() {
+		p, chain := uncoveredChain(controllerOf(deploymentGVK, "web", "deploy-uid"))
+		loop := owned(replicaSetGVK, "loop", "loop-uid", controllerOf(replicaSetGVK, "loop", "loop-uid"))
+		client, mapper := fakeCluster(append(chain, loop)...)
+
+		p.SetOwnerReferences([]metav1.OwnerReference{
+			notController(controllerOf(replicaSetGVK, "loop", "loop-uid")),
+			notController(&p.GetOwnerReferences()[0]),
+		})
 		Expect(topLevel(NewOwnerWalker(client, mapper), &p)).To(BeFalse())
 	})
 

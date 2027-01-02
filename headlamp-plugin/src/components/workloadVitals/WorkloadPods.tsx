@@ -197,6 +197,10 @@ export function WorkloadPods({
           workload.metadata.resourceVersion ?? '',
           signatureOf(pods),
           signatureOf(owners),
+          // A failed owner read and its recovery can both leave the owner
+          // list empty, so the failure itself is part of the input: without
+          // it the cached warning would survive the recovery.
+          ownersFailed ? 'owners-failed' : 'owners-read',
         ].join('|')
       : null;
 

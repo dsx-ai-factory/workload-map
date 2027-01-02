@@ -22,6 +22,7 @@ const (
 	flagOutput                         = "output"
 	flagCatalogExperimentalDefinitions = "catalog-experimental-definitions"
 	flagNoHeaders                      = "no-headers"
+	flagWarningsAsErrors               = "warnings-as-errors"
 
 	usageNoHeaders = "Omit the header row of table and wide output; has no effect on other formats"
 )

@@ -24,7 +24,7 @@ The `kli` CLI shows which workloads run in a cluster and how each one is structu
 The `kli definitions` and `kli validate` commands, and `kli describe -f`, do not need a cluster. Without a reachable cluster, they use the built-in catalog only.
 
 <Note title="Options in newer builds">
-The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get` and the `kli config view` command are available in CLI builds after v0.4.1.
+The `--catalog-experimental-definitions` option, the `--no-headers` option, and `-o wide` for `kli definitions` are available in CLI builds after v0.3.0. The `-o name` option of `kli get`, the `kli config view` command, and the `--warnings-as-errors` option are available in CLI builds after v0.4.1.
 </Note>
 
 ## Connect to a Cluster
@@ -227,6 +227,14 @@ When a command fails, `kli` prints a message that starts with `error:` and exits
 | `2` | An invalid flag value or argument. |
 | `3` | No workload of the requested type has the requested name. |
 | `4` | No definition covers the requested type. |
+
+A warning, such as a type that `kli get` cannot list, does not change the exit code. To stop a script on a result that has warnings, add `--warnings-as-errors`:
+
+```bash
+kli get workload --warnings-as-errors
+```
+
+With this option, `kli get`, `kli describe`, and `kli definitions` exit with code `1` when they print a warning and would otherwise succeed. The output and the warnings are the same as without the option. A command that fails keeps its own exit code.
 
 The `kli validate` command uses its own exit codes. For more information, refer to [Define a Workload Type](../building-on-workload-map/define-a-workload-type.md#validate-the-definition).
 

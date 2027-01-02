@@ -152,11 +152,7 @@ func newDefinitionsCommand(rcg genericclioptions.RESTClientGetter) *cobra.Comman
 			}
 			// Warnings go out last, after the table and before main reports any
 			// error, so a long table cannot scroll them out of view.
-			defer func() {
-				if writeErr := printWarnings(cmd.ErrOrStderr(), warningMessages(warnings)); err == nil {
-					err = writeErr
-				}
-			}()
+			defer func() { err = reportWarnings(cmd, warningMessages(warnings), err) }()
 
 			// The table shows every entry, overridden catalog definitions included.
 			// json and yaml keep to the definitions a lookup can select, so applying

@@ -198,11 +198,7 @@ func runDescribe(cmd *cobra.Command, opts *describeOptions, format generator.Out
 	// Warnings go out last, after the tree and before main reports any error, so
 	// a long tree cannot scroll them out of view.
 	view, warnings, err := resolveView(ctx, cmd, opts)
-	defer func() {
-		if writeErr := printWarnings(cmd.ErrOrStderr(), warnings); err == nil {
-			err = writeErr
-		}
-	}()
+	defer func() { err = reportWarnings(cmd, warnings, err) }()
 	if err != nil {
 		return reportNoDefinition(cmd, format, err)
 	}

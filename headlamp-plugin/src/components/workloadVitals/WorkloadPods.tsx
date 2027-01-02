@@ -115,8 +115,40 @@ export function WorkloadPods({
           kind => !ownerLists.has(gvkKey(kind))
         )
       : [];
-  const discovery = useServedKinds(cluster, needed);
-  const fetchable = needed.flatMap(kind => {
+  // Once a kind is subscribed its fetcher stays mounted, even after its first
+  // list resolves it out of `needed`: new pods can reference owners created
+  // after that first read, and a transient list error needs the refetch to
+  // recover. Unmounting would freeze the owner list while pods keep updating.
+  const [subscribed, setSubscribed] = useState<ReadonlyMap<string, GroupVersionKind>>(new Map());
+  useEffect(() => {
+    setSubscribed(previous => {
+      const fresh = needed.filter(kind => !previous.has(gvkKey(kind)));
+      if (fresh.length === 0) {
+        return previous;
+      }
+      const next = new Map(previous);
+      for (const kind of fresh) {
+        next.set(gvkKey(kind), kind);
+      }
+      return next;
+    });
+    // `needed` is rebuilt each render; its kind keys are the stable input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needed.map(kind => gvkKey(kind)).join(',')]);
+  // A different workload, cluster or namespace starts its owner reads over:
+  // kinds subscribed for the previous one must not keep listing here.
+  const scope = [cluster, namespace ?? '', workload.metadata.uid ?? workload.metadata.name].join(
+    '|'
+  );
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (scope !== previousScope) {
+    setPreviousScope(scope);
+    setSubscribed(new Map());
+    setOwnerLists(new Map());
+  }
+  const subscribedKinds = useMemo(() => [...subscribed.values()], [subscribed]);
+  const discovery = useServedKinds(cluster, [...needed, ...subscribedKinds]);
+  const fetchable = subscribedKinds.flatMap(kind => {
     const found = kindDiscovery(discovery, kind);
     return found.phase === 'served' ? [{ kind, served: found.served }] : [];
   });
@@ -140,6 +172,17 @@ export function WorkloadPods({
   const latest = useRef({ definition, workload, tree });
   latest.current = { definition, workload, tree };
 
+  // The tree carries no revision of its own, so count its rebuilds by
+  // identity: attribution run against an earlier tree must not pair its
+  // counts with a newer component list.
+  const treeRevision = useRef<{ tree: WorkloadTree | null; revision: number }>({
+    tree: null,
+    revision: 0,
+  });
+  if (treeRevision.current.tree !== tree) {
+    treeRevision.current = { tree, revision: treeRevision.current.revision + 1 };
+  }
+
   const definitionVersion = [
     definition.origin,
     definition.karta.metadata.name,
@@ -149,6 +192,7 @@ export function WorkloadPods({
     pods && tree && ownersSettled
       ? [
           definitionVersion,
+          treeRevision.current.revision,
           workload.metadata.uid ?? workload.metadata.name,
           workload.metadata.resourceVersion ?? '',
           signatureOf(pods),

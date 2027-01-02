@@ -8,7 +8,11 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonGroup from '@mui/material/ButtonGroup';
+import { green } from '@mui/material/colors';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import { useTheme } from '@mui/material/styles';
+import Switch from '@mui/material/Switch';
+import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {
   Background,
@@ -19,7 +23,9 @@ import {
   useReactFlow,
   useStore,
 } from '@xyflow/react';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { formatSeconds } from '../../hooks/useLoadTimings/useLoadTimings';
+import type { UsePodAttributionResult } from '../../hooks/usePodAttribution/usePodAttribution';
 import type { WorkloadTree } from '../../lib/karta/karta.types';
 import { buildWorkloadMap, type WorkloadMapRoot } from '../../workloadMap/workloadMap';
 import { layoutWorkloadMap } from '../../workloadMap/workloadMapLayout';
@@ -37,20 +43,44 @@ const LEGEND = [
   { label: 'instance', kind: 'instance' },
 ] as const;
 
+// Listed only while pods are shown, since no card wears them otherwise.
+const POD_LEGEND = [
+  { label: 'pod running', phase: 'Running' },
+  { label: 'pod pending', phase: 'Pending' },
+  { label: 'pod failed', phase: 'Failed' },
+] as const;
+
 export interface WorkloadMapProps {
   // Null while the tree is being built, and when it could not be.
   tree: WorkloadTree | null;
   treeError?: string;
   root: WorkloadMapRoot;
+  // The pods read for the tree. Absent where the workload has none to list.
+  pods?: UsePodAttributionResult;
+  showPods?: boolean;
+  // Set to offer the pods toggle.
+  onShowPodsChange?: (show: boolean) => void;
 }
 
 // A live update can move every card out of the view, such as scaling sixteen
 // groups down to one. The view is refitted then, and left alone otherwise so a
-// zoom the user chose survives an ordinary refresh.
+// zoom the user chose survives an ordinary refresh. The pods are a whole row of
+// cards that appears or goes at once, so the view is refitted for them too.
 function RefitWhenLost({ nodes }: { nodes: MapFlowNode[] }) {
   const { getNodes, getViewport, fitView } = useReactFlow();
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
+  const hasPods = nodes.some(node => node.data.kind === 'pod' || node.data.kind === 'more');
+  const hadPods = useRef(hasPods);
+
+  useEffect(() => {
+    if (hadPods.current === hasPods) {
+      return;
+    }
+    hadPods.current = hasPods;
+    const frame = requestAnimationFrame(() => fitView(FIT_OPTIONS));
+    return () => cancelAnimationFrame(frame);
+  }, [hasPods, fitView]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -97,15 +127,30 @@ function PanButtons() {
   );
 }
 
-export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
+export function WorkloadMap({
+  tree,
+  treeError,
+  root,
+  pods,
+  showPods = false,
+  onShowPodsChange,
+}: WorkloadMapProps) {
   const theme = useTheme();
   const touch = useMediaQuery('(pointer: coarse)');
 
-  const { nodes, edges } = useMemo(() => {
+  const { nodes, edges, repeatedComponents } = useMemo(() => {
     if (!tree) {
-      return { nodes: [] as MapFlowNode[], edges: [] as Edge[] };
+      return {
+        nodes: [] as MapFlowNode[],
+        edges: [] as Edge[],
+        repeatedComponents: [] as string[],
+      };
     }
-    const map = buildWorkloadMap(tree, root);
+    const map = buildWorkloadMap(tree, root, {
+      attribution: pods?.attribution ?? undefined,
+      showPods,
+      nodeNames: pods?.nodeNames,
+    });
     const positions = layoutWorkloadMap(map);
     return {
       // Nodes come back in order. The wrapper of a node is what takes focus, so it
@@ -116,7 +161,10 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
         position: { x: positions[index].x, y: positions[index].y },
         ariaLabel: [
           node.data.kind,
-          node.data.label,
+          node.data.fullName ?? node.data.label,
+          node.data.total === undefined
+            ? undefined
+            : `${node.data.ready}/${node.data.total} pods ready`,
           node.data.count === undefined ? undefined : `x${node.data.count}`,
           node.data.detail,
         ]
@@ -125,8 +173,9 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
         data: node.data,
       })),
       edges: map.edges as Edge[],
+      repeatedComponents: map.repeatedComponents,
     };
-  }, [tree, root]);
+  }, [tree, root, pods?.attribution, pods?.nodeNames, showPods]);
 
   const noComponents = !!tree && (tree.Children ?? []).length === 0;
 
@@ -138,6 +187,53 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
   } else {
     body = (
       <>
+        {showPods && pods?.error && (
+          <Alert severity="warning" sx={{ mb: 1 }}>
+            The pods could not be read: {pods.error}
+          </Alert>
+        )}
+        {showPods && pods?.loading && <Loader title="Loading pods" />}
+        {showPods && (pods?.warnings.length || pods?.attribution?.Warnings.length) ? (
+          <Alert severity="warning" sx={{ mb: 1 }} data-testid="pod-warnings">
+            {[...(pods?.warnings ?? []), ...(pods?.attribution?.Warnings ?? [])].map(
+              (warning, index) => (
+                <div key={`${index}:${warning}`}>{warning}</div>
+              )
+            )}
+          </Alert>
+        ) : null}
+        {showPods && !!pods?.attribution?.Unattributed.length && (
+          <Alert severity="info" sx={{ mb: 1 }} data-testid="unattributed-pods">
+            {`${pods.attribution.Unattributed.length} pod(s) matched no component:`}
+            {pods.attribution.Unattributed.map(pod => (
+              <div key={`${pod.Namespace}/${pod.Name}`}>{`${pod.Name}: ${pod.Reason}`}</div>
+            ))}
+          </Alert>
+        )}
+        {showPods && !!pods?.timings && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="div"
+            data-testid="pod-timings"
+            sx={{ mb: 1 }}
+          >
+            {`Pods read in ${formatSeconds(
+              pods.timings.podsMs + pods.timings.ownersMs + pods.timings.attributeMs
+            )}: pod list ${formatSeconds(pods.timings.podsMs)}, owners ${formatSeconds(
+              pods.timings.ownersMs
+            )} (${pods.timings.requests} requests), attribution ${formatSeconds(
+              pods.timings.attributeMs
+            )}`}
+          </Typography>
+        )}
+        {showPods && !!pods?.attribution && repeatedComponents.length > 0 && (
+          <Alert severity="info" sx={{ mb: 1 }} data-testid="repeated-components">
+            {`Pods are not shown for ${repeatedComponents.join(
+              ', '
+            )}, which appears under several parents or has instances that share a key. Pods are told apart by component and instance key only, so the same pods would show under each. They still count toward the components above.`}
+          </Alert>
+        )}
         {noComponents && (
           <Alert severity="info" sx={{ mb: 1 }}>
             This definition declares no components.
@@ -213,6 +309,22 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
                     {entry.label}
                   </Box>
                 ))}
+                {showPods &&
+                  POD_LEGEND.map(entry => (
+                    <Box key={entry.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Box
+                        component="span"
+                        data-testid={`legend-swatch-${entry.label.replace(' ', '-')}`}
+                        sx={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 0.5,
+                          backgroundColor: accentColor(theme, 'pod', entry.phase),
+                        }}
+                      />
+                      {entry.label}
+                    </Box>
+                  ))}
               </Box>
             </Panel>
           </ReactFlow>
@@ -221,5 +333,39 @@ export function WorkloadMap({ tree, treeError, root }: WorkloadMapProps) {
     );
   }
 
-  return <SectionBox title="Workload Tree">{body}</SectionBox>;
+  const podCount = pods?.attribution
+    ? pods.attribution.Pods.length + pods.attribution.Unattributed.length
+    : undefined;
+  return (
+    <SectionBox
+      title="Workload Tree"
+      headerProps={{
+        actions: onShowPodsChange
+          ? [
+              <FormControlLabel
+                key="pods"
+                label={showPods && podCount !== undefined ? `Pods (${podCount})` : 'Pods'}
+                control={
+                  <Switch
+                    // The theme's success colour is a pale tint in the dark themes,
+                    // so the switch names its own green.
+                    sx={{
+                      '& .MuiSwitch-switchBase.Mui-checked': { color: green[500] },
+                      '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+                        backgroundColor: green[500],
+                        opacity: 0.6,
+                      },
+                    }}
+                    checked={showPods}
+                    onChange={event => onShowPodsChange(event.target.checked)}
+                  />
+                }
+              />,
+            ]
+          : undefined,
+      }}
+    >
+      {body}
+    </SectionBox>
+  );
 }

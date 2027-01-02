@@ -7,7 +7,9 @@ import {
   isRunning,
   isSuspended,
   KARTA_PHASES,
+  phaseColor,
   phaseItems,
+  readyCountToKartaPhase,
   STATUS_UNAVAILABLE_LABEL,
   statusItems,
   statusSeverity,
@@ -166,5 +168,45 @@ describe('isRunning and isSuspended', () => {
     expect(isSuspended(['Suspended'])).toBe(true);
     expect(isSuspended(['Resuming'])).toBe(true);
     expect(isSuspended(['Running'])).toBe(false);
+  });
+});
+
+describe('readyCountToKartaPhase', () => {
+  it('is Running when all are ready, Degraded when some are not, Undefined with no pods', () => {
+    expect(readyCountToKartaPhase(3, 3, 0)).toBe('Running');
+    expect(readyCountToKartaPhase(2, 3, 0)).toBe('Degraded');
+    expect(readyCountToKartaPhase(0, 2, 0)).toBe('Degraded');
+    expect(readyCountToKartaPhase(0, 0, 0)).toBe('Undefined');
+  });
+
+  it('does not count finished pods against the rest', () => {
+    expect(readyCountToKartaPhase(1, 3, 2)).toBe('Running');
+    expect(readyCountToKartaPhase(0, 3, 2)).toBe('Degraded');
+    expect(readyCountToKartaPhase(0, 3, 3)).toBe('Completed');
+  });
+
+  it('reads pods that are all still starting as Initializing, and a real shortfall as Degraded', () => {
+    expect(readyCountToKartaPhase(0, 3, 0, 3)).toBe('Initializing');
+    expect(readyCountToKartaPhase(1, 3, 0, 2)).toBe('Initializing');
+    expect(readyCountToKartaPhase(0, 3, 1, 2)).toBe('Initializing');
+    expect(readyCountToKartaPhase(1, 3, 0, 1)).toBe('Degraded');
+    expect(readyCountToKartaPhase(0, 3, 0, 0)).toBe('Degraded');
+  });
+
+  it('judges nothing it cannot count: a shortfall with no finished count is Undefined', () => {
+    expect(readyCountToKartaPhase(3, 3, undefined)).toBe('Running');
+    expect(readyCountToKartaPhase(2, 5, undefined)).toBe('Undefined');
+  });
+});
+
+describe('phaseColor', () => {
+  it('is the hue the phase chip uses', () => {
+    for (const item of phaseItems(KARTA_PHASES)) {
+      expect(phaseColor(item.label)).toBe(item.color);
+    }
+  });
+
+  it('is grey for a phase the table does not know', () => {
+    expect(phaseColor('SomeFuturePhase')).toBe('grey');
   });
 });

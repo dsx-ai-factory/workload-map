@@ -5,10 +5,13 @@ import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import { Link, Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
+import Box from '@mui/material/Box';
 import MuiLink from '@mui/material/Link';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useEngineLoad } from '../../hooks/useEngineLoad/useEngineLoad';
 import { useKartaDefinitions } from '../../hooks/useKartaDefinitions/useKartaDefinitions';
+import { type LoadTimer, useLoadTimings } from '../../hooks/useLoadTimings/useLoadTimings';
+import { usePodAttribution } from '../../hooks/usePodAttribution/usePodAttribution';
 import {
   groupVersionOf,
   servedKindKey,
@@ -20,6 +23,7 @@ import { gvkKey } from '../../k8s/gvkKey';
 import { makeWorkloadClass } from '../../k8s/workloads';
 import type { Workload } from '../../lib/karta/karta.types';
 import { EngineLoadError } from '../engineLoadError/EngineLoadError';
+import { type LoadStage, LoadTimings } from '../loadTimings/LoadTimings';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
 import { WorkloadMap } from '../workloadMap/WorkloadMap';
 import { WorkloadVitals } from '../workloadVitals/WorkloadVitals';
@@ -35,6 +39,26 @@ const PATH_UNSAFE = /[/\\?#%,=!()]|^\.\.?$/;
 // resource version (410), so a replaced workload would stay hidden behind the
 // old one. A fresh list each time cannot go stale that way.
 export const REFRESH_INTERVAL_MS = 10_000;
+
+// What the page waits on, in the order it waits: each stage needs the one before.
+const LOAD_STAGES: LoadStage[] = [
+  { key: 'engine', label: 'Engine' },
+  { key: 'definitions', label: 'Definitions' },
+  { key: 'discovery', label: 'Cluster discovery' },
+  { key: 'workload', label: 'Workload' },
+  { key: 'tree', label: 'Structure' },
+];
+
+function LoadingWorkload({ times }: { times: Record<string, number> }) {
+  return (
+    <>
+      <Loader title="Loading workload" />
+      <SectionBox>
+        <LoadTimings stages={LOAD_STAGES} times={times} />
+      </SectionBox>
+    </>
+  );
+}
 
 // In the drawer the table is already behind it, so going back closes the drawer
 // and leaves the table as it was. Navigating there would clear its filters and
@@ -87,7 +111,13 @@ export function WorkloadView({
   // Set where the view is a drawer: closes it. Without it the view is a page.
   onBack?: () => void;
 }) {
-  const { error: engineError, attempt: engineAttempt, retry: retryEngine } = useEngineLoad();
+  const {
+    error: engineError,
+    loading: engineLoading,
+    attempt: engineAttempt,
+    retry: retryEngine,
+  } = useEngineLoad();
+  const timings = useLoadTimings();
   const {
     definitions,
     loading: definitionsLoading,
@@ -111,6 +141,25 @@ export function WorkloadView({
     error: servedError,
   } = useServedKinds(ref.cluster, requested);
 
+  const { mark } = timings;
+  const discoveryReady = hasDefinition && !servedLoading && served !== null;
+  const definitionsReady = !definitionsLoading && !statusPending;
+  useEffect(() => {
+    if (!engineLoading) {
+      mark('engine');
+    }
+  }, [engineLoading, mark]);
+  useEffect(() => {
+    if (definitionsReady) {
+      mark('definitions');
+    }
+  }, [definitionsReady, mark]);
+  useEffect(() => {
+    if (discoveryReady) {
+      mark('discovery');
+    }
+  }, [discoveryReady, mark]);
+
   // The definitions come from the engine, so without it nothing here can be
   // resolved and a missing definition would be the wrong thing to report.
   if (engineError) {
@@ -132,7 +181,7 @@ export function WorkloadView({
     statusPending ||
     (definition && (servedLoading || served === null) && !servedError)
   ) {
-    return <Loader title="Loading workload" />;
+    return <LoadingWorkload times={timings.times} />;
   }
   if (!definition) {
     return (
@@ -199,6 +248,7 @@ export function WorkloadView({
       definition={definition}
       plural={servedKind.plural}
       namespaced={servedKind.namespaced}
+      timings={timings}
       onBack={onBack}
     />
   );
@@ -211,6 +261,7 @@ interface WorkloadDetailProps {
   definition: Definition;
   plural: string;
   namespaced: boolean;
+  timings: LoadTimer;
   onBack?: () => void;
 }
 
@@ -221,6 +272,7 @@ function WorkloadDetail({
   definition,
   plural,
   namespaced,
+  timings,
   onBack,
 }: WorkloadDetailProps) {
   const { group, version, kind } = definition.rootKind;
@@ -249,6 +301,18 @@ function WorkloadDetail({
 
   const workload = item?.jsonData as Workload | undefined;
   const { tree, error: treeError } = useWorkloadTree(definition, workload);
+  // Off by default: listing the pods and the objects above them is the costly
+  // read of the page, so it waits for the user to ask.
+  const [showPods, setShowPods] = useState(false);
+  const pods = usePodAttribution({
+    cluster,
+    namespace: namespaced ? namespace : undefined,
+    definition,
+    workload,
+    tree,
+    enabled: showPods,
+    intervalMs: REFRESH_INTERVAL_MS,
+  });
   const status = useMemo(
     () => ({
       phases: tree?.Status?.Phases ?? [],
@@ -269,11 +333,25 @@ function WorkloadDetail({
     [name, kind, namespaced, namespace, status.phases, status.error]
   );
 
+  const { mark } = timings;
+  const listed = items !== null;
+  const treeReady = !!tree || !!treeError;
+  useEffect(() => {
+    if (listed) {
+      mark('workload');
+    }
+  }, [listed, mark]);
+  useEffect(() => {
+    if (treeReady) {
+      mark('tree');
+    }
+  }, [treeReady, mark]);
+
   // Not the hook's isLoading: Headlamp's list query has a placeholder, so that
   // flag is false for the whole first fetch. The items stay null until the list
   // arrives, and a loaded list is never null.
   if (items === null && !error) {
-    return <Loader title="Loading workload" />;
+    return <LoadingWorkload times={timings.times} />;
   }
   // Both are a failed read, but they ask the user for different things: a
   // missing workload is gone or mistyped, a denied one needs a permission. A
@@ -326,7 +404,17 @@ function WorkloadDetail({
           statusPending={status.pending}
         />
       </WorkloadHeader>
-      <WorkloadMap tree={tree} treeError={treeError} root={mapRoot} />
+      <Box sx={{ px: 2, pb: 1 }}>
+        <LoadTimings compact stages={LOAD_STAGES} times={timings.times} />
+      </Box>
+      <WorkloadMap
+        tree={tree}
+        treeError={treeError}
+        root={mapRoot}
+        pods={pods}
+        showPods={showPods}
+        onShowPodsChange={namespaced ? setShowPods : undefined}
+      />
     </>
   );
 }

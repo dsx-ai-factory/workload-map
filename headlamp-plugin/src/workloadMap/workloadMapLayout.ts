@@ -8,15 +8,21 @@ export interface NodeSize {
   height: number;
 }
 
-const WIDTHS = { root: 250, component: 230, instance: 230 } as const;
-const HEIGHTS = { root: 88, component: 60, instance: 60 } as const;
+// A pod card is narrower than the others: up to eight sit side by side under one
+// instance, and the full name is in its tooltip.
+const WIDTHS = { root: 250, component: 230, instance: 230, pod: 170, more: 120 } as const;
+const HEIGHTS = { root: 88, component: 60, instance: 60, pod: 60, more: 60 } as const;
+
+// The row of pod counts a card carries once pods are attributed.
+const COUNTS_LINE_HEIGHT = 28;
 
 // The size of a card, which the layout reserves and the card draws to. A card
-// is taller when it carries a resources line.
+// is taller when it carries a line of pod counts.
 export function nodeSize(data: WorkloadMapNodeData): NodeSize {
+  const countsLine = data.total !== undefined;
   return {
     width: WIDTHS[data.kind],
-    height: HEIGHTS[data.kind],
+    height: HEIGHTS[data.kind] + (countsLine ? COUNTS_LINE_HEIGHT : 0),
   };
 }
 
@@ -38,7 +44,7 @@ export interface PositionedNode {
 // last child. A layered graph library would also place this tree, but it
 // reorders siblings to cut crossings, and a tree has none: the order of the
 // definition is worth more than any tidier arrangement.
-export function layoutWorkloadMap(map: WorkloadMap): PositionedNode[] {
+export function layoutWorkloadMap(map: Pick<WorkloadMap, 'nodes' | 'edges'>): PositionedNode[] {
   const sizes = new Map(map.nodes.map(node => [node.id, nodeSize(node.data)]));
   const children = new Map<string, string[]>();
   const childIds = new Set<string>();

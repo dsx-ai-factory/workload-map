@@ -21,6 +21,12 @@ A maintainer can start it from the Actions tab
   For major updates, Renovate also attempts to migrate Go import paths.
   API and behavior changes still need review.
 - Kubernetes libraries (`k8s.io/**` and `sigs.k8s.io/**`) as one PR.
+  The workflow reads the `client-go` minor from the latest stable
+  `controller-runtime` release. It limits routine updates for the Kubernetes API,
+  API extensions, API machinery, CLI runtime, and client-go modules to that minor or earlier.
+  If the lookup fails, the release is less than two days old, or it requires a newer
+  Go minor than the operator uses, Renovate keeps those modules on their current minor.
+  Security alerts bypass this limit.
   Renovate skips kustomize, kube-openapi and structured-merge-diff. Their new
   releases often require the next Kubernetes minor before it is stable.
   Kubernetes libraries require these modules, so `go mod tidy` raises them
@@ -175,6 +181,7 @@ above, run this command from the repository root with Node 26:
 
 ```bash
 RENOVATE_TOKEN=$(gh auth token) \
+RENOVATE_CONFIG=$(node hack/renovate/kubernetes-limit.mjs) \
 RENOVATE_CONFIG_FILE=renovate.json \
 RENOVATE_REQUIRE_CONFIG=ignored \
 RENOVATE_FORCE='{"baseBranchPatterns":["main","v0.2"]}' \

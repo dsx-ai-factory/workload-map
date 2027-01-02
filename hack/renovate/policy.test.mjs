@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { kubernetesConfig } from './kubernetes-limit.mjs';
 
 // RENOVATE_PACKAGE_DIR must point to the version pinned in renovate.yaml.
 // These tests use internal dist modules, so version bumps can require import updates.
@@ -24,6 +25,7 @@ const { resolveConfigPresets } = await loadRuntime('config/presets/index');
 const { mergeChildConfig } = await loadRuntime('config/utils');
 const { applyPackageRules } = await loadRuntime('util/package-rules/index');
 const { groupReleasesIntoBuckets } = await loadRuntime('workers/repository/process/lookup/bucket');
+const { filterVersions } = await loadRuntime('workers/repository/process/lookup/filter');
 const { filterInternalChecks } = await loadRuntime('workers/repository/process/lookup/filter-checks');
 const { applyUpdateConfig } = await loadRuntime('workers/repository/updates/flatten');
 const { generateUpdate } = await loadRuntime('workers/repository/process/lookup/generate');
@@ -120,6 +122,53 @@ test('release branches preserve patches when newer minors exist', async (t) => {
   }
   const main = await selectedUpdates({}, [release('v1.2.4'), release('v1.3.0')]);
   assert.deepEqual(main.map((update) => update.newVersion), ['v1.3.0']);
+});
+
+test('Kubernetes follows the stable controller-runtime client-go minor', async () => {
+  const steps = workflow.jobs.renovate.steps;
+  assert.match(steps.find(s => s.id === 'kubernetes').run, /node hack\/renovate\/kubernetes-limit\.mjs/);
+  assert.equal(steps.find(s => s.name === 'Run Renovate').env.RENOVATE_CONFIG, '${{ steps.kubernetes.outputs.config }}');
+
+  function policy(client, runtime = {}, goVersion = '1.27.6') {
+    return kubernetesConfig((...args) => {
+      if (args[0] === 'list') return { Version: 'v0.25.3', Time: '2026-10-01T00:00:00Z', GoMod: 'runtime.mod', ...runtime };
+      if (args.at(-1) === 'operator/go.mod') return { Go: '1.27.5' };
+      return { Go: goVersion, Require: [{ Path: 'k8s.io/client-go', Version: client }] };
+    });
+  }
+  async function candidates(extra, name, alert) {
+    // GitHub and OSV append rules before lookup. Renovate then reapplies
+    // the rules with the lookup results before it filters versions.
+    const packageRules = [...extra.packageRules];
+    if (alert) packageRules.push({
+      matchPackageNames: [name], isVulnerabilityAlert: true, force: config.vulnerabilityAlerts, ...alert,
+    });
+    const initial = await dependencyConfig({
+      depName: name, packageName: name, currentValue: 'v0.37.3', currentVersion: 'v0.37.3', packageRules,
+    });
+    const dep = await applyPackageRules(initial, 'source-url');
+    const releases = [release('v0.37.4'), release('v0.38.0'), release('v0.39.0')];
+    return filterVersions(dep, dep.currentVersion, 'v0.39.0', releases, getVersioning('gomod')).map(r => r.version);
+  }
+
+  const current = policy('v0.37.0');
+  for (const name of ['api', 'apiextensions-apiserver', 'apimachinery', 'cli-runtime', 'client-go']) {
+    assert.deepEqual(await candidates(current, 'k8s.io/' + name), ['v0.37.4']);
+  }
+  assert.deepEqual(await candidates(policy('v0.38.0'), 'k8s.io/client-go'), ['v0.37.4', 'v0.38.0']);
+  for (const name of ['sigs.k8s.io/controller-runtime', 'k8s.io/utils', 'k8s.io/klog/v2']) {
+    assert.deepEqual(await candidates(current, name), ['v0.37.4', 'v0.38.0', 'v0.39.0']);
+  }
+  assert.deepEqual(await candidates(current, 'k8s.io/api', { vulnerabilityFixVersion: 'v0.38.0' }),
+    ['v0.37.4', 'v0.38.0', 'v0.39.0']);
+  assert.deepEqual(await candidates(current, 'k8s.io/api', { allowedVersions: 'v0.38.0' }), ['v0.38.0']);
+  for (const fallback of [
+    policy(undefined), policy('v0.38.0-rc.1'), policy('v0.38.0', { Version: 'v0.26.0-rc.1' }),
+    policy('v0.38.0', { Time: new Date(now).toISOString() }), policy('v0.38.0', {}, '1.28.0'),
+    kubernetesConfig(() => { throw new Error('offline'); }),
+  ]) {
+    assert.deepEqual(await candidates(fallback, 'k8s.io/api'), ['v0.37.4']);
+  }
 });
 
 test('release Kubernetes patches and digests share one branch', async () => {

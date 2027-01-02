@@ -22,7 +22,7 @@ import type { Workload } from '../../lib/karta/karta.types';
 import { EngineLoadError } from '../engineLoadError/EngineLoadError';
 import { WorkloadHeader } from '../workloadHeader/WorkloadHeader';
 import { WorkloadMap } from '../workloadMap/WorkloadMap';
-import { WorkloadVitals } from '../workloadVitals/WorkloadVitals';
+import { WorkloadPods } from '../workloadVitals/WorkloadPods';
 import { workloadKey, type WorkloadRef } from './workloadRoute';
 
 // The name and namespace are decoded from the URL and joined into the API
@@ -319,7 +319,13 @@ function WorkloadDetail({
         phases={status.pending ? undefined : status.phases}
         statusError={status.error}
       >
-        <WorkloadVitals
+        <WorkloadPods
+          cluster={cluster}
+          namespace={namespaced ? namespace : undefined}
+          definition={definition}
+          workload={workload as Workload}
+          tree={tree}
+          treeError={treeError}
           creationTimestamp={item.metadata?.creationTimestamp}
           phases={status.phases}
           statusError={status.error}

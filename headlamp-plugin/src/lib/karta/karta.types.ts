@@ -96,6 +96,7 @@ export interface WorkloadTree {
 // the whole object, so any other field may matter and is kept. This is the plain
 // Kubernetes JSON. A Headlamp KubeObject is not: pass its jsonData.
 export interface OwnerReference {
+  apiVersion?: string;
   kind?: string;
   name?: string;
   uid?: string;
@@ -110,6 +111,7 @@ export interface Pod {
     name: string;
     namespace?: string;
     uid?: string;
+    resourceVersion?: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
     ownerReferences?: OwnerReference[];
@@ -126,7 +128,12 @@ export interface Pod {
 // An object above the pods, such as a ReplicaSet, a Job or a StatefulSet. Only
 // its uid and its owner references are read.
 export interface Owner {
-  metadata: { uid?: string; ownerReferences?: OwnerReference[]; [field: string]: unknown };
+  metadata: {
+    uid?: string;
+    resourceVersion?: string;
+    ownerReferences?: OwnerReference[];
+    [field: string]: unknown;
+  };
   [field: string]: unknown;
 }
 

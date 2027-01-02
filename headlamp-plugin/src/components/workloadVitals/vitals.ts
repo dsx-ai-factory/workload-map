@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 NVIDIA Corporation
 
+import type { PodAttribution } from '../../lib/karta/karta.types';
 import { hasEnded, isRunning, isSuspended } from '../../status/phases';
 
 // Shown in place of a figure that cannot be known, such as usage when the
@@ -92,4 +93,45 @@ export function runtimeOf(
     return { text: NOT_AVAILABLE, source: 'creation time is ahead of this clock' };
   }
   return { text: formatRuntime(now - created), source: 'since metadata.creationTimestamp' };
+}
+
+export interface Pods {
+  text: string;
+  // Ready/total per top-level component, such as "driver 1/1 · workers 22/23".
+  // Absent when the workload has no component below the root to break down.
+  breakdown?: string;
+  // Where the figure comes from, or why it may be low.
+  source: string;
+}
+
+// Ready/total pods of the whole workload, with the same figure per top-level
+// component. The attribution's first rollup is the root, which counts every
+// attributed pod; the breakdown names only the components directly below it,
+// because a nested component's pods are already in its parent's figure and
+// listing both would count them twice. A component with no pods still shows,
+// as 0/0: its absence is the fact a reader is looking for. Pods no component
+// claimed are in neither figure, so they are named in the source instead of
+// silently missing from the total.
+export function podsOf(attribution: PodAttribution, topLevelComponents: readonly string[]): Pods {
+  const [root, ...components] = attribution.Components;
+  if (!root) {
+    return { text: NOT_AVAILABLE, source: 'pod attribution unavailable' };
+  }
+  const wanted = new Set(topLevelComponents);
+  const breakdown = components
+    .filter(component => wanted.has(component.Name))
+    .map(component => `${component.Name} ${component.Ready}/${component.Total}`)
+    .join(' · ');
+  const notes = ['ready/total from pod attribution'];
+  if (attribution.Unattributed.length > 0) {
+    notes.push(`${attribution.Unattributed.length} unattributed`);
+  }
+  if (attribution.Warnings.length > 0) {
+    notes.push('counts may be low');
+  }
+  return {
+    text: `${root.Ready}/${root.Total}`,
+    breakdown: breakdown || undefined,
+    source: notes.join(', '),
+  };
 }

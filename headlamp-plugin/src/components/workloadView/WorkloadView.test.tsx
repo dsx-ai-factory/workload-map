@@ -65,8 +65,8 @@ vi.mock('../workloadHeader/WorkloadHeader', () => ({
   },
 }));
 
-vi.mock('../workloadVitals/WorkloadVitals', () => ({
-  WorkloadVitals: (props: any) => (
+vi.mock('../workloadVitals/WorkloadPods', () => ({
+  WorkloadPods: (props: any) => (
     <div data-testid="vitals">
       {[
         props.creationTimestamp,

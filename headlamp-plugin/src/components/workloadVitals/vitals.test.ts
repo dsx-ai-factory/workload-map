@@ -7,6 +7,7 @@ import {
   formatCores,
   formatRuntime,
   NOT_AVAILABLE,
+  podsOf,
   runtimeOf,
   usageText,
 } from './vitals';
@@ -118,6 +119,79 @@ describe('runtimeOf', () => {
     expect(runtimeOf('2026-01-01T03:00:00Z', ['Running'], now)).toEqual({
       text: NOT_AVAILABLE,
       source: 'creation time is ahead of this clock',
+    });
+  });
+});
+
+describe('podsOf', () => {
+  const attribution = (
+    components: [string, number, number][],
+    extra: {
+      Unattributed?: { Name: string; Namespace: string; Reason: string }[];
+      Warnings?: string[];
+    } = {}
+  ) => ({
+    Pods: [],
+    Unattributed: [],
+    Warnings: [],
+    Components: components.map(([Name, Ready, Total]) => ({ Name, Ready, Total, Instances: [] })),
+    ...extra,
+  });
+
+  it('shows ready/total overall and per top-level component', () => {
+    expect(
+      podsOf(
+        attribution([
+          ['root', 23, 24],
+          ['driver', 1, 1],
+          ['workers', 22, 23],
+          ['nested', 22, 23],
+        ]),
+        ['driver', 'workers']
+      )
+    ).toEqual({
+      text: '23/24',
+      breakdown: 'driver 1/1 · workers 22/23',
+      source: 'ready/total from pod attribution',
+    });
+  });
+
+  it('shows a component with no pods as 0/0', () => {
+    expect(
+      podsOf(
+        attribution([
+          ['root', 1, 1],
+          ['driver', 1, 1],
+          ['workers', 0, 0],
+        ]),
+        ['driver', 'workers']
+      ).breakdown
+    ).toBe('driver 1/1 · workers 0/0');
+  });
+
+  it('names unattributed pods and warnings in the source', () => {
+    expect(
+      podsOf(
+        attribution([['root', 1, 1]], {
+          Unattributed: [
+            { Name: 'a', Namespace: 'ns', Reason: 'no owner' },
+            { Name: 'b', Namespace: 'ns', Reason: 'no owner' },
+          ],
+          Warnings: ['x'],
+        }),
+        []
+      )
+    ).toEqual({
+      text: '1/1',
+      breakdown: undefined,
+      source: 'ready/total from pod attribution, 2 unattributed, counts may be low',
+    });
+  });
+
+  it('is n/a without a root rollup', () => {
+    expect(podsOf(attribution([]), [])).toEqual({
+      text: NOT_AVAILABLE,
+      source: 'pod attribution unavailable',
     });
   });
 });
